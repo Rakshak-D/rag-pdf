@@ -13,4 +13,4 @@ const root = document.getElementById("root");
 if (!root) throw new Error("Application root element is missing");
 
 // The research workbench is served at /research/ beside the RAG-PDF application.
-createRoot(root).render(<StrictMode><BrowserRouter basename="/research"><App /></BrowserRouter></StrictMode>);
+createRoot(root).render(<StrictMode><BrowserRouter basename={import.meta.env.VITE_RAG_WORKBENCH_DEV_ROOT ? "/" : "/research"}><App /></BrowserRouter></StrictMode>);

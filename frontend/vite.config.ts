@@ -1,6 +1,7 @@
 import { randomBytes } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import react from "@vitejs/plugin-react";
+import type { Plugin } from "vite";
 import { defineConfig } from "vitest/config";
 
 // Development only: the RAG-PDF server that `npm run dev` proxies API calls to.
@@ -34,17 +35,34 @@ function contentSecurityPolicy(nonce?: string): string {
 const root = fileURLToPath(new URL(".", import.meta.url));
 
 export default defineConfig(({ command, mode }) => {
-  const apiTarget = loopbackOrigin(apiValue);
+  const legacyGateway = command === "serve" && process.env.VITE_RAG_LOCAL_GATEWAY === "true";
+  const gatewayTarget = process.env.RAG_WORKBENCH_LOCAL_GATEWAY_TARGET;
+  if (legacyGateway && !gatewayTarget) {
+    throw new Error("Legacy gateway mode requires a loopback gateway target");
+  }
+  const apiTarget = loopbackOrigin(legacyGateway ? gatewayTarget! : apiValue);
   // React Fast Refresh injects an inline preamble in development; allow only it.
   const nonce = command === "serve" && mode === "development" ? randomBytes(18).toString("base64") : undefined;
   return {
     ...(nonce ? { html: { cspNonce: nonce } } : {}),
     cacheDir: ".vite-cache",
-    plugins: [react()],
+    plugins: [react(), ...(legacyGateway ? [{
+      name: "legacy-research-entry",
+      configureServer(server) {
+        server.middlewares.use((request, _response, next) => {
+          const path = request.url?.split("?", 1)[0] ?? "";
+          if (request.method === "GET" && request.headers.accept?.includes("text/html")
+              && /^(?:\/$|\/index\.html$|\/(?:chat|documents|artifacts|experiments|settings|research|jobs|index-builds|ask|overview)(?:\/|$))/.test(path)) {
+            request.url = "/research.html";
+          }
+          next();
+        });
+      },
+    } satisfies Plugin] : [])],
     // The research workbench UI (src/main.tsx) reaches its APIs through same-origin
     // paths served by the RAG-PDF server; it never holds credentials. Tests keep
     // the variable unset so the legacy component tests exercise their own modes.
-    ...(process.env.VITEST ? {} : { define: { "import.meta.env.VITE_RAG_LOCAL_GATEWAY": JSON.stringify("true") } }),
+    ...(process.env.VITEST ? {} : { define: { "import.meta.env.VITE_RAG_LOCAL_GATEWAY": JSON.stringify("true"), "import.meta.env.VITE_RAG_WORKBENCH_DEV_ROOT": JSON.stringify(legacyGateway) } }),
     build: {
       rollupOptions: { input: { main: `${root}index.html`, research: `${root}research.html` } },
       chunkSizeWarningLimit: 1600,
@@ -55,9 +73,9 @@ export default defineConfig(({ command, mode }) => {
       strictPort: true,
       headers: { "Content-Security-Policy": contentSecurityPolicy(nonce), "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" },
       proxy: {
-        "/api": { target: apiTarget, changeOrigin: true },
-        "/bootstrap-api": { target: apiTarget, changeOrigin: true },
-        "/health": { target: apiTarget, changeOrigin: true },
+        "/api": { target: apiTarget, changeOrigin: !legacyGateway },
+        "/bootstrap-api": { target: apiTarget, changeOrigin: !legacyGateway },
+        "/health": { target: apiTarget, changeOrigin: !legacyGateway },
       },
     },
     preview: { headers: { "Content-Security-Policy": contentSecurityPolicy(), "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer" } },
