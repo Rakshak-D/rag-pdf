@@ -1,0 +1,11 @@
+# Research workbench and research test suite (in addition to requirements-dev.txt).
+# The research pipeline needs PyTorch. For CPU-only synthetic tests install it from
+# the official CPU index first, for example:
+#   python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.5.1+cpu torchvision==0.20.1+cpu
+# Those versions carry published advisories (torch.load); they are acceptable only
+# for the synthetic tests, which load no checkpoints. Model-enabled research runs
+# need a separately qualified environment; see docs/audit/product-remediation-phase2-verification.md.
+-r requirements-dev.txt
+-r scripts/requirements-browser-ci.txt
+pillow==12.3.0
+rouge-score==0.1.2
