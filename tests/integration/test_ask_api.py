@@ -24,7 +24,7 @@ from backend.services.model_registry import ModelAdapterRegistry
 from backend.model_lifecycle import ModelResourceAdmission, ResourceMeasurements
 from backend.embeddings.text import TextEmbeddingAdapter
 from backend.engine.context import SelectedImageEvidence
-from notebooks.config import Config
+from tests.support.research_config import research_config
 
 
 TOKEN = "ask-integration-token"
@@ -80,7 +80,7 @@ def _fixture(tmp_path: Path):
     images.mkdir()
     image_path = images / "figure.png"
     image_path.write_bytes(PNG)
-    config = ResolvedRunConfig.from_legacy(Config(
+    config = ResolvedRunConfig.from_legacy(research_config(
         pdf_dir=str(source), images_dir=str(images), database_dir=str(tmp_path / "database"),
         results_dir=str(tmp_path / "results"), model_comparison_results_dir=str(tmp_path / "comparison"),
         retrieval_results_dir=str(tmp_path / "retrieval-results"), retrieval_mode="hybrid",
@@ -520,3 +520,54 @@ def test_image_registry_rejects_outside_invalid_type_and_oversized_files(tmp_pat
 def test_public_model_identifier_does_not_expose_absolute_paths():
     assert AskService._public_model_identifier(r"C:\private\models\answer.gguf") == "configured_model"
     assert AskService._public_model_identifier("llama3.2:latest") == "llama3.2:latest"
+
+
+def test_concurrent_ask_rejects_busy_request_then_recovers(tmp_path):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Event
+
+    settings, config, manifest, _image = _fixture(tmp_path)
+    entered, release = Event(), Event()
+
+    def hold(_question, _plan, _kwargs):
+        entered.set()
+        if not release.wait(10):
+            raise TimeoutError("test did not release the first retrieval")
+
+    runtime = _build(settings, FakeOllama(), _retrieval_for(on_call=hold))
+    with TestClient(runtime.app) as client, ThreadPoolExecutor(max_workers=1) as pool:
+        _select(client, config, manifest.content_hash)
+
+        def ask():
+            return client.post("/api/v1/ask", headers=_auth(), json={"question": "What is described?"})
+
+        first = pool.submit(ask)
+        try:
+            assert entered.wait(5)
+            busy = ask()
+            assert busy.status_code == 429
+            assert busy.json()["error"]["code"] == "ask_capacity_exhausted"
+        finally:
+            release.set()
+        assert first.result(timeout=10).status_code == 200
+        assert ask().status_code == 200
+
+
+def test_ask_validates_manifest_once_per_identity_phase(tmp_path, monkeypatch):
+    from backend.services import index_selection as selection_module
+
+    settings, config, manifest, _image = _fixture(tmp_path)
+    runtime = _build(settings, FakeOllama(), _retrieval_for())
+    scans = []
+    original = selection_module.build_document_manifest
+
+    def observe(source):
+        scans.append(source)
+        return original(source)
+
+    with TestClient(runtime.app) as client:
+        _select(client, config, manifest.content_hash)
+        monkeypatch.setattr(selection_module, "build_document_manifest", observe)
+        result = client.post("/api/v1/ask", headers=_auth(), json={"question": "What is described?"})
+        assert result.status_code == 200
+    assert len(scans) == 3

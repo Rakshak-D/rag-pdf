@@ -14,7 +14,7 @@ from notebooks.config import Config
 from .schema import LegacyConfigSchema
 
 
-INDEX_SCHEMA_VERSION = "1"
+INDEX_SCHEMA_VERSION = "2"
 INDEX_DEFINING_FIELDS = (
     "chunk_max_tokens",
     "chunk_overlap_tokens",

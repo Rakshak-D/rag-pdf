@@ -53,8 +53,15 @@ class BenchmarkCase:
             if isinstance(value, bool) or not isinstance(value, (str, int)):
                 raise BenchmarkContractError("required_pages must contain strings or integers")
             page = str(value).strip()
-            if not page or len(page) > 32:
+            if not page or len(page) > 300:
                 raise BenchmarkContractError("required page references must be non-empty and bounded")
+            if "#" in page:
+                source, number = page.rsplit("#", 1)
+                if (not source.lower().endswith(".pdf") or "/" in source or "\\" in source
+                        or ":" in source or not re.fullmatch(r"[1-9][0-9]{0,8}", number)):
+                    raise BenchmarkContractError("qualified pages require a PDF filename and positive page")
+            elif len(page) > 32:
+                raise BenchmarkContractError("unqualified page reference is too long")
             normalized.append(page)
         if len(set(normalized)) != len(normalized):
             raise BenchmarkContractError("required_pages must not contain duplicates")
@@ -83,6 +90,9 @@ class BenchmarkSuite:
             raise BenchmarkContractError(f"cases must contain between 1 and {_MAX_CASES} items")
         if any(not isinstance(case, BenchmarkCase) for case in self.cases):
             raise BenchmarkContractError("cases must contain BenchmarkCase values")
+        page_modes = {"#" in page for case in self.cases for page in case.required_pages}
+        if len(page_modes) > 1:
+            raise BenchmarkContractError("do not mix legacy and document-qualified page references")
         ids = [case.case_id for case in self.cases]
         if len(set(ids)) != len(ids):
             raise BenchmarkContractError("case_id values must be unique")

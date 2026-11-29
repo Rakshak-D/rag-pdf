@@ -18,6 +18,8 @@ from starlette.concurrency import run_in_threadpool
 from backend.config.paths import PathContainmentError, resolve_disjoint_paths
 from backend.services.bootstrap_jobs import BootstrapJobManager
 from backend.services.index_inventory import IndexInventoryService
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
 from backend.api.experiments import ExperimentSecurityMiddleware
 from backend.api.bootstrap import build_bootstrap_routes
 from backend.model_lifecycle import ModelLifecycleError, validate_model_lifecycle_policy
@@ -212,6 +214,7 @@ def build_bootstrap_runtime(settings: BootstrapSettings | None = None, *, adapte
     app.state.max_request_body_bytes = selected.max_request_body_bytes
     app.state.max_response_body_bytes = min(selected.max_request_body_bytes, 1024 * 1024)
     app.add_middleware(ExperimentSecurityMiddleware, api_token=selected.api_token)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
     return BootstrapRuntime(selected, app, manager)
 
 

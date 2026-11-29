@@ -11,7 +11,7 @@ from backend.engine.context import EvidenceContext, SelectedImageEvidence, Selec
 from backend.engine.generation import GenerationInferenceError, GenerationInputError, LocalGenerationAdapter
 from backend.engine.retrieval import HybridHit, query_id_for
 from backend.experiments import build_run_plan
-from notebooks.config import Config
+from tests.support.research_config import research_config
 
 
 class CharEncoder:
@@ -31,7 +31,7 @@ def make_plan(tmp_path: Path, **overrides):
         llm_retries=2, llm_retry_backoff_sec=0, llm_fail_fast=False,
     )
     values.update(overrides)
-    config = ResolvedRunConfig.from_legacy(Config(**values))
+    config = ResolvedRunConfig.from_legacy(research_config(**values))
     return build_run_plan(config, "a" * 64), config
 
 
@@ -79,6 +79,22 @@ def test_generation_is_lazy_and_preserves_provenance(tmp_path):
     assert client.requests[0]["think"] is False
     assert {message["role"] for message in client.requests[0]["messages"]} == {"system", "user"}
     assert "What is shown?" in client.requests[0]["messages"][1]["content"]
+
+
+def test_generation_sends_every_sampling_setting_the_run_plan_records(tmp_path):
+    from dataclasses import fields
+
+    from notebooks.config import Config
+
+    defined = {field.name for field in fields(Config)}
+    optional = {"llm_top_p": ("top_p", 0.5), "llm_top_k": ("top_k", 7), "llm_num_ctx": ("num_ctx", 4096)}
+    overrides = {name: value for name, (_, value) in optional.items() if name in defined}
+    plan, _ = make_plan(tmp_path, llm_temperature=0.4, llm_max_tokens=200, **overrides)
+    client = FakeClient()
+    LocalGenerationAdapter(client_factory=lambda _: client, encoder=CharEncoder(), sleeper=lambda _: None).generate(make_context(plan), plan)
+    expected = {"temperature": 0.4, "num_predict": 200}
+    expected.update({option: value for name, (option, value) in optional.items() if name in defined})
+    assert client.requests[0]["options"] == expected
 
 
 def test_failed_inference_retries_and_returns_explicit_failure(tmp_path):

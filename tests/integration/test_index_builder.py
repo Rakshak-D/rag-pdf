@@ -23,12 +23,12 @@ from backend.engine.manifest import ManifestMismatchError, build_document_manife
 from backend.model_lifecycle import ModelResourceAdmission, ResourceMeasurements
 from backend.experiments import build_run_plan
 from backend.vectorstore import ChromaVectorStore
-from notebooks.config import Config
+from tests.support.research_config import research_config
 
 
 def make_config(tmp_path: Path, *, text_model: str = "fake-text", image_model: str = "fake-image"):
     return ResolvedRunConfig.from_legacy(
-        Config(
+        research_config(
             pdf_dir=str(tmp_path / "pdfs"),
             images_dir=str(tmp_path / "images"),
             database_dir=str(tmp_path / "database"),

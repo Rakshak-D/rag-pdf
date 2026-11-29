@@ -1,5 +1,35 @@
-import { ApiError } from "../../api/client";
+import { ApiError, type BootstrapApiClient } from "../../api/client";
 import { validateResolvedConfig } from "../index-builds/configValidation";
+
+export type IndexPreparation = "select" | "prepare" | "review";
+
+/** Check reports and fresh-build eligibility without opening an index. */
+export async function getIndexPreparation(
+  client: BootstrapApiClient,
+  token: string,
+  manifestHash: string,
+  documentCount: number,
+  signal: AbortSignal,
+): Promise<IndexPreparation> {
+  const { resolved_config } = await getTrustedBootstrapConfiguration(token, signal);
+  const preview = await client.preview({ resolved_config }, signal);
+  if (preview.manifest_hash !== manifestHash || preview.document_count !== documentCount) {
+    throw new Error("Document collection changed");
+  }
+
+  const limit = 100;
+  for (let offset = 0; offset <= 512; offset += limit) {
+    const page = await client.inspectIndexInventory({
+      resolved_config, expected_manifest_hash: manifestHash, limit, offset,
+    }, preview.index_fingerprint, signal);
+    if (!page.complete || page.total_candidates === null) break;
+    if (page.candidates.some((candidate) => candidate.compatibility === "report_match")) return "select";
+    if (offset + page.candidates.length >= page.total_candidates) {
+      return preview.fresh_build_eligible ? "prepare" : "review";
+    }
+  }
+  throw new Error("Compatible index reports could not be fully checked");
+}
 
 const MAX_CONFIGURATION_BYTES = 256 * 1024;
 const LOCAL_GATEWAY = import.meta.env.VITE_RAG_LOCAL_GATEWAY === "true";

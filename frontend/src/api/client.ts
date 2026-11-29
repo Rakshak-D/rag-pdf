@@ -999,8 +999,8 @@ export class BootstrapApiClient {
     return value;
   }
 
-  async preview(input: BootstrapPreviewRequest): Promise<BootstrapPreviewResponse> {
-    const value = await this.request("/v1/bootstrap/preview", { method: "POST", body: input });
+  async preview(input: BootstrapPreviewRequest, signal?: AbortSignal): Promise<BootstrapPreviewResponse> {
+    const value = await this.request("/v1/bootstrap/preview", { method: "POST", body: input, ...(signal ? { signal } : {}) });
     if (!isBootstrapPreview(value)) malformed();
     return value;
   }
@@ -1008,6 +1008,7 @@ export class BootstrapApiClient {
   async inspectIndexInventory(
     input: BootstrapInventoryRequest,
     expectedIndexFingerprint: string,
+    signal?: AbortSignal,
   ): Promise<BootstrapInventoryPage> {
     const limit = input.limit ?? 50;
     const offset = input.offset ?? 0;
@@ -1021,7 +1022,7 @@ export class BootstrapApiClient {
       limit,
       offset,
     };
-    const value = await this.request("/v1/bootstrap/index-inventory", { method: "POST", body });
+    const value = await this.request("/v1/bootstrap/index-inventory", { method: "POST", body, ...(signal ? { signal } : {}) });
     if (isRecord(value) && typeof value.document_manifest_hash === "string" &&
       /^[0-9a-f]{64}$/.test(value.document_manifest_hash) && value.document_manifest_hash !== input.expected_manifest_hash) {
       throw new ApiError("malformed_response", "inventory_identity_changed");

@@ -298,6 +298,20 @@ class ExperimentJobManager:
             return "job_service_failed"
         return "job_execution_failed"
 
+    def _retry_queue_write(self, operation, *args, **kwargs):
+        for attempt in range(3):
+            try:
+                return operation(*args, **kwargs)
+            except sqlite3.OperationalError as exc:
+                code = getattr(exc, "sqlite_errorcode", None)
+                retryable = (
+                    code is not None and code & 0xFF in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)
+                ) or (
+                    code is None and str(exc) in {"database is locked", "database table is locked"}
+                )
+                if not retryable or attempt == 2 or self._stop.wait(0.1 * (attempt + 1)):
+                    raise
+
     def _worker(self) -> None:
         while not self._stop.is_set():
             try:
@@ -305,7 +319,7 @@ class ExperimentJobManager:
             except queue.Empty:
                 continue
             try:
-                if self._claim(item.job_id):
+                if self._retry_queue_write(self._claim, item.job_id):
                     try:
                         if item.job_type == "evaluation":
                             if item.pinned_index_report is None:
@@ -322,9 +336,10 @@ class ExperimentJobManager:
                                     item.payload, item.benchmark_suite, pinned_index_report=item.pinned_index_report
                                 )
                         record = persisted.record
-                        self._finish(item.job_id, status=record.status, artifact_id=record.artifact_id, result_status=record.status, error_code=None)
                     except BaseException as exc:
-                        self._finish(item.job_id, status="failed", artifact_id=None, result_status=None, error_code=self._failure_code(exc))
+                        self._retry_queue_write(self._finish, item.job_id, status="failed", artifact_id=None, result_status=None, error_code=self._failure_code(exc))
+                    else:
+                        self._retry_queue_write(self._finish, item.job_id, status=record.status, artifact_id=record.artifact_id, result_status=record.status, error_code=None)
             finally:
                 self._queue.task_done()
 
@@ -332,6 +347,8 @@ class ExperimentJobManager:
         with self._lock:
             if not self._started or self._shutdown:
                 raise JobStateError("manager_not_started")
+            if not self._workers or not all(worker.is_alive() for worker in self._workers):
+                raise JobStateError("manager_worker_unavailable")
 
     def submit_evaluation(self, run_plan: RunPlan, benchmark_suite: BenchmarkSuite) -> ExperimentJobRecord:
         try:
@@ -387,6 +404,8 @@ class ExperimentJobManager:
         with self._lock:
             if not self._started or self._shutdown:
                 raise JobStateError("manager_not_started")
+            if not self._workers or not all(worker.is_alive() for worker in self._workers):
+                raise JobStateError("manager_worker_unavailable")
             if self._queue.full():
                 raise JobCapacityError("job_capacity_exhausted")
             job_id = str(uuid.uuid4())

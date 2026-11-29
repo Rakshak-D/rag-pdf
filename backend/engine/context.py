@@ -227,7 +227,7 @@ class ContextFormatter:
             if encoder is None:
                 import tiktoken
                 encoder = tiktoken.get_encoding(config.tiktoken_encoding)
-            values = encoder.encode(text) if hasattr(encoder, "encode") else encoder(text)
+            values = encoder.encode_ordinary(text) if hasattr(encoder, "encode_ordinary") else encoder.encode(text) if hasattr(encoder, "encode") else encoder(text)
             values = list(values)
             if any(isinstance(value, bool) or not isinstance(value, int) for value in values):
                 raise TypeError("encoder returned non-integer tokens")

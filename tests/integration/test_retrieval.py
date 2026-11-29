@@ -18,7 +18,7 @@ from backend.engine import (
 from backend.engine.manifest import build_document_manifest
 from backend.experiments import build_run_plan
 from backend.vectorstore import ChromaStoreStateError, ChromaVectorStore
-from notebooks.config import Config
+from tests.support.research_config import research_config
 
 
 def make_config(tmp_path: Path, *, retrieval_mode: str = "hybrid") -> ResolvedRunConfig:
@@ -36,7 +36,7 @@ def make_config(tmp_path: Path, *, retrieval_mode: str = "hybrid") -> ResolvedRu
     if retrieval_mode != "hybrid":
         values["retrieval_mode"] = retrieval_mode
         values["adaptive_weighting"] = False
-    return ResolvedRunConfig.from_legacy(Config(**values))
+    return ResolvedRunConfig.from_legacy(research_config(**values))
 
 
 def make_plan(tmp_path: Path, *, retrieval_mode: str = "hybrid"):

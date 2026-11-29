@@ -16,6 +16,7 @@ interface Props {
   inventoryError: string | null;
   tokenAvailable: boolean;
   requestPending: boolean;
+  addFirstPdf?: boolean;
   onInventoryChange: (inventory: BootstrapDocumentsResponse) => void;
 }
 
@@ -26,6 +27,7 @@ export function ChatPdfAttachment({
   inventoryError,
   tokenAvailable,
   requestPending,
+  addFirstPdf = false,
   onInventoryChange,
 }: Props) {
   const [open, setOpen] = useState(false);
@@ -181,7 +183,7 @@ export function ChatPdfAttachment({
       ref={trigger}
       className="chat-attachment__trigger"
       type="button"
-      aria-label="Add a PDF to your shared Library"
+      aria-label={addFirstPdf ? "Add PDF to your shared Library" : "Add a PDF to your shared Library"}
       aria-expanded={open}
       aria-controls="chat-pdf-attachment-panel"
       onClick={() => setOpen((value) => !value)}
@@ -189,7 +191,7 @@ export function ChatPdfAttachment({
       title="Add a PDF to your shared Library"
     >
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m8.5 12.5 6.7-6.7a3.2 3.2 0 0 1 4.5 4.5l-8.1 8.1a5 5 0 0 1-7.1-7.1l8.1-8.1"/><path d="m7.8 14.2 7.1-7.1"/></svg>
-      <span>Attach PDF</span>
+      <span>{addFirstPdf ? "Add PDF" : "Attach PDF"}</span>
     </button>
     {open ? <section ref={panel} id="chat-pdf-attachment-panel" className="chat-attachment__panel" aria-label="Add a PDF to your Library" aria-busy={uploading}>
       <div className="chat-attachment__heading"><strong>Add a PDF</strong><button type="button" aria-label="Close PDF upload" onClick={closePanel} disabled={uploading}>×</button></div>

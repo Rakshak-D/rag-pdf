@@ -9,7 +9,23 @@ from types import SimpleNamespace
 
 import pytest
 
-from scripts import start_local_app
+from scripts import start_research_workbench_legacy as start_local_app
+
+
+def _clear_storage_overrides(monkeypatch) -> None:
+    for name in (
+        "RAG_WORKBENCH_LOCAL_STATE_DIR",
+        "RAG_WORKBENCH_BOOTSTRAP_STATE_DIR",
+        "RAG_WORKBENCH_DATA_DIR",
+        "RAG_WORKBENCH_BOOTSTRAP_PDF_SOURCE_DIR",
+        "RAG_WORKBENCH_INDEX_STORAGE_ROOT",
+        "RAG_WORKBENCH_BOOTSTRAP_INDEX_STORAGE_ROOT",
+        "RAG_WORKBENCH_ARTIFACT_STORE_DIR",
+        "RAG_WORKBENCH_CATALOG_DB_PATH",
+        "RAG_WORKBENCH_JOBS_DB_PATH",
+        "RAG_WORKBENCH_BUILD_REPORT_PATH",
+    ):
+        monkeypatch.delenv(name, raising=False)
 
 
 def test_windows_services_start_in_private_process_groups(tmp_path: Path, monkeypatch):
@@ -128,6 +144,7 @@ def test_stop_during_startup_cleans_only_the_started_child(tmp_path, monkeypatch
 
 
 def test_launcher_generates_distinct_server_credentials_and_preserves_configured_roots(tmp_path: Path, monkeypatch):
+    _clear_storage_overrides(monkeypatch)
     source = tmp_path / "pdf-source"
     storage = tmp_path / "index-storage"
     state = tmp_path / "local-state"
@@ -167,6 +184,65 @@ def test_launcher_generates_distinct_server_credentials_and_preserves_configured
     assert "RAG_WORKBENCH_BOOTSTRAP_API_TOKEN" not in gateway
 
 
+def test_launcher_defaults_runtime_and_cache_paths_to_the_checkout(tmp_path: Path, monkeypatch):
+    _clear_storage_overrides(monkeypatch)
+    monkeypatch.setattr(start_local_app, "__file__", str(tmp_path / "scripts" / "start_local_app.py"))
+    for name in (
+        "LOCALAPPDATA",
+        "XDG_STATE_HOME",
+        "RAG_WORKBENCH_LOCAL_STATE_DIR",
+        "RAG_WORKBENCH_BOOTSTRAP_STATE_DIR",
+        "RAG_WORKBENCH_DATA_DIR",
+        "RAG_WORKBENCH_BOOTSTRAP_PDF_SOURCE_DIR",
+        "RAG_WORKBENCH_INDEX_STORAGE_ROOT",
+        "RAG_WORKBENCH_BOOTSTRAP_INDEX_STORAGE_ROOT",
+        "RAG_WORKBENCH_ARTIFACT_STORE_DIR",
+        "RAG_WORKBENCH_CATALOG_DB_PATH",
+        "RAG_WORKBENCH_JOBS_DB_PATH",
+        "HF_HOME",
+        "HF_HUB_CACHE",
+        "HF_ASSETS_CACHE",
+        "TRANSFORMERS_CACHE",
+        "SENTENCE_TRANSFORMERS_HOME",
+        "TORCH_HOME",
+        "XDG_CACHE_HOME",
+        "PIP_CACHE_DIR",
+        "npm_config_cache",
+        "TIKTOKEN_CACHE_DIR",
+        "PLAYWRIGHT_BROWSERS_PATH",
+        "TEMP",
+        "TMP",
+        "TMPDIR",
+    ):
+        monkeypatch.delenv(name, raising=False)
+
+    env = start_local_app._runtime_environment()
+
+    assert env["RAG_WORKBENCH_LOCAL_STATE_DIR"] == str(tmp_path / ".local-state")
+    assert env["RAG_WORKBENCH_DATA_DIR"] == str(tmp_path / "data" / "library")
+    assert env["RAG_WORKBENCH_INDEX_STORAGE_ROOT"] == str(tmp_path / "data" / "indexes")
+    assert env["RAG_WORKBENCH_ARTIFACT_STORE_DIR"] == str(tmp_path / ".local-state" / "artifacts")
+    assert env["RAG_WORKBENCH_CATALOG_DB_PATH"] == str(tmp_path / ".local-state" / "catalog.sqlite3")
+    assert env["RAG_WORKBENCH_JOBS_DB_PATH"] == str(tmp_path / ".local-state" / "jobs.sqlite3")
+    assert env["RAG_WORKBENCH_BOOTSTRAP_STATE_DIR"] == str(tmp_path / ".local-state" / "bootstrap")
+    assert env["HF_HOME"] == str(tmp_path / ".local-cache" / "huggingface")
+    assert env["TORCH_HOME"] == str(tmp_path / ".local-cache" / "torch")
+    assert env["SENTENCE_TRANSFORMERS_HOME"] == str(tmp_path / ".local-cache" / "sentence-transformers")
+    assert env["PIP_CACHE_DIR"] == str(tmp_path / ".local-cache" / "pip")
+    assert env["npm_config_cache"] == str(tmp_path / ".local-cache" / "npm")
+    assert env["TIKTOKEN_CACHE_DIR"] == str(tmp_path / ".local-cache" / "tiktoken")
+    assert env["PLAYWRIGHT_BROWSERS_PATH"] == str(tmp_path / "frontend" / ".playwright")
+    assert env["TEMP"] == env["TMP"] == env["TMPDIR"] == str(tmp_path / ".local-temp")
+    for path in (
+        tmp_path / ".local-state",
+        tmp_path / ".local-cache",
+        tmp_path / ".local-temp",
+        tmp_path / "data" / "library",
+        tmp_path / "data" / "indexes",
+    ):
+        assert path.is_dir()
+
+
 def test_vite_environment_contains_no_credentials_or_user_vite_variables():
     runtime = {
         "PATH": "C:\\Node",
@@ -187,6 +263,7 @@ def test_vite_environment_contains_no_credentials_or_user_vite_variables():
 
 
 def test_launcher_refuses_missing_or_overlapping_roots_without_creating_them(tmp_path: Path, monkeypatch):
+    _clear_storage_overrides(monkeypatch)
     source = tmp_path / "source"
     source.mkdir()
     monkeypatch.setenv("RAG_WORKBENCH_DATA_DIR", str(source))
@@ -198,6 +275,7 @@ def test_launcher_refuses_missing_or_overlapping_roots_without_creating_them(tmp
 
 
 def test_launcher_refuses_state_root_nested_with_source(tmp_path: Path, monkeypatch):
+    _clear_storage_overrides(monkeypatch)
     source = tmp_path / "source"
     source.mkdir()
     monkeypatch.setenv("RAG_WORKBENCH_DATA_DIR", str(source))

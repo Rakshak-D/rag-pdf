@@ -80,7 +80,7 @@ def _default_loader(model_name: str, pretrained: str, device: str) -> ImageModel
 
     import open_clip
 
-    model, preprocess, _ = open_clip.create_model_and_transforms(
+    model, _, preprocess = open_clip.create_model_and_transforms(
         model_name=model_name,
         pretrained=pretrained,
     )

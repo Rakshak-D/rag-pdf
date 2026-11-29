@@ -18,12 +18,12 @@ from backend.embeddings import (
     ImageEmbeddingOutputError,
     ImageModelComponents,
 )
-from notebooks.config import Config
+from tests.support.research_config import research_config
 
 
 def make_config(tmp_path: Path, *, model_name: str = "ViT-B-32", pretrained: str = "fake"):
     return ResolvedRunConfig.from_legacy(
-        Config(
+        research_config(
             pdf_dir=str(tmp_path / "pdfs"),
             images_dir=str(tmp_path / "images"),
             database_dir=str(tmp_path / "database"),

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
@@ -151,4 +152,29 @@ describe("research result details", () => {
     expect(screen.getByText("generation_failed")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Download original JSON" })).toBeInTheDocument();
   });
+});
+
+it("lets the user load a result after refresh invalidates an in-flight request", async () => {
+  const load = vi.fn<WorkbenchApiClient["loadArtifactResult"]>()
+    .mockImplementationOnce(() => new Promise(() => {}))
+    .mockResolvedValue({ artifact_type: "evaluation_result", serialization_schema_version: "1",
+      payload: { status: "partial" }, raw_json: '{"status":"partial"}' });
+  const client = resultClient({ load });
+
+  function RefreshableArtifact() {
+    const [refreshKey, setRefreshKey] = useState(0);
+    return <ArtifactDetailPage client={client} connected refreshKey={refreshKey}
+      onRefresh={() => setRefreshKey((key) => key + 1)} />;
+  }
+
+  render(<MemoryRouter initialEntries={[`/artifacts/${artifact().artifact_id}`]}><Routes>
+    <Route path="/artifacts/:artifactId" element={<RefreshableArtifact />} />
+  </Routes></MemoryRouter>);
+  const user = userEvent.setup();
+  await user.click(await screen.findByRole("button", { name: "Load result JSON" }));
+  expect(screen.getByRole("button", { name: "Loading result…" })).toBeDisabled();
+  await user.click(screen.getByRole("button", { name: "Refresh" }));
+  await user.click(await screen.findByRole("button", { name: "Load result JSON" }));
+  expect(await screen.findByRole("button", { name: "Reload result JSON" })).toBeEnabled();
+  expect(load).toHaveBeenCalledTimes(2);
 });

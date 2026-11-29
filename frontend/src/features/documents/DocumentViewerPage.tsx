@@ -197,6 +197,7 @@ export function DocumentViewerPage({ token }: { token: string | null }) {
     return state?.citation ? 30 : 55;
   });
   const [hostWidth, setHostWidth] = useState(0);
+  const [pageText, setPageText] = useState<{ documentId: string; manifestHash: string; page: number; text: string } | null>(null);
   const [pageError, setPageError] = useState<string | null>(null);
   const [renderedTextLayer, setRenderedTextLayer] = useState<RenderedTextLayer | null>(null);
   const [evidenceState, setEvidenceState] = useState<EvidenceState>({ status: "none" });
@@ -360,6 +361,7 @@ export function DocumentViewerPage({ token }: { token: string | null }) {
     textLayerRef.current?.cancel();
     textLayerRef.current = null;
     setRenderedTextLayer(null);
+    setPageText(null);
     setEvidenceState({ status: "none" });
     setRetrievedMarks([]);
     textHost?.replaceChildren();
@@ -442,6 +444,10 @@ export function DocumentViewerPage({ token }: { token: string | null }) {
         const textContent = await pdfPage.getTextContent();
         if (!isCurrent()) return;
         const lineBreakAfter = pdfJsLineBreakAfter(textContent.items);
+        const extracted = textContent.items.flatMap((item) =>
+          "str" in item ? [item.str + (item.hasEOL ? "\n" : " ")] : [],
+        ).join("").trim();
+        setPageText({ documentId: viewer.content.document_id, manifestHash: viewer.content.manifest_hash, page, text: extracted });
         const textLayer = new TextLayer({ textContentSource: textContent, container: textHost, viewport });
         textLayerRef.current = textLayer;
         await textLayer.render();
@@ -664,6 +670,12 @@ export function DocumentViewerPage({ token }: { token: string | null }) {
           >
             <canvas ref={canvas} aria-label={`PDF page ${page} of ${viewer.content.page_count}`} aria-hidden={pageError ? true : undefined} />
             <div className="textLayer pdf-viewer__text-layer" ref={textLayerHost} aria-hidden="true" />
+            {renderStatus === "ready" && pageText?.page === page &&
+              pageText.documentId === viewer.content.document_id && pageText.manifestHash === viewer.content.manifest_hash ? (
+                <section className="sr-only" aria-label={`Extracted text for PDF page ${page}`}>
+                  <p>{pageText.text || "This page has no extractable text."}</p>
+                </section>
+              ) : null}
             {evidenceState.status === "matched" ? evidenceState.marks.map((mark, index) =>
               <span
                 className="pdf-viewer__evidence-mark"

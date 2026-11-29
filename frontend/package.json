@@ -10,7 +10,11 @@
     "test:watch": "vitest",
     "test:e2e": "playwright test --config playwright.config.ts",
     "build": "tsc --noEmit && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "build:app": "vite build"
+  },
+  "engines": {
+    "node": "^22.13.0 || ^24.0.0"
   },
   "dependencies": {
     "pdfjs-dist": "6.5.438",

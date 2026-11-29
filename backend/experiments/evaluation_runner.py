@@ -107,7 +107,7 @@ class EvaluationRunner:
         return cases
 
     @staticmethod
-    def _pages(result: HybridRetrievalResult) -> set[str]:
+    def _pages(result: HybridRetrievalResult, *, qualified: bool = False) -> set[str]:
         pages: set[str] = set()
         for hit in result.text_hits:
             metadata = hit.metadata if isinstance(hit.metadata, dict) else {}
@@ -115,8 +115,14 @@ class EvaluationRunner:
             if isinstance(value, bool) or not isinstance(value, (str, int, float)):
                 continue
             page = str(value).strip()
-            if page:
-                pages.add(page)
+            if not page:
+                continue
+            if qualified:
+                source = metadata.get("source")
+                if not isinstance(source, str) or not source or "/" in source or "\\" in source:
+                    continue
+                page = f"{source}#{page}"
+            pages.add(page)
         return pages
 
     @staticmethod
@@ -215,7 +221,7 @@ class EvaluationRunner:
             result = scorer.score(context.text_context, generation.response, "retrieved_context")
         return _observation(trace_id, "M15", "GT Coverage / Context Utilization", result.status, result.value, "percent", "higher_is_better", reference_kind, "legacy-m15-v1", result.reason_code, "Reference coverage using semantic sentence similarity when an embedder is injected, otherwise lexical multiset term-frequency overlap; not a factuality test.", model_identifier=result.model_identifier)
 
-    def _metrics(self, trace_id: str, case: BenchmarkCase, retrieval: HybridRetrievalResult | None, context: EvidenceContext | None, generation: GenerationResult | None, failure: TraceFailure | None, *, generation_attempted: bool = False, generation_elapsed: object | None = None, generation_timing_error: str | None = None, cpu_measurement: object | None = None, ram_measurement: object | None = None, model_identifier: str | None = None, config: object, embedding_time_scorer: EmbeddingTimeMetricAdapter, index_size_scorer: IndexSizeMetricAdapter, rouge_scorer: RougeScorerAdapter, nltk_scorer: NltkMetricsAdapter, bertscore_scorer: BertScoreAdapter, fcd_scorer: FcdMetricAdapter, faithfulness_scorer: FaithfulnessMetricAdapter, gt_coverage_scorer: GtCoverageMetricAdapter, throughput_scorer: ThroughputMetricAdapter, cpu_scorer: CpuUsageMetricAdapter, ram_scorer: RamUsageMetricAdapter, retrieval_similarity_scorer: RetrievalSimilarityMetricAdapter) -> list[MetricObservation]:
+    def _metrics(self, trace_id: str, case: BenchmarkCase, retrieval: HybridRetrievalResult | None, context: EvidenceContext | None, generation: GenerationResult | None, failure: TraceFailure | None, *, qualified_coverage: bool = False, generation_attempted: bool = False, generation_elapsed: object | None = None, generation_timing_error: str | None = None, cpu_measurement: object | None = None, ram_measurement: object | None = None, model_identifier: str | None = None, config: object, embedding_time_scorer: EmbeddingTimeMetricAdapter, index_size_scorer: IndexSizeMetricAdapter, rouge_scorer: RougeScorerAdapter, nltk_scorer: NltkMetricsAdapter, bertscore_scorer: BertScoreAdapter, fcd_scorer: FcdMetricAdapter, faithfulness_scorer: FaithfulnessMetricAdapter, gt_coverage_scorer: GtCoverageMetricAdapter, throughput_scorer: ThroughputMetricAdapter, cpu_scorer: CpuUsageMetricAdapter, ram_scorer: RamUsageMetricAdapter, retrieval_similarity_scorer: RetrievalSimilarityMetricAdapter) -> list[MetricObservation]:
         observations: list[MetricObservation] = []
         observations.append(self._embedding_time_metric(trace_id, retrieval, embedding_time_scorer))
         observations.append(self._index_size_metric(trace_id, retrieval, index_size_scorer))
@@ -225,13 +231,14 @@ class EvaluationRunner:
         else:
             observations.append(_observation(trace_id, "M3", "Retrieval latency", "failed", None, "seconds", "lower_is_better", "no_reference", "legacy-m3-v1", "retrieval_failed", "Retrieval did not produce a result."))
         observations.append(self._retrieval_similarity_metric(trace_id, retrieval, config.retrieval_mode, retrieval_similarity_scorer))
+        coverage_version = "document-m5-v2" if qualified_coverage else "legacy-m5-v1"
         if not case.required_pages:
-            observations.append(_observation(trace_id, "M5", "Top-k page coverage", "skipped", None, "percent", "higher_is_better", "retrieved_context", "legacy-m5-v1", "no_required_pages", "Coverage is undefined without required pages."))
+            observations.append(_observation(trace_id, "M5", "Top-k page coverage", "skipped", None, "percent", "higher_is_better", "retrieved_context", coverage_version, "no_required_pages", "Coverage is undefined without required pages."))
         elif retrieval is None:
-            observations.append(_observation(trace_id, "M5", "Top-k page coverage", "failed", None, "percent", "higher_is_better", "retrieved_context", "legacy-m5-v1", "retrieval_failed", "Coverage requires retrieved pages."))
+            observations.append(_observation(trace_id, "M5", "Top-k page coverage", "failed", None, "percent", "higher_is_better", "retrieved_context", coverage_version, "retrieval_failed", "Coverage requires retrieved pages."))
         else:
-            found = len(set(case.required_pages) & self._pages(retrieval))
-            observations.append(_observation(trace_id, "M5", "Top-k page coverage", "computed", 100.0 * found / len(case.required_pages), "percent", "higher_is_better", "retrieved_context", "legacy-m5-v1", note="100 times required retrieved pages divided by required pages."))
+            found = len(set(case.required_pages) & self._pages(retrieval, qualified=qualified_coverage))
+            observations.append(_observation(trace_id, "M5", "Top-k page coverage", "computed", 100.0 * found / len(case.required_pages), "percent", "higher_is_better", "retrieved_context", coverage_version, note="100 times required retrieved pages divided by required pages."))
         if context is not None and context.text_context:
             observations.append(_observation(trace_id, "M9", "Context length", "computed", float(len(context.text_context)), "characters", "descriptive", "retrieved_context", "legacy-m9-v1", note="Character length of non-empty formatted text context."))
         else:
@@ -343,6 +350,7 @@ class EvaluationRunner:
 
     def run(self, suite: BenchmarkSuite) -> EvaluationRunResult:
         cases = self._validate_suite(suite)
+        qualified_coverage = any("#" in page for case in cases for page in case.required_pages)
         traces: list[QueryTrace] = []
         observations: list[MetricObservation] = []
         outcomes: list[EvaluationCaseOutcome] = []
@@ -377,12 +385,20 @@ class EvaluationRunner:
                     raise EvaluationRunnerError("retrieval result identity mismatch")
                 if retrieval_result.modalities != case.modalities:
                     raise EvaluationRunnerError("retrieval modalities do not match benchmark case")
-                if retrieval_result.effective_text_k != text_k or retrieval_result.effective_image_k != image_k:
-                    raise EvaluationRunnerError("retrieval limits do not match benchmark case")
+                for effective, requested in (
+                    (retrieval_result.effective_text_k, text_k),
+                    (retrieval_result.effective_image_k, image_k),
+                ):
+                    if requested is None:
+                        valid_limit = effective is None
+                    else:
+                        valid_limit = effective is not None and 0 <= effective <= requested
+                    if not valid_limit:
+                        raise EvaluationRunnerError("retrieval limits do not match benchmark case")
             except Exception as exc:
                 failure = _failure("retrieval", "retrieval_failed", exc)
                 trace = build_failed_query_trace(self._plan, query=case.query, modalities=case.modalities, text_k=text_k, image_k=image_k, failure=failure)
-                observations.extend(self._metrics(trace.trace_id, case, None, None, None, failure, model_identifier=None, config=config, embedding_time_scorer=embedding_time_scorer, index_size_scorer=index_size_scorer, rouge_scorer=rouge_scorer, nltk_scorer=nltk_scorer, bertscore_scorer=bertscore_scorer, fcd_scorer=fcd_scorer, faithfulness_scorer=faithfulness_scorer, gt_coverage_scorer=gt_coverage_scorer, throughput_scorer=throughput_scorer, cpu_scorer=cpu_scorer, ram_scorer=ram_scorer, retrieval_similarity_scorer=retrieval_similarity_scorer))
+                observations.extend(self._metrics(trace.trace_id, case, None, None, None, failure, qualified_coverage=qualified_coverage, model_identifier=None, config=config, embedding_time_scorer=embedding_time_scorer, index_size_scorer=index_size_scorer, rouge_scorer=rouge_scorer, nltk_scorer=nltk_scorer, bertscore_scorer=bertscore_scorer, fcd_scorer=fcd_scorer, faithfulness_scorer=faithfulness_scorer, gt_coverage_scorer=gt_coverage_scorer, throughput_scorer=throughput_scorer, cpu_scorer=cpu_scorer, ram_scorer=ram_scorer, retrieval_similarity_scorer=retrieval_similarity_scorer))
                 traces.append(trace); outcomes.append(EvaluationCaseOutcome(case.case_id, "failed", "retrieval", trace.trace_id, failure.error_code)); continue
             try:
                 context = self._context_formatter.format(retrieval_result, self._plan)
@@ -393,7 +409,7 @@ class EvaluationRunner:
             except Exception as exc:
                 failure = _failure("context", "context_failed", exc)
                 trace = build_query_trace(retrieval_result, self._plan, failure=failure)
-                observations.extend(self._metrics(trace.trace_id, case, retrieval_result, None, None, failure, model_identifier=None, config=config, embedding_time_scorer=embedding_time_scorer, index_size_scorer=index_size_scorer, rouge_scorer=rouge_scorer, nltk_scorer=nltk_scorer, bertscore_scorer=bertscore_scorer, fcd_scorer=fcd_scorer, faithfulness_scorer=faithfulness_scorer, gt_coverage_scorer=gt_coverage_scorer, throughput_scorer=throughput_scorer, cpu_scorer=cpu_scorer, ram_scorer=ram_scorer, retrieval_similarity_scorer=retrieval_similarity_scorer))
+                observations.extend(self._metrics(trace.trace_id, case, retrieval_result, None, None, failure, qualified_coverage=qualified_coverage, model_identifier=None, config=config, embedding_time_scorer=embedding_time_scorer, index_size_scorer=index_size_scorer, rouge_scorer=rouge_scorer, nltk_scorer=nltk_scorer, bertscore_scorer=bertscore_scorer, fcd_scorer=fcd_scorer, faithfulness_scorer=faithfulness_scorer, gt_coverage_scorer=gt_coverage_scorer, throughput_scorer=throughput_scorer, cpu_scorer=cpu_scorer, ram_scorer=ram_scorer, retrieval_similarity_scorer=retrieval_similarity_scorer))
                 traces.append(trace); outcomes.append(EvaluationCaseOutcome(case.case_id, "failed", "context", trace.trace_id, failure.error_code)); continue
             generation_attempted = True
             reached = "generation"
@@ -471,7 +487,7 @@ class EvaluationRunner:
                 generation = None
                 failure = _failure("generation", "generation_failed", exc, attempts=getattr(exc, "attempts", None), elapsed=getattr(exc, "elapsed_seconds", None))
                 trace = build_query_trace(retrieval_result, self._plan, context=context, failure=failure)
-            observations.extend(self._metrics(trace.trace_id, case, retrieval_result, context, generation, failure, generation_attempted=generation_attempted, generation_elapsed=generation_elapsed, generation_timing_error=generation_timing_error, cpu_measurement=cpu_measurement, ram_measurement=ram_measurement, model_identifier=config.llm_model if generation_attempted else None, config=config, embedding_time_scorer=embedding_time_scorer, index_size_scorer=index_size_scorer, rouge_scorer=rouge_scorer, nltk_scorer=nltk_scorer, bertscore_scorer=bertscore_scorer, fcd_scorer=fcd_scorer, faithfulness_scorer=faithfulness_scorer, gt_coverage_scorer=gt_coverage_scorer, throughput_scorer=throughput_scorer, cpu_scorer=cpu_scorer, ram_scorer=ram_scorer, retrieval_similarity_scorer=retrieval_similarity_scorer))
+            observations.extend(self._metrics(trace.trace_id, case, retrieval_result, context, generation, failure, qualified_coverage=qualified_coverage, generation_attempted=generation_attempted, generation_elapsed=generation_elapsed, generation_timing_error=generation_timing_error, cpu_measurement=cpu_measurement, ram_measurement=ram_measurement, model_identifier=config.llm_model if generation_attempted else None, config=config, embedding_time_scorer=embedding_time_scorer, index_size_scorer=index_size_scorer, rouge_scorer=rouge_scorer, nltk_scorer=nltk_scorer, bertscore_scorer=bertscore_scorer, fcd_scorer=fcd_scorer, faithfulness_scorer=faithfulness_scorer, gt_coverage_scorer=gt_coverage_scorer, throughput_scorer=throughput_scorer, cpu_scorer=cpu_scorer, ram_scorer=ram_scorer, retrieval_similarity_scorer=retrieval_similarity_scorer))
             traces.append(trace)
             outcomes.append(EvaluationCaseOutcome(case.case_id, "succeeded" if trace.status == "succeeded" else "failed", reached, trace.trace_id, trace.error_code))
         m16_model = next((item.model_identifier for item in observations if item.metric_id == "M16" and item.status == "computed" and item.model_identifier is not None), None)

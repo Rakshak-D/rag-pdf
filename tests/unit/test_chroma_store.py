@@ -8,7 +8,7 @@ import pytest
 from backend.config import PathContainmentError, ResolvedRunConfig
 from backend.experiments import build_run_plan
 from backend.vectorstore import ChromaStoreInputError, ChromaStoreStateError, ChromaVectorStore
-from notebooks.config import Config
+from tests.support.research_config import research_config
 
 
 def make_plan(
@@ -18,7 +18,7 @@ def make_plan(
     pdf_dir: Path | None = None,
 ):
     config = ResolvedRunConfig.from_legacy(
-        Config(
+        research_config(
             pdf_dir=str(pdf_dir or (tmp_path / "pdfs")),
             images_dir=str(tmp_path / "images"),
             database_dir=str(tmp_path / "database"),

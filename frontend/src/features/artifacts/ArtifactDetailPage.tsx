@@ -104,6 +104,7 @@ export function ArtifactDetailPage({ client, connected, refreshKey, onRefresh }:
       return () => { active = false; resultRequestSerial.current += 1; };
     }
     setArtifact(null); setMetadataError(null); setMetadataLoading(true);
+    setResultLoading(false); setResultError(null); setResult(undefined); setResultRawJson(null); setResultLoaded(false); setExportError(null);
     void client.getArtifact(artifactId).then((record) => { if (active) setArtifact(record); }).catch((reason: unknown) => {
       if (active) setMetadataError(apiErrorText(reason));
     }).finally(() => { if (active) setMetadataLoading(false); });

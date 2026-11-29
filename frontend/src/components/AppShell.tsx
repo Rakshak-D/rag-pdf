@@ -61,6 +61,7 @@ export function AppShell({ children, readingMode = false, pdfViewerOpen = false 
   useEffect(() => { setMobileOpen(false); }, [location.pathname]);
 
   const title = sectionFor(location.pathname);
+  const libraryOpen = location.pathname === "/documents";
   const closeMobileToMain = () => {
     setMobileOpen(false);
     requestAnimationFrame(() => document.getElementById("main-content")?.focus());
@@ -70,7 +71,7 @@ export function AppShell({ children, readingMode = false, pdfViewerOpen = false 
     menuButton.current?.focus();
   };
 
-  return <div className={`app-frame${collapsed ? " app-frame--collapsed" : ""}${mobileOpen ? " app-frame--mobile-open" : ""}${readingMode ? " app-frame--reading" : ""}${pdfViewerOpen ? " app-frame--pdf-open" : ""}`}>
+  return <div className={`app-frame${collapsed ? " app-frame--collapsed" : ""}${mobileOpen ? " app-frame--mobile-open" : ""}${readingMode ? " app-frame--reading" : ""}${pdfViewerOpen ? " app-frame--pdf-open" : ""}${libraryOpen ? " app-frame--library" : ""}`}>
     <a className="skip-link" href="#main-content">Skip to content</a>
     {mobileOpen ? <button className="mobile-scrim" type="button" aria-label="Close navigation" onClick={closeMobileToButton} /> : null}
     <aside ref={sidebar} id="main-sidebar" className={`sidebar${mobileOpen ? " sidebar--mobile-open" : ""}`} aria-label="Primary sidebar" role={mobileOpen ? "dialog" : undefined} aria-modal={mobileOpen || undefined}>

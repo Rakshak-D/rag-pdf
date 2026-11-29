@@ -11,12 +11,14 @@ interface Props {
   onSubmit: (event?: FormEvent<HTMLFormElement>) => void;
   onKeyDown: (event: KeyboardEvent<HTMLTextAreaElement>) => void;
   attachmentControl?: ReactNode;
+  blockedActions?: ReactNode;
 }
 
-export function ChatComposer({ question, mode, pending, disabledReason, textareaRef, onChange, onSubmit, onKeyDown, attachmentControl }: Props) {
+export function ChatComposer({ question, mode, pending, disabledReason, textareaRef, onChange, onSubmit, onKeyDown, attachmentControl, blockedActions }: Props) {
   const blocked = pending || disabledReason !== null;
   return <div className="chat-compose-area">
-    {disabledReason ? <p className="chat-compose-hint" role="status">{disabledReason}</p> : null}
+    {disabledReason ? <p id="chat-composer-status" className="chat-compose-hint" role="status">{disabledReason}</p> : null}
+    {blockedActions ? <div className="chat-blocked-actions">{blockedActions}</div> : null}
     <form className="chat-composer" onSubmit={(event) => onSubmit(event)}>
       <label className="sr-only" htmlFor="chat-question">Message</label>
       <textarea
@@ -29,7 +31,7 @@ export function ChatComposer({ question, mode, pending, disabledReason, textarea
         placeholder={mode === "general" ? "Ask a question…" : "Ask about the selected PDFs…"}
         disabled={pending}
         rows={3}
-        aria-describedby="chat-composer-help"
+        aria-describedby={disabledReason ? "chat-composer-status chat-composer-help" : "chat-composer-help"}
       />
       <div className="chat-composer__foot">
         <div className="chat-composer__actions">
@@ -40,7 +42,7 @@ export function ChatComposer({ question, mode, pending, disabledReason, textarea
           </button>
         </div>
       </div>
-      <p id="chat-composer-help" className="chat-composer__help">Enter to send · Shift+Enter for a new line</p>
+      <p id="chat-composer-help" className="chat-composer__help">{!blocked && "Enter to send · "}Shift+Enter for a new line</p>
     </form>
   </div>;
 }

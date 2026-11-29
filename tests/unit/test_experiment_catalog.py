@@ -24,14 +24,14 @@ from backend.experiments import (
     build_failed_query_trace,
 )
 from backend.experiments.ablation_runner import _comparison
-from notebooks.config import Config
+from tests.support.research_config import research_config
 from tests.unit.test_artifact_store import _failed_ablation
 from tests.unit.test_experiment_serialization import _evaluation
 from backend.experiments.tracing import TraceFailure
 
 
 def _plan():
-    base = ResolvedRunConfig.from_legacy(Config(reset_collections_on_start=False))
+    base = ResolvedRunConfig.from_legacy(research_config(reset_collections_on_start=False))
     return build_ablation_plan(base, "b" * 64)
 
 

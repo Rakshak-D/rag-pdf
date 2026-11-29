@@ -332,3 +332,22 @@ test("existing copy and source-navigation feedback remains announced once", asyn
   await expect(page.locator(".pdf-viewer-context")).toContainText("Citation · page 2");
   await assertLoopbackOnly(page);
 });
+
+
+test("opening the PDF from the evidence inspector restores its initiating control", async ({ page }) => {
+  await openDesk(page);
+  await ask(page);
+  await page.getByRole("button", { name: /source items/ }).click();
+  const inspector = page.getByRole("dialog", { name: "Source evidence" });
+  const open = inspector.locator('button[id$="-T2"]');
+  await open.click();
+  await expect(inspector).toHaveCount(0);
+  const viewer = page.getByRole("dialog", { name: "PDF viewer" });
+  await expect(viewer).toBeVisible();
+  await expect(page.getByTestId("pdf-page-frame")).toHaveAttribute("data-page-number", "2");
+  await expect(viewer.getByRole("region", { name: "Extracted text for PDF page 2" })).toContainText("John Klein");
+  await page.keyboard.press("Escape");
+  await expect(viewer).toHaveCount(0);
+  await expect(open).toBeFocused();
+  await assertLoopbackOnly(page);
+});

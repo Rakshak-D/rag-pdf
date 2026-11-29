@@ -48,7 +48,8 @@ describe("Documents page", () => {
     const fetcher = vi.fn<typeof fetch>();
     stubBootstrapFetch(fetcher);
     mount();
-    expect(screen.getByRole("heading", { name: "Documents" })).toBeInTheDocument();
+    expect(screen.getByRole("heading", { name: "Library", level: 1 })).toHaveFocus();
+    expect(screen.getByRole("link", { name: "Back to Chat" })).toHaveAttribute("href", "/");
     expect(screen.getByText("Connect to view your PDFs.")).toBeInTheDocument();
     expect(screen.getByLabelText("PDF file")).toBeDisabled();
     expect(screen.getAllByRole("link", { name: "Library" })).toHaveLength(1);

@@ -96,7 +96,7 @@ class ExperimentSecurityMiddleware(BaseHTTPMiddleware):
         self._api_token = api_token
 
     async def dispatch(self, request: Request, call_next):
-        if request.url.path.startswith("/api/v1/"):
+        if request.scope["path"] != "/health":
             header = request.headers.get("authorization", "")
             supplied = header[7:] if header.startswith("Bearer ") else ""
             if not supplied or not hmac.compare_digest(supplied, self._api_token):

@@ -5,7 +5,7 @@ import json
 import pytest
 
 from backend.config.schema import ResolvedRunConfig
-from notebooks.config import Config
+from tests.support.research_config import research_config
 from scripts.index_bootstrap import BootstrapError, main, preview
 
 
@@ -14,7 +14,7 @@ def inputs(tmp_path):
     source.mkdir()
     (source / "document.pdf").write_bytes(b"synthetic PDF")
     storage = tmp_path / "index"
-    config = ResolvedRunConfig.from_legacy(Config(pdf_dir=str(source), reset_collections_on_start=False))
+    config = ResolvedRunConfig.from_legacy(research_config(pdf_dir=str(source), reset_collections_on_start=False))
     path = tmp_path / "config.json"
     path.write_text(json.dumps(config.model_dump(mode="json")), encoding="utf-8")
     return path, source, storage

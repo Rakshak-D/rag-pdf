@@ -8,7 +8,7 @@ from backend.engine.reranking import CrossEncoderReranker
 from backend.config import ResolvedRunConfig
 from backend.engine.manifest import build_document_manifest
 from backend.experiments import build_run_plan
-from notebooks.config import Config
+from tests.support.research_config import research_config
 from tests.integration.test_retrieval import (
     QueryImageAdapter,
     QueryTextAdapter,
@@ -21,7 +21,7 @@ def test_hybrid_retrieval_fuses_each_modality_and_keeps_models_injected(tmp_path
     pdf_dir = tmp_path / "pdfs"
     pdf_dir.mkdir()
     (pdf_dir / "document.pdf").write_bytes(b"deterministic source")
-    config = ResolvedRunConfig.from_legacy(Config(pdf_dir=str(pdf_dir), images_dir=str(tmp_path / "images"), database_dir=str(tmp_path / "database"), results_dir=str(tmp_path / "results"), model_comparison_results_dir=str(tmp_path / "model-comparison"), retrieval_results_dir=str(tmp_path / "retrieval-results"), text_k=5, image_k=5, reset_collections_on_start=False, use_reranker=False, use_cross_modal_boost=False))
+    config = ResolvedRunConfig.from_legacy(research_config(pdf_dir=str(pdf_dir), images_dir=str(tmp_path / "images"), database_dir=str(tmp_path / "database"), results_dir=str(tmp_path / "results"), model_comparison_results_dir=str(tmp_path / "model-comparison"), retrieval_results_dir=str(tmp_path / "retrieval-results"), text_k=5, image_k=5, reset_collections_on_start=False, use_reranker=False, use_cross_modal_boost=False))
     plan = build_run_plan(config, build_document_manifest(pdf_dir).content_hash)
     storage = tmp_path / "owned"
     make_store(storage, plan, image=False)
@@ -49,7 +49,7 @@ def test_hybrid_empty_modality_does_not_load_query_adapter(tmp_path: Path):
     pdf_dir = tmp_path / "pdfs"
     pdf_dir.mkdir()
     (pdf_dir / "document.pdf").write_bytes(b"deterministic source")
-    config = ResolvedRunConfig.from_legacy(Config(pdf_dir=str(pdf_dir), images_dir=str(tmp_path / "images"), database_dir=str(tmp_path / "database"), results_dir=str(tmp_path / "results"), model_comparison_results_dir=str(tmp_path / "model-comparison"), retrieval_results_dir=str(tmp_path / "retrieval-results"), text_k=5, image_k=5, reset_collections_on_start=False, use_reranker=False, use_cross_modal_boost=False))
+    config = ResolvedRunConfig.from_legacy(research_config(pdf_dir=str(pdf_dir), images_dir=str(tmp_path / "images"), database_dir=str(tmp_path / "database"), results_dir=str(tmp_path / "results"), model_comparison_results_dir=str(tmp_path / "model-comparison"), retrieval_results_dir=str(tmp_path / "retrieval-results"), text_k=5, image_k=5, reset_collections_on_start=False, use_reranker=False, use_cross_modal_boost=False))
     plan = build_run_plan(config, build_document_manifest(pdf_dir).content_hash)
     storage = tmp_path / "owned"
     make_store(storage, plan, text=False, image=False)
@@ -68,13 +68,15 @@ def test_hybrid_empty_modality_does_not_load_query_adapter(tmp_path: Path):
         modalities=("text",), text_adapter=MustNotLoad(config),
     )
     assert result.text_hits == ()
+    assert result.effective_text_k == 0
+    assert result.diagnostics["requested_text_k"] == 5
 
 
 def test_reranking_diagnostics_keep_pre_rerank_candidate_pool_size(tmp_path: Path):
     pdf_dir = tmp_path / "pdfs"
     pdf_dir.mkdir()
     (pdf_dir / "document.pdf").write_bytes(b"deterministic source")
-    config = ResolvedRunConfig.from_legacy(Config(pdf_dir=str(pdf_dir), images_dir=str(tmp_path / "images"), database_dir=str(tmp_path / "database"), results_dir=str(tmp_path / "results"), model_comparison_results_dir=str(tmp_path / "model-comparison"), retrieval_results_dir=str(tmp_path / "retrieval-results"), text_k=5, image_k=5, rerank_k=1, reset_collections_on_start=False, use_reranker=True, use_cross_modal_boost=False))
+    config = ResolvedRunConfig.from_legacy(research_config(pdf_dir=str(pdf_dir), images_dir=str(tmp_path / "images"), database_dir=str(tmp_path / "database"), results_dir=str(tmp_path / "results"), model_comparison_results_dir=str(tmp_path / "model-comparison"), retrieval_results_dir=str(tmp_path / "retrieval-results"), text_k=5, image_k=5, rerank_k=1, reset_collections_on_start=False, use_reranker=True, use_cross_modal_boost=False))
     plan = build_run_plan(config, build_document_manifest(pdf_dir).content_hash)
     storage = tmp_path / "owned"
     make_store(storage, plan, image=False)
@@ -94,7 +96,7 @@ def test_verified_hybrid_result_formats_into_bounded_evidence_context(tmp_path: 
     pdf_dir = tmp_path / "pdfs"
     pdf_dir.mkdir()
     (pdf_dir / "document.pdf").write_bytes(b"deterministic source")
-    config = ResolvedRunConfig.from_legacy(Config(pdf_dir=str(pdf_dir), images_dir=str(tmp_path / "images"), database_dir=str(tmp_path / "database"), results_dir=str(tmp_path / "results"), model_comparison_results_dir=str(tmp_path / "model-comparison"), retrieval_results_dir=str(tmp_path / "retrieval-results"), text_k=5, image_k=5, max_context_tokens=80, reset_collections_on_start=False, use_reranker=False, use_cross_modal_boost=False))
+    config = ResolvedRunConfig.from_legacy(research_config(pdf_dir=str(pdf_dir), images_dir=str(tmp_path / "images"), database_dir=str(tmp_path / "database"), results_dir=str(tmp_path / "results"), model_comparison_results_dir=str(tmp_path / "model-comparison"), retrieval_results_dir=str(tmp_path / "retrieval-results"), text_k=5, image_k=5, max_context_tokens=80, reset_collections_on_start=False, use_reranker=False, use_cross_modal_boost=False))
     plan = build_run_plan(config, build_document_manifest(pdf_dir).content_hash)
     storage = tmp_path / "owned"
     make_store(storage, plan, image=False)

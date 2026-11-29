@@ -43,12 +43,19 @@
 }
 
 .app-frame--reading .main-content {
+  display: flex;
   width: 100%;
   max-width: none;
   height: 100%;
   min-height: 0;
+  flex-direction: column;
   padding: 0;
   overflow: hidden;
+}
+
+.app-frame--reading .reading-route {
+  min-height: 0;
+  flex: 1 1 0;
 }
 
 .app-frame--reading .reading-desk {
@@ -180,6 +187,7 @@
   gap: clamp(24px, 5vw, 76px);
   margin: 0 auto;
   padding: 18px 0 26px;
+  overflow-y: auto;
 }
 
 .app-frame--reading .reading-first-run__controls {
@@ -321,7 +329,7 @@
   flex: 1 1 auto;
   flex-direction: column;
   margin: 0 auto;
-  padding: 12px 0 18px;
+  padding-top: 12px;
 }
 .app-frame--reading .chat-transcript {
   display: flex;
@@ -406,6 +414,13 @@
 .app-frame--reading .chat-thinking__dots i:nth-child(3) { animation-delay: 280ms; }
 @keyframes reading-wait { from { opacity: .35; transform: translateY(0); } to { opacity: 1; transform: translateY(-2px); } }
 
+.app-frame--reading .reading-composer {
+  width: min(720px, 100%);
+  flex: 0 0 auto;
+  margin: 0 auto;
+  padding-bottom: 18px;
+}
+
 .app-frame--reading .chat-compose-area { width: 100%; flex: 0 0 auto; margin: 0; padding: 0; background: transparent; }
 .app-frame--reading .chat-compose-hint { margin: 0 0 8px; color: #d9c6a8; font: 14px/1.45 "Reading Instrument Sans", sans-serif; }
 .app-frame--reading .chat-composer {
@@ -460,7 +475,6 @@
     justify-content: flex-start;
     gap: 8px;
     padding: 4px 0 12px;
-    overflow-y: auto;
   }
   .app-frame--reading .reading-first-run__preview { width: 100%; height: 290px; min-height: 270px; flex: 0 0 290px; order: -1; }
   .app-frame--reading .sample-pdf-preview { gap: 5px; }
@@ -471,8 +485,7 @@
   .app-frame--reading .reading-sample-identity__icon { width: 28px; height: 34px; font-size: 9px; }
   .app-frame--reading .reading-sample-identity strong { font-size: 13px; }
   .app-frame--reading .reading-sample-identity small { font-size: 12px; }
-  .app-frame--reading .reading-first-run__controls > .chat-compose-area { order: 2; }
-  .app-frame--reading .reading-suggestions { order: 3; grid-template-columns: 1fr; gap: 6px; }
+  .app-frame--reading .reading-suggestions { order: 2; grid-template-columns: 1fr; gap: 6px; }
   .app-frame--reading .reading-suggestions button { width: 100%; min-height: 44px; padding: 8px 12px; font-size: 14px; }
   .app-frame--reading .chat-composer textarea { min-height: 48px; font-size: 16px; }
   .app-frame--reading .chat-composer__help { font-size: 11px; }
@@ -627,7 +640,7 @@
 }
 
 @media (min-width: 761px) {
-  .app-frame--pdf-open .reading-conversation { width: min(37vw, 540px); margin-left: 0; margin-right: auto; }
+  .app-frame--pdf-open :is(.reading-conversation, .reading-composer) { width: min(37vw, 540px); margin-left: 0; margin-right: auto; }
   .app-frame--pdf-open .reading-first-run { grid-template-columns: minmax(320px, .9fr) minmax(0, 1.1fr); }
 }
 

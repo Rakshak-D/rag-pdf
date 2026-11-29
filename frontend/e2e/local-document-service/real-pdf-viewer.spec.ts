@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { fileURLToPath } from "node:url";
 import { expect, test, type Page } from "@playwright/test";
 
 const NASA_SHA256 = "2baee40744fc1c35b3ad015f8672a45710ac6bd9124a4041cfc0d7bfba4e10f6";
@@ -127,5 +128,42 @@ test("a missing document identity shows the existing unavailable-source state", 
   await page.goto(`/documents/view/${missingId}?manifest_hash=${inventory.manifest_hash}&page=1`);
   await expect(page.getByText("The original PDF is no longer available in this source collection.", { exact: true })).toBeVisible();
   await expect(page.getByTestId("pdf-evidence-mark")).toHaveCount(0);
+  expect(externalOrigins).toEqual([]);
+});
+
+test("Library imports the tracked Orbit PDF through the authenticated gateway", async ({ page, baseURL }) => {
+  const externalOrigins = await installLoopbackOnly(page, baseURL!);
+  const mutations: string[] = [];
+  page.on("request", (request) => {
+    if (!["GET", "HEAD", "OPTIONS"].includes(request.method())) {
+      mutations.push(new URL(request.url()).pathname);
+    }
+  });
+  await page.goto("/documents");
+  const fixture = fileURLToPath(new URL("../../../examples/demo/Orbit_Field_Notes.pdf", import.meta.url));
+  await page.getByLabel("PDF file").setInputFiles(fixture);
+  const uploaded = page.waitForResponse((response) =>
+    response.request().method() === "POST" &&
+    new URL(response.url()).pathname === "/bootstrap-api/v1/bootstrap/documents",
+  );
+  await page.getByRole("button", { name: "Add PDF", exact: true }).click();
+  expect((await uploaded).ok()).toBe(true);
+  const row = page.getByRole("row").filter({ hasText: "Orbit_Field_Notes.pdf" });
+  await expect(row).toBeVisible();
+  const source = page.waitForResponse((response) =>
+    response.ok() && /\/documents\/doc_[a-f0-9]{64}\/content$/.test(new URL(response.url()).pathname),
+  );
+  await row.getByRole("link", { name: "Preview" }).click();
+  const response = await source;
+  const digest = "65ba3e145dcb1ab75a6d89717bc46791fda88b1957b4d63c258c044f5ad7a77c";
+  expect(createHash("sha256").update(await response.body()).digest("hex")).toBe(digest);
+  expect((await response.allHeaders())["x-rag-page-count"]).toBe("3");
+  await expect(page.locator(".textLayer")).toContainText("184");
+  expect(mutations.filter((path) => path === "/bootstrap-api/v1/bootstrap/documents")).toHaveLength(1);
+  expect(mutations.every((path) => [
+    "/bootstrap-api/v1/bootstrap/documents",
+    "/bootstrap-api/v1/bootstrap/preview",
+    "/bootstrap-api/v1/bootstrap/index-inventory",
+  ].includes(path))).toBe(true);
   expect(externalOrigins).toEqual([]);
 });

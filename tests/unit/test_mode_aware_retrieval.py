@@ -15,12 +15,12 @@ from backend.engine.retrieval import (
     retrieve_for_plan,
 )
 from backend.experiments import build_run_plan
-from notebooks.config import Config
+from tests.support.research_config import research_config
 
 
 def make_plan(mode: str):
     config = ResolvedRunConfig.from_legacy(
-        Config(
+        research_config(
             retrieval_mode=mode,
             reset_collections_on_start=False,
             adaptive_weighting=False,
@@ -81,7 +81,7 @@ def test_semantic_dispatch_normalizes_hits_without_bm25(monkeypatch, tmp_path):
         return semantic
 
     monkeypatch.setattr(retrieval_module, "retrieve_semantic", fake_semantic)
-    monkeypatch.setattr(retrieval_module, "BM25Index", lambda *args: (_ for _ in ()).throw(AssertionError("BM25 must not run")))
+    monkeypatch.setattr(retrieval_module, "cached_bm25", lambda *args: (_ for _ in ()).throw(AssertionError("BM25 must not run")))
     result = retrieve_for_plan("question", plan, tmp_path, build_report_path="unused.json", modalities=("text", "image"), text_k=2, image_k=1)
     assert isinstance(result, HybridRetrievalResult)
     assert result.query_id == retrieval_module.query_id_for("question", plan, ("text", "image"), 2, 1)

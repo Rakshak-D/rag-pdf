@@ -8,12 +8,15 @@ from pydantic import ValidationError
 
 from backend.config import LegacyConfigSchema, ResolvedRunConfig, WorkbenchSafetyPolicy
 from notebooks.config import Config
+from tests.support.research_config import RESEARCH_BASELINE, research_values
 
 
 def test_schema_covers_every_legacy_dataclass_field():
     legacy_names = {field.name for field in dataclasses.fields(Config)}
     assert set(LegacyConfigSchema.model_fields) == legacy_names
-    assert len(legacy_names) == 74
+    # Settings may be added to notebooks/config.py; none of the pinned
+    # baseline's fields may disappear.
+    assert set(RESEARCH_BASELINE) <= legacy_names
 
 
 def test_defaults_match_an_actual_legacy_config_instance():
@@ -62,7 +65,7 @@ def test_unexpected_fields_are_rejected():
 )
 def test_invalid_scalar_and_relationship_values_are_rejected(field, value, message):
     with pytest.raises(ValidationError, match=message):
-        LegacyConfigSchema(**{field: value})
+        LegacyConfigSchema(**research_values(**{field: value}))
 
 
 def test_invalid_mode_and_mode_dependent_flags_are_rejected():
@@ -113,7 +116,7 @@ def test_workbench_policy_keeps_research_reset_default_explicit():
 
 
 def test_serialization_round_trip_preserves_tuples_and_lists():
-    typed = LegacyConfigSchema()
+    typed = LegacyConfigSchema(**research_values())
     restored = LegacyConfigSchema.model_validate(typed.to_serializable_dict())
     assert restored.adaptive_weights_keyword == (0.7, 0.3)
     assert isinstance(restored.adaptive_weights_keyword, tuple)

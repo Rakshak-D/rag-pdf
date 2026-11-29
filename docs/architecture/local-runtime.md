@@ -4,16 +4,16 @@ The API remains dependency-injected: [`create_app()`](../../backend/app/main.py)
 
 ## Configuration
 
-Set these environment variables before launch. All filesystem paths must be absolute. Required path parents must already exist; the runtime will create only the artifact-store directory itself. It never creates the source-data root, index root, build-report tree, or arbitrary SQLite parent directories.
+For direct `backend.app.runtime` use, set the required environment variables below before launch. All filesystem paths must be absolute. Required path parents must already exist; the runtime will create only the artifact-store directory itself. It never creates the source-data root, index root, build-report tree, or arbitrary SQLite parent directories. `scripts/start_local_app.py` supplies project-local defaults and creates the source, index, and runtime directories before starting services.
 
 | Variable | Required | Meaning/default |
 |---|---:|---|
 | `RAG_WORKBENCH_API_TOKEN` | Yes | Bearer token; no default. Must be non-empty, at most 4096 characters, and contain no whitespace. Keep it in a local secret manager or uncommitted shell environment. |
-| `RAG_WORKBENCH_DATA_DIR` | Yes | Existing local PDF/source-data root. It must be separate from runtime stores. Runtime construction does not scan or modify it; the authenticated manifest inspection route hashes the current PDF files when requested and does not extract or copy them. |
-| `RAG_WORKBENCH_ARTIFACT_STORE_DIR` | Yes | Content-addressed result artifacts. May be created when its parent exists. |
-| `RAG_WORKBENCH_CATALOG_DB_PATH` | Yes | Catalog SQLite file; parent directory must exist. |
-| `RAG_WORKBENCH_JOBS_DB_PATH` | Yes | Job metadata SQLite file; parent directory must exist. |
-| `RAG_WORKBENCH_INDEX_STORAGE_ROOT` | Yes | Existing root containing the prebuilt index and build artifacts. It is never created, reset, or repaired by this runtime. |
+| `RAG_WORKBENCH_DATA_DIR` | Yes for direct runtime | The launcher defaults to ignored project-local `data/library`. It must be separate from runtime stores. Runtime construction does not scan or modify it; the authenticated manifest inspection route hashes current PDF files when requested and does not extract or copy them. |
+| `RAG_WORKBENCH_ARTIFACT_STORE_DIR` | Yes for direct runtime | Content-addressed result artifacts. The launcher defaults to `.local-state/artifacts`. |
+| `RAG_WORKBENCH_CATALOG_DB_PATH` | Yes for direct runtime | Catalog SQLite file; the launcher defaults to `.local-state/catalog.sqlite3`. |
+| `RAG_WORKBENCH_JOBS_DB_PATH` | Yes for direct runtime | Job metadata SQLite file; the launcher defaults to `.local-state/jobs.sqlite3`. |
+| `RAG_WORKBENCH_INDEX_STORAGE_ROOT` | Yes for direct runtime | The launcher defaults to ignored project-local `data/indexes`. It is never reset or repaired by the runtime, and an index is not selected automatically. |
 | `RAG_WORKBENCH_BUILD_REPORT_PATH` | No | Optional legacy report at `INDEX_STORAGE_ROOT/build-artifacts/<build-id>/build-report.json`. When omitted, the runtime starts without an index selection; evaluations and retrieval requiring an index return `index_not_selected` until an explicit selection is made. |
 | `RAG_WORKBENCH_API_HOST` | No | `127.0.0.1`; only loopback IPs or `localhost` are accepted. |
 | `RAG_WORKBENCH_API_PORT` | No | `8000`; integer from 1 through 65535. |
@@ -22,7 +22,7 @@ Set these environment variables before launch. All filesystem paths must be abso
 | `RAG_WORKBENCH_MAX_PENDING_JOBS` | No | `10`; integer from 1 through 1000. |
 | `RAG_WORKBENCH_MODEL_LIFECYCLE_POLICY` | No | `cached` (default) or `transient_serialized`; local server policy, never client-selectable. |
 
-The data root, artifact store, catalog file, jobs file, and index root must be pairwise disjoint. Symlinked path components are rejected. The build report is intentionally inside the index root and must have the required build-artifact layout. Place runtime state in the ignored `/local-runtime/` directory (for example, separate `artifacts/`, `state/`, and `index/` siblings) and keep source PDFs elsewhere. Never put private credentials, user PDFs, model caches, or generated results in tracked project directories.
+The launcher defaults runtime state to `.local-state`, caches to `.local-cache`, temporary files to `.local-temp`, PDFs to `data/library`, and product indexes to `data/indexes`. These locations are ignored by Git and kept pairwise disjoint. `scripts/project-env.ps1` sets the same paths for local installs, tests, and browser tooling. The existing `data/database` research index is separate and is not selected automatically. Direct runtime setup still requires explicit paths. Never put private credentials or generated files in tracked project directories.
 
 The authenticated index readiness operation inspects the current explicit
 selection (or the optional legacy report) against the submitted plan and
@@ -31,20 +31,16 @@ matching report is a point-in-time compatibility observation; execution still
 validates its own resources. For an isolated real-server check using synthetic
 report metadata, see [local integration smoke](local-integration-smoke.md).
 
-Example PowerShell configuration (replace paths with existing local locations; do not put a real token in a script committed to source control):
+Initialize the portable local paths in PowerShell (the script derives its root from its own location and contains no machine-specific path):
 
 ```powershell
-$env:RAG_WORKBENCH_API_TOKEN = '<locally supplied secret>'
-$env:RAG_WORKBENCH_DATA_DIR = 'C:\LocalData\rag-pdfs'
-$env:RAG_WORKBENCH_ARTIFACT_STORE_DIR = 'C:\RAKSHAK\MY CODE\AI\rag-pdf\local-runtime\artifacts'
-$env:RAG_WORKBENCH_CATALOG_DB_PATH = 'C:\RAKSHAK\MY CODE\AI\rag-pdf\local-runtime\state\catalog.sqlite3'
-$env:RAG_WORKBENCH_JOBS_DB_PATH = 'C:\RAKSHAK\MY CODE\AI\rag-pdf\local-runtime\state\jobs.sqlite3'
-$env:RAG_WORKBENCH_INDEX_STORAGE_ROOT = 'C:\LocalData\rag-index'
-# Optional compatibility setting for an existing manually configured runtime.
-$env:RAG_WORKBENCH_BUILD_REPORT_PATH = 'C:\LocalData\rag-index\build-artifacts\<build-id>\build-report.json'
+. .\scripts\project-env.ps1
+python -m venv .venv
+. .\.venv\Scripts\Activate.ps1
+python -m pip install -r scripts\requirements-browser-ci.txt
 ```
 
-Create `local-runtime` and its `state` parent yourself before launch. The runtime does not make arbitrary storage or database parents.
+The setup script does not install model libraries, download weights, build an index, or choose a report. Use the separate approved model-runtime dependency instructions before any model work. Keep all explicit local overrides beneath the checkout.
 
 ## Prepare and launch
 
@@ -103,10 +99,10 @@ Ask history is not persisted. A selected report still does not prove Chroma
 readiness, and deterministic adapter tests do not establish real Chroma,
 embedding-model, or Ollama behavior.
 
-Start from the repository root with its pinned environment:
+Start from the repository root with its project-local environment:
 
 ```powershell
-.\rag-env\Scripts\python.exe -m backend.app
+.\.venv\Scripts\python.exe -m backend.app
 ```
 
 The command loads settings, composes the dependencies once, then runs the Starlette app with the pinned Uvicorn installation. `/health` is liveness only. It does not establish that the index, build report, model adapters, Ollama, or catalog are ready. Model status is read-only.

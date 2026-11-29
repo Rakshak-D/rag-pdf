@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 from dataclasses import dataclass
 import hashlib
 import re
 from time import perf_counter
 from typing import Any, Callable, Literal
+
+import httpx
 
 from backend.config.paths import PathContainmentError, resolve_owned_path
 from backend.engine.context import (
@@ -82,15 +85,82 @@ class GenerationResult:
     prompt_fingerprint: str = ""
 
 
-def create_local_ollama_client(host: str = OLLAMA_HOST) -> Any:
-    """Construct the configured local Ollama client without loading a model."""
-    import ollama
+class _OllamaRequestError(RuntimeError):
+    def __init__(self, status_code: int) -> None:
+        self.status_code = status_code
+        super().__init__("Ollama rejected the request")
 
-    return ollama.Client(host=host)
+
+class _DeadlineOllamaClient:
+    """One wall-clock budget across all upstream calls for an operation."""
+
+    def __init__(self, host: str, budget_seconds: float = 90.0) -> None:
+        self._host = host
+        self._deadline = perf_counter() + budget_seconds
+
+    def remaining(self) -> float:
+        return max(0.0, self._deadline - perf_counter())
+
+    async def _query(self, method: str, path: str, payload: dict[str, Any] | None) -> dict[str, Any]:
+        async with httpx.AsyncClient(base_url=self._host, timeout=60.0, trust_env=False, follow_redirects=False) as client:
+            async with client.stream(method, path, json=payload) as response:
+                if not response.is_success:
+                    raise _OllamaRequestError(response.status_code)
+                body = bytearray()
+                async for part in response.aiter_bytes(chunk_size=64 * 1024):
+                    body.extend(part)
+                    if len(body) > 8 * 1024 * 1024:
+                        raise ValueError("Ollama response exceeds its size limit")
+                value = __import__("json").loads(body)
+                if not isinstance(value, dict):
+                    raise ValueError("Ollama response is not an object")
+                return value
+
+    def _request(self, method: str, path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
+        async def bounded() -> dict[str, Any]:
+            return await asyncio.wait_for(self._query(method, path, payload), self.remaining())
+
+        try:
+            return asyncio.run(bounded())
+        except asyncio.TimeoutError as exc:
+            raise httpx.ReadTimeout("Ollama operation deadline exceeded") from exc
+        except httpx.ConnectError as exc:
+            raise ConnectionError("local Ollama service unavailable") from exc
+
+    def list(self) -> dict[str, Any]:
+        return self._request("GET", "/api/tags")
+
+    def show(self, model: str) -> dict[str, Any]:
+        return self._request("POST", "/api/show", {"model": model})
+
+    def chat(self, **payload: Any) -> dict[str, Any]:
+        return self._request("POST", "/api/chat", payload)
+
+
+def create_local_ollama_client(host: str = OLLAMA_HOST) -> Any:
+    """Construct the configured local client without loading a model."""
+    return _DeadlineOllamaClient(host)
 
 
 def _default_client_factory(host: str) -> Any:
     return create_local_ollama_client(host)
+
+
+def _sampling_options(config: Any) -> dict[str, Any]:
+    """Ollama options for a run, including every sampling setting the run plan records.
+
+    ``llm_top_p``, ``llm_top_k`` and ``llm_num_ctx`` exist only in newer
+    research configurations. They are part of the run fingerprint, so they
+    must also reach the model, or two runs that differ only in them would be
+    labelled differently while generating identically.
+    """
+
+    options: dict[str, Any] = {"temperature": config.llm_temperature, "num_predict": config.llm_max_tokens}
+    for field_name, option in (("llm_top_p", "top_p"), ("llm_top_k", "top_k"), ("llm_num_ctx", "num_ctx")):
+        value = getattr(config, field_name, None)
+        if value is not None:
+            options[option] = value
+    return options
 
 
 def _safe_error_code(exc: BaseException) -> str:
@@ -124,7 +194,7 @@ class LocalGenerationAdapter:
             if encoder is None:
                 import tiktoken
                 encoder = tiktoken.get_encoding(config.tiktoken_encoding)
-            tokens = encoder.encode(value) if hasattr(encoder, "encode") else encoder(value)
+            tokens = encoder.encode_ordinary(value) if hasattr(encoder, "encode_ordinary") else encoder.encode(value) if hasattr(encoder, "encode") else encoder(value)
             tokens = list(tokens)
             if any(isinstance(item, bool) or not isinstance(item, int) for item in tokens):
                 raise TypeError("tokenizer returned invalid token values")
@@ -274,7 +344,7 @@ class LocalGenerationAdapter:
         for attempt in range(config.llm_retries + 1):
             attempts = attempt + 1
             try:
-                request: dict[str, Any] = {"model": config.llm_model, "messages": messages, "stream": False, "keep_alive": 0, "options": {"temperature": config.llm_temperature, "num_predict": config.llm_max_tokens}, "think": config.llm_think_mode}
+                request: dict[str, Any] = {"model": config.llm_model, "messages": messages, "stream": False, "keep_alive": 0, "options": _sampling_options(config), "think": config.llm_think_mode}
                 if images:
                     request["messages"][1]["images"] = images
                 response = client.chat(**request)
@@ -288,15 +358,18 @@ class LocalGenerationAdapter:
                 raise
             except GenerationInferenceError as exc:
                 last_error = GenerationInferenceError("local Ollama inference failed", attempts=attempts, error_code=exc.error_code)
+            except httpx.TimeoutException:
+                last_error = GenerationInferenceError("local Ollama deadline exceeded", attempts=attempts, error_code="generation_timeout")
+                break
             except ConnectionError:
-                # The installed Ollama SDK converts httpx.ConnectError into
-                # Python ConnectionError when its local service is unreachable.
-                # Keep that distinct from a response/model inference failure.
                 last_error = GenerationInferenceError("local Ollama service is unavailable", attempts=attempts, error_code="ollama_unavailable")
             except Exception as exc:
                 last_error = GenerationInferenceError("local Ollama inference failed", attempts=attempts)
             if attempt < config.llm_retries:
-                self._sleeper(config.llm_retry_backoff_sec * (2 ** attempt))
+                delay = config.llm_retry_backoff_sec * (2 ** attempt)
+                if isinstance(client, _DeadlineOllamaClient) and delay >= client.remaining():
+                    break
+                self._sleeper(delay)
         assert last_error is not None
         if config.llm_fail_fast:
             raise last_error from None

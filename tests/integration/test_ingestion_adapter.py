@@ -15,14 +15,14 @@ from backend.engine.manifest import (
     build_document_manifest,
 )
 from backend.experiments import build_run_plan
-from notebooks.config import Config
+from tests.support.research_config import research_config
 from tests.support.source_loader import load_functions
 
 
 def make_config(tmp_path: Path, *, images_dir: Path | None = None) -> ResolvedRunConfig:
     image_path = images_dir or (tmp_path / "owned" / "images")
     return ResolvedRunConfig.from_legacy(
-        Config(
+        research_config(
             pdf_dir=str(tmp_path / "pdfs"),
             images_dir=str(image_path),
             database_dir=str(tmp_path / "database"),
@@ -288,3 +288,68 @@ def test_import_does_not_expose_research_global_or_create_repository_data():
 
     assert not hasattr(ingestion, "cfg")
     assert not Path("data-local").exists()
+
+
+@pytest.mark.parametrize("mode,format,expected_mode", [("CMYK", "JPEG", "RGB"), ("RGBA", "PNG", "RGBA")])
+def test_extracts_cmyk_and_masked_color_images(tmp_path, mode, format, expected_mode):
+    import pymupdf
+
+    config = make_config(tmp_path)
+    source = tmp_path / "pdfs"
+    source.mkdir()
+    image = Image.new(mode, (160, 140))
+    draw = ImageDraw.Draw(image)
+    draw.rectangle((0, 0, 79, 139), fill=(40, 150, 40, 120))
+    draw.rectangle((80, 0, 159, 139), fill=(120, 75, 185, 220))
+    data = io.BytesIO()
+    image.save(data, format=format)
+    with pymupdf.open() as document:
+        page = document.new_page()
+        page.insert_text((72, 72), "This source contains text and a color figure.")
+        page.insert_image(pymupdf.Rect(72, 140, 232, 280), stream=data.getvalue())
+        document.save(source / "figure.pdf")
+    result = extract_pdfs(config, source, tmp_path / "owned")
+    assert result.image_omissions == []
+    assert len(result.pages[0]["images"]) == 1
+    with Image.open(result.pages[0]["images"][0]["path"]) as decoded:
+        assert decoded.mode == expected_mode
+    if mode == "CMYK":
+        legacy = research_loading(source, tmp_path / "legacy-images", config)
+        assert "color figure" in legacy[0]["text_blocks"][0]["text"]
+
+
+def test_encrypted_pdf_is_reported_and_other_text_survives(tmp_path):
+    import pymupdf
+
+    source = tmp_path / "pdfs"
+    write_pdf(source / "readable.pdf", "This readable PDF remains available.")
+    with pymupdf.open() as document:
+        document.new_page()
+        document.save(source / "encrypted.pdf", encryption=pymupdf.PDF_ENCRYPT_AES_256,
+                      owner_pw="owner-fixture", user_pw="user-fixture")
+    result = extract_pdfs(make_config(tmp_path), source, tmp_path / "owned")
+    assert result.successful_files == ["readable.pdf"]
+    assert [row["source"] for row in result.failed_files] == ["encrypted.pdf"]
+    assert result.pages[0]["text_blocks"][0]["text"].startswith("This readable PDF")
+
+
+def test_image_decode_error_is_structured_and_keeps_text(tmp_path, monkeypatch):
+    import pymupdf
+
+    source = tmp_path / "pdfs"
+    write_pdf(source / "figure.pdf", "The PDF text is independent of its figure.", with_image=True)
+    original = pymupdf.Pixmap
+
+    def fail_one_decode(*args, **kwargs):
+        if len(args) == 2 and isinstance(args[0], pymupdf.Document):
+            raise ValueError("fixture image decode failed")
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(pymupdf, "Pixmap", fail_one_decode)
+    result = extract_pdfs(make_config(tmp_path), source, tmp_path / "owned")
+    assert result.failed_files == []
+    assert result.image_omission_count == 1
+    assert result.image_omissions == [
+        {"source": "figure.pdf", "page": 1, "image": 0, "code": "image_extraction_failed"},
+    ]
+    assert "independent of its figure" in result.pages[0]["text_blocks"][0]["text"]

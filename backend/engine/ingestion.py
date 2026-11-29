@@ -9,11 +9,16 @@ pipeline.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 import hashlib
+import json
 import logging
+import os
+import subprocess
+import sys
+import tempfile
 import traceback
 
 import numpy as np
@@ -44,6 +49,8 @@ class PdfExtractionResult:
     successful_files: List[str]
     failed_files: List[Dict[str, str]]
     manifest_hash: str = ""
+    image_omissions: list[dict[str, str | int]] = field(default_factory=list)
+    image_omission_count: int = 0
 
 
 def _validated_config(config: ResolvedRunConfig) -> ResolvedRunConfig:
@@ -118,6 +125,50 @@ def is_extreme_aspect_ratio(pix: Any, min_ratio: float, max_ratio: float) -> boo
         return True
 
 
+def _page_text_regions(blocks, midpoint):
+    """Group clear left/right columns without crossing full-width text."""
+    ordered = sorted(blocks, key=lambda block: (block[1], block[0]))
+    gutter = midpoint
+    best_score = 0
+    for fraction in (1.0, 0.9, 1.1, 0.8, 1.2, 0.7, 1.3):
+        candidate = midpoint * fraction
+        left_side = [block for block in ordered if block[2] <= candidate]
+        right_side = [block for block in ordered if block[0] >= candidate]
+        if not left_side or not right_side:
+            continue
+        overlap = min(max(b[3] for b in left_side), max(b[3] for b in right_side)) - max(left_side[0][1], right_side[0][1])
+        score = min(len(left_side), len(right_side)) if overlap > 0 else 0
+        if score > best_score:
+            gutter, best_score = candidate, score
+
+    if not best_score:
+        if ordered:
+            yield ordered
+        return
+    left, right = [], []
+    for block in ordered:
+        if block[2] <= gutter:
+            left.append(block)
+        elif block[0] >= gutter:
+            right.append(block)
+        else:
+            yield from _column_regions(left, right)
+            left, right = [], []
+            yield [block]
+    yield from _column_regions(left, right)
+
+
+def _column_regions(left, right):
+    if left and right:
+        overlap = min(max(b[3] for b in left), max(b[3] for b in right)) - max(left[0][1], right[0][1])
+        if overlap > 0:
+            yield left
+            yield right
+            return
+    if left or right:
+        yield sorted(left + right, key=lambda block: (block[1], block[0]))
+
+
 def _extract_pdf_pages(
     config: ResolvedRunConfig,
     input_dir: str | Path,
@@ -147,6 +198,8 @@ def _extract_pdf_pages(
     all_pages: List[Dict[str, Any]] = []
     successful_files: List[str] = []
     failed_files: List[Dict[str, str]] = []
+    image_omissions: list[dict[str, str | int]] = []
+    image_omission_count = 0
 
     for pdf_path in pdf_files:
         pdf = None
@@ -154,6 +207,8 @@ def _extract_pdf_pages(
             image_dir = resolve_owned_path(images_root, pdf_path.stem)
             image_dir.mkdir(parents=True, exist_ok=True)
             pdf = pymupdf.open(filename=pdf_path, filetype="pdf")
+            if pdf.needs_pass:
+                raise ValueError("encrypted PDFs are not supported")
 
             for page_num, page in enumerate(pdf, start=1):
                 text_blocks: List[Dict[str, Any]] = []
@@ -165,8 +220,6 @@ def _extract_pdf_pages(
                     pix = None
                     converted_pix = None
                     try:
-                        if img[1] != 0:  # Preserve research soft-mask behavior.
-                            continue
                         xref = img[0]
                         if xref in seen_xrefs:
                             continue
@@ -186,11 +239,13 @@ def _extract_pdf_pages(
                                     continue
                             except Exception:
                                 pass
-                        if pix.n > 4:
+                        if pix.colorspace is not None and pix.colorspace.n == 4:
                             converted_pix = pymupdf.Pixmap(pymupdf.csRGB, pix)
                             _release_pixmap(pix)
                             pix = converted_pix
                             converted_pix = None
+                        if img[1] and not pix.alpha:
+                            pix = pymupdf.Pixmap(pix, pymupdf.Pixmap(pdf, img[1]))
                         if is_mostly_white(
                             pix, config.img_white_pixel_threshold, config.img_white_ratio_threshold
                         ):
@@ -216,25 +271,33 @@ def _extract_pdf_pages(
                             "bbox": [rect.x0, rect.y0, rect.x1, rect.y1],
                         })
                     except Exception as image_error:
-                        LOGGER.warning("Error processing image %d in %s: %s", img_index, pdf_path.name, image_error)
+                        image_omission_count += 1
+                        if len(image_omissions) < 100:
+                            image_omissions.append({
+                                "source": pdf_path.name,
+                                "page": page_num,
+                                "image": img_index,
+                                "code": "image_extraction_failed",
+                            })
+                        LOGGER.warning("Image %d on page %d omitted (%s)", img_index, page_num, type(image_error).__name__)
                     finally:
                         if converted_pix is not None:
                             _release_pixmap(converted_pix)
                         if pix is not None:
                             _release_pixmap(pix)
 
-                blocks = sorted(page.get_text("blocks"), key=lambda block: (block[1], block[0]))
-                for block_id, block in enumerate(blocks):
-                    x0, y0, x1, y1, text = block[:5]
-                    text = text.strip()
-                    if len(text) < config.chunk_min_text_len:
-                        continue
-                    text_blocks.append({
-                        "block_id": block_id,
-                        "text": text,
-                        "bbox": [x0, y0, x1, y1],
-                        "page": page_num,
-                    })
+                blocks = [block for block in page.get_text("blocks")
+                          if block[6] == 0 and len(block[4].strip()) >= config.chunk_min_text_len]
+                midpoint = page.cropbox.width / 2
+                regions = list(_page_text_regions(blocks, midpoint))
+                for region_id, region in enumerate(regions):
+                    for x0, y0, x1, y1, text, *_ in region:
+                        text_blocks.append({
+                            "block_id": len(text_blocks), "text": text.strip(),
+                            "bbox": [x0, y0, x1, y1], "page": page_num,
+                        })
+                        if len(regions) > 1:
+                            text_blocks[-1]["region_id"] = region_id
 
                 all_pages.append({
                     "source": pdf_path.name,
@@ -259,6 +322,8 @@ def _extract_pdf_pages(
         pages=all_pages,
         successful_files=successful_files,
         failed_files=failed_files,
+        image_omissions=image_omissions,
+        image_omission_count=image_omission_count,
         manifest_hash=manifest_hash,
     )
 
@@ -309,6 +374,37 @@ def _validate_image_output_paths(
         reject_snapshot_overlap(image_dir, f"image output for {entry.relative_path}")
 
 
+def _extract_in_worker(config, snapshot_root, storage_root, manifest_hash, image_output_root):
+    # Keep the launcher credentials and model caches out of the decoder's environment.
+    allowed = {"SYSTEMROOT", "WINDIR", "PATH", "SYSTEMDRIVE", "TEMP", "TMP", "LANG", "USERPROFILE", "HOME"}
+    environment = {key: value for key, value in os.environ.items() if key.upper() in allowed}
+    request = json.dumps({
+        "config": config.model_dump(mode="json"),
+        "snapshot_root": str(snapshot_root),
+        "storage_root": str(Path(storage_root).resolve()),
+        "manifest_hash": manifest_hash,
+        "image_output_root": str(image_output_root) if image_output_root is not None else None,
+    }).encode("utf-8")
+    try:
+        with tempfile.TemporaryFile() as output:
+            process = subprocess.run(
+                [sys.executable, "-m", "backend.engine.pdf_decode_worker"],
+                cwd=Path(__file__).resolve().parents[2],
+                input=request, stdout=output, stderr=subprocess.DEVNULL,
+                env=environment, timeout=180,
+                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            )
+            if process.returncode != 0 or output.tell() > 64 * 1024 * 1024:
+                raise RuntimeError("PDF decoder worker failed")
+            output.seek(0)
+            decoded = PdfExtractionResult(**json.load(output))
+    except (OSError, ValueError, TypeError, subprocess.TimeoutExpired) as exc:
+        raise RuntimeError("PDF decoder worker failed or timed out") from exc
+    if decoded.manifest_hash != manifest_hash:
+        raise RuntimeError("PDF decoder worker returned a different manifest")
+    return decoded
+
+
 def extract_pdfs(
     config_or_plan: ResolvedRunConfig | RunPlan,
     input_dir: str | Path,
@@ -335,6 +431,8 @@ def extract_pdfs(
                 f"plan={config_or_plan.document_manifest_hash}, current={manifest.content_hash}"
             )
     snapshot_root = stage_document_snapshot(input_dir, manifest, storage_root)
+    if isinstance(config_or_plan, RunPlan) and manifest.entries:
+        return _extract_in_worker(config, snapshot_root, storage_root, manifest.content_hash, image_output_root)
     return _extract_pdf_pages(
         config,
         snapshot_root,
@@ -472,17 +570,44 @@ def build_chunk(
     )
 
 
+def _split_oversized_blocks(blocks, tokenizer, limit):
+    # Split on Unicode character boundaries, retaining the source block box.
+    for block in blocks:
+        text = block.get("text", "")
+        start = 0
+        while start < len(text):
+            remaining = len(text) - start
+            low, high = 0, min(limit, remaining)
+            while len(tokenizer.encode_ordinary(text[start:start + high])) <= limit:
+                low = high
+                if high == remaining:
+                    break
+                high = min(remaining, high * 2)
+            if low != remaining:
+                while high - low > 1:
+                    mid = (low + high) // 2
+                    if len(tokenizer.encode_ordinary(text[start:start + mid])) <= limit:
+                        low = mid
+                    else:
+                        high = mid
+            if low == 0:
+                raise ValueError("chunk token budget cannot represent one source character")
+            yield {**block, "text": text[start:start + low]}
+            start += low
+
+
 def bbox_chunker(pages: List[Dict[str, Any]], config: ResolvedRunConfig) -> List[Document]:
     """Port the research layout-aware chunker with explicit configuration."""
 
     config = _validated_config(config)
     tokenizer = tiktoken.get_encoding(config.tiktoken_encoding)
     all_chunks: List[Document] = []
+    occurrences: dict[str, int] = {}
 
     for page in pages:
         source = page.get("source", "")
         page_num = page.get("page", 0)
-        blocks = page.get("text_blocks", [])
+        blocks = list(_split_oversized_blocks(page.get("text_blocks", []), tokenizer, config.chunk_max_tokens))
         page_images = page.get("images", [])
         if not blocks:
             continue
@@ -490,7 +615,6 @@ def bbox_chunker(pages: List[Dict[str, Any]], config: ResolvedRunConfig) -> List
         i = 0
         while i < len(blocks):
             current_blocks = []
-            current_tokens = 0
             start_i = i
             while i < len(blocks):
                 block = blocks[i]
@@ -498,15 +622,14 @@ def bbox_chunker(pages: List[Dict[str, Any]], config: ResolvedRunConfig) -> List
                 if not text:
                     i += 1
                     continue
-                block_tokens = len(tokenizer.encode(text))
                 gap = vertical_gap(current_blocks[-1], block) if current_blocks else 0
                 if current_blocks and (
-                    current_tokens + block_tokens > config.chunk_max_tokens
+                    len(tokenizer.encode_ordinary("\n".join([entry["text"] for entry in current_blocks] + [text]))) > config.chunk_max_tokens
                     or gap > config.chunk_max_vertical_gap
+                    or current_blocks[-1].get("region_id") != block.get("region_id")
                 ):
                     break
                 current_blocks.append(block)
-                current_tokens += block_tokens
                 i += 1
 
             if current_blocks:
@@ -516,14 +639,20 @@ def bbox_chunker(pages: List[Dict[str, Any]], config: ResolvedRunConfig) -> List
                     chunk.metadata["semantic_tag"] = (
                         first_sentence[:50] + "..." if len(first_sentence) > 50 else first_sentence
                     )
+                    chunk_id = chunk.metadata["chunk_id"]
+                    occurrence = occurrences.get(chunk_id, 0) + 1
+                    occurrences[chunk_id] = occurrence
+                    if occurrence > 1:
+                        chunk.metadata["chunk_id"] = f"{chunk_id}_{occurrence}"
                     all_chunks.append(chunk)
 
-            if config.chunk_overlap_tokens > 0 and i < len(blocks):
+            if (config.chunk_overlap_tokens > 0 and i < len(blocks) and current_blocks
+                    and current_blocks[-1].get("region_id") == blocks[i].get("region_id")):
                 overlap_tok = 0
                 step_back = 0
                 for j in range(len(current_blocks) - 1, -1, -1):
                     block_text = current_blocks[j].get("text", "")
-                    block_tok = len(tokenizer.encode(block_text))
+                    block_tok = len(tokenizer.encode_ordinary(block_text))
                     if overlap_tok + block_tok <= config.chunk_overlap_tokens:
                         overlap_tok += block_tok
                         step_back += 1

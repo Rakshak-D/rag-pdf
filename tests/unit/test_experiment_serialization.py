@@ -24,11 +24,11 @@ from backend.experiments import (
 )
 from backend.experiments.ablation_runner import _comparison
 from backend.experiments.tracing import TraceFailure
-from notebooks.config import Config
+from tests.support.research_config import research_config
 
 
 def _evaluation(tmp_path: Path) -> EvaluationRunResult:
-    config = ResolvedRunConfig.from_legacy(Config(reset_collections_on_start=False))
+    config = ResolvedRunConfig.from_legacy(research_config(reset_collections_on_start=False))
     plan = __import__("backend.experiments", fromlist=["build_run_plan"]).build_run_plan(config, "a" * 64)
     trace = build_failed_query_trace(plan, query="private question", modalities=("text",), text_k=5, image_k=None, failure=TraceFailure("retrieval", "retrieval_failed"))
     observations = tuple(MetricObservation(trace.trace_id, f"M{number}", f"Metric {number}", "skipped", None, "score", "descriptive", "no_reference", "test-v1", reason_code="not_reached") for number in range(1, 20))
@@ -63,7 +63,7 @@ def test_evaluation_serialization_rejects_tampering_and_duplicate_keys(tmp_path)
 
 
 def test_ablation_round_trip_requires_the_accepted_plan():
-    base = ResolvedRunConfig.from_legacy(Config(reset_collections_on_start=False))
+    base = ResolvedRunConfig.from_legacy(research_config(reset_collections_on_start=False))
     plan = build_ablation_plan(base, "b" * 64)
     variants = []
     for variant in plan.variants:

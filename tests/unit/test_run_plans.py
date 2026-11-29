@@ -22,13 +22,14 @@ from backend.experiments import (
     build_run_plan,
 )
 from notebooks.config import Config
+from tests.support.research_config import research_config
 
 
 MANIFEST_HASH = "a" * 64
 
 
 def safe_config(**overrides) -> ResolvedRunConfig:
-    values = Config(**overrides)
+    values = research_config(**overrides)
     return ResolvedRunConfig.from_legacy(
         values,
         workbench_policy=WorkbenchSafetyPolicy(allow_destructive_index_reset=True),
@@ -44,7 +45,7 @@ def test_run_field_classification_covers_all_legacy_fields():
 
 
 def test_unsafe_research_default_is_rejected_before_plan_creation():
-    config = ResolvedRunConfig.from_legacy(Config())
+    config = ResolvedRunConfig.from_legacy(research_config())
     with pytest.raises(ValueError, match="allow_destructive_index_reset"):
         build_run_plan(config, MANIFEST_HASH)
 

@@ -162,12 +162,16 @@ export function DocumentsPage({ token, status, checking, connectionError, onConn
     previouslyVisible.current = visible;
   }, [visible]);
 
+  const libraryHeading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
-    if (!visible || !location.state || typeof location.state !== "object") return;
-    const focusId = (location.state as { restoreFocusId?: unknown }).restoreFocusId;
+    if (!visible) return;
+    const focusId = location.state && typeof location.state === "object" ?
+      (location.state as { restoreFocusId?: unknown }).restoreFocusId : undefined;
     if (typeof focusId === "string" && /^document-preview-doc_[0-9a-f]{64}$/.test(focusId)) {
       document.getElementById(focusId)?.focus();
+      return;
     }
+    libraryHeading.current?.focus();
   }, [visible, location.key, location.state]);
 
   const hasNext = Boolean(inventory && offset + inventory.documents.length < inventory.total);
@@ -175,7 +179,15 @@ export function DocumentsPage({ token, status, checking, connectionError, onConn
 
   const canChoose = Boolean(token && inventory && !inventoryError && !uploading && !loading && !uploadNeedsInventoryRefresh);
   return <div className="documents-page">
-    <header className="documents-heading"><div><p className="documents-kicker">YOUR WORKSPACE</p><h1>Documents</h1><p>Add PDFs. Prepare your collection. Ask better questions.</p></div><span className="documents-count">{inventoryError ? "Library unavailable" : inventory ? `${inventory.total} ${inventory.total === 1 ? "PDF" : "PDFs"}` : "Library"}</span></header>
+    <header className="documents-heading">
+      <div>
+        <h1 ref={libraryHeading} tabIndex={-1}>Library</h1>
+        <p>Add PDFs and prepare the collection for chat.</p>
+        <Link className="documents-back" to="/"><span aria-hidden="true">{"\u2190"}</span> Back to Chat</Link>
+      </div>
+      {inventoryError ? <span className="documents-count">Library unavailable</span> :
+        inventory ? <span className="documents-count">{inventory.total} {inventory.total === 1 ? "PDF" : "PDFs"}</span> : null}
+    </header>
     <details open={!LOCAL_GATEWAY || !token || Boolean(connectionError)} className="documents-connection"><summary>Connection details</summary><BootstrapConnectionPanel connected={token !== null} checking={checking} busy={false} status={status} error={connectionError} onConnect={connect} onDisconnect={disconnect} /></details>
     <div className="documents-layout">
       <div className="documents-library">

@@ -222,3 +222,18 @@ rag-env
 
 # Frontend optimizer state belongs to each checkout, even with shared dependencies.
 /frontend/.vite-cache/
+
+# Local project data, runtime state, caches, and recovery material.
+/.local-state/
+/.local-cache/
+/.local-temp/
+/.local-test-tmp/
+/.local-recovery/
+/data/library/
+/data/research-library/
+/data/indexes/
+/data/database/
+/data/retrieval_results/
+/logs/
+/frontend/.playwright/
+/frontend/playwright-report/

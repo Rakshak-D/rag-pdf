@@ -13,6 +13,7 @@ from backend.config import (
     index_fingerprint,
     resolve_owned_path,
 )
+from tests.support.research_config import research_values
 
 
 def test_owned_path_resolves_nested_relative_path_without_creating_it(tmp_path):
@@ -42,7 +43,7 @@ def test_owned_path_rejects_symlink_escape_when_supported(tmp_path):
 
 
 def test_fingerprint_is_stable_and_canonical():
-    config = LegacyConfigSchema()
+    config = LegacyConfigSchema(**research_values())
     first = index_fingerprint(config, "A" * 64)
     second = index_fingerprint(config, "a" * 64)
     assert first == second
@@ -53,7 +54,7 @@ def test_fingerprint_is_stable_and_canonical():
 
 @pytest.mark.parametrize("field", INDEX_DEFINING_FIELDS)
 def test_each_index_defining_setting_changes_fingerprint(field):
-    config = LegacyConfigSchema()
+    config = LegacyConfigSchema(**research_values())
     changed = dict(config.model_dump())
     current = changed[field]
     if isinstance(current, int):
@@ -75,7 +76,7 @@ def test_each_index_defining_setting_changes_fingerprint(field):
     ],
 )
 def test_runtime_and_output_only_settings_do_not_change_fingerprint(field):
-    config = LegacyConfigSchema()
+    config = LegacyConfigSchema(**research_values())
     changed = dict(config.model_dump())
     values = {
         "database_dir": "different-db",
@@ -95,4 +96,4 @@ def test_runtime_and_output_only_settings_do_not_change_fingerprint(field):
 @pytest.mark.parametrize("manifest_hash", ["", "abc", "g" * 64, "a" * 63])
 def test_invalid_manifest_hash_is_rejected(manifest_hash):
     with pytest.raises(ValueError, match="document_manifest_hash"):
-        index_fingerprint(LegacyConfigSchema(), manifest_hash)
+        index_fingerprint(LegacyConfigSchema(**research_values()), manifest_hash)

@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ComponentType } from "react";
+import { REQUIRED_RESOLVED_CONFIG_FIELDS } from "./features/index-builds/configValidation";
 import { decodeSession, SESSION_KEY } from "./features/chat/conversations";
 
 let App: ComponentType = (() => null) as ComponentType;
@@ -222,20 +223,133 @@ describe("chat-first local application", () => {
     expect(third.history).toEqual([]);
   });
 
-  it("switches to Document Chat and explains an unselected index with working navigation", async () => {
-    vi.stubGlobal("fetch", defaultFetch());
+  it("blocks empty Document Chat and offers Add PDF and explicit General Chat", async () => {
+    const fetcher = defaultFetch();
+    const fallback = fetcher.getMockImplementation()!;
+    fetcher.mockImplementation(async (input, init) => {
+      if (String(input) === "/api/v1/chat") return jsonResponse({ mode: "general", answer: "Independent of PDFs", model: models.configured_model });
+      return fallback(input, init);
+    });
+    vi.stubGlobal("fetch", fetcher);
     const user = userEvent.setup();
     mount();
     await switchMode(user, "Chat with PDFs");
-    expect(await screen.findByText(/No PDFs imported/)).toBeInTheDocument();
+    const input = screen.getByRole("textbox", { name: "Message" });
+    await screen.findByText(/No PDFs imported/);
     expect(within(screen.getByRole("region", { name: "Start reading" })).getByRole("link", { name: "Library" })).toHaveAttribute("href", "/documents");
-    expect(screen.getByRole("textbox", { name: "Message" })).toBeEnabled();
-    await user.type(screen.getByRole("textbox", { name: "Message" }), "Draft before indexing");
-    expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
+    expect(input).toBeEnabled();
+    await user.type(input, "Draft before indexing");
+    const send = screen.getByRole("button", { name: "Send message" });
+    expect(send).toBeDisabled();
     await user.keyboard("{Enter}");
+    await user.click(send);
+    expect(fetcher.mock.calls.filter(([url]) => ["/api/v1/ask", "/api/v1/chat"].includes(String(url)))).toHaveLength(0);
+    expect(input).toHaveValue("Draft before indexing");
+    expect(screen.queryByText(/Enter to send/)).not.toBeInTheDocument();
+    expect(input).toHaveAccessibleDescription(/Add a PDF in Library and select a prepared index before asking/);
+
+    await user.click(screen.getByRole("button", { name: "Add PDF to your shared Library" }));
+    expect(screen.getByLabelText("Choose a PDF")).toBeEnabled();
+    await user.click(screen.getByRole("button", { name: "Close PDF upload" }));
+    await user.click(screen.getByRole("button", { name: "Switch to General Chat" }));
+    expect(screen.getByRole("log", { name: "General Chat messages" })).toBeInTheDocument();
+    const generalInput = screen.getByRole("textbox", { name: "Message" });
+    expect(generalInput).toHaveValue("");
+    await user.type(generalInput, "Ordinary question");
+    await user.keyboard("{Enter}");
+    expect(await screen.findByText("Independent of PDFs")).toBeInTheDocument();
+    expect(fetcher.mock.calls.filter(([url]) => String(url) === "/api/v1/ask")).toHaveLength(0);
+    expect(fetcher.mock.calls.filter(([url]) => String(url) === "/api/v1/chat")).toHaveLength(1);
+    await switchMode(user, "Chat with PDFs");
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Draft before indexing");
-    await user.click(within(screen.getByRole("region", { name: "Start reading" })).getByRole("link", { name: "Library" }));
-    expect(await screen.findByRole("heading", { name: "Documents" })).toBeInTheDocument();
+  });
+
+  it.each([
+    { state: "unselected", compatible: false, existing: false, action: "Prepare PDFs" },
+    { state: "unselected", compatible: true, existing: true, action: "Select a compatible index" },
+    { state: "stale", compatible: true, existing: true, action: "Select a compatible index" },
+    { state: "stale", compatible: false, existing: false, action: "Prepare PDFs" },
+    { state: "invalid", compatible: true, existing: true, action: "Select a compatible index" },
+    { state: "invalid", compatible: false, existing: true, action: "Review preparation in Library" },
+  ])("routes a $state index with compatible=$compatible and existing=$existing to $action", async ({ state, compatible, existing, action }) => {
+    const manifest = selected.selection.document_manifest_hash;
+    const fingerprint = selected.selection.index_fingerprint;
+    const config = {
+      ...Object.fromEntries(REQUIRED_RESOLVED_CONFIG_FIELDS.map(field => [field, null])),
+      pdf_dir: "trusted-source",
+      reset_collections_on_start: false,
+      workbench_policy: { allow_destructive_index_reset: false, allow_collection_delete: false },
+    };
+    const selectedReport = {
+      candidate_id: selected.selection.build_id, build_id: selected.selection.build_id,
+      report_reference: selected.selection.report_reference, compatibility: "report_match", reason_code: "report_matches",
+      expected_index_fingerprint: fingerprint, document_manifest_hash: manifest,
+      reported_index_fingerprint: fingerprint, reported_document_manifest_hash: manifest,
+      report_status: "completed", reported_text_records: 1, reported_image_records: 0, check_level: "report", store_checked: false,
+    };
+    const fetcher = defaultFetch();
+    const fallback = fetcher.getMockImplementation()!;
+    let finishInventory!: () => void;
+    const inventoryReady = new Promise<void>((resolve) => { finishInventory = resolve; });
+    fetcher.mockImplementation(async (input, init) => {
+      const path = String(input);
+      if (path === "/api/v1/index/selection") {
+        if (state === "unselected") return jsonResponse(unselected);
+        if (state === "invalid") return jsonResponse({ ...unselected, selection_status: state, revision: null, reason_code: "selection_unavailable" });
+        return jsonResponse({ ...selected, selection_status: state, reason_code: "selection_unavailable" });
+      }
+      if (path.startsWith("/bootstrap-api/v1/bootstrap/documents?")) {
+        const query = new URL(path, "http://local.test").searchParams;
+        return jsonResponse({
+          inventory_status: "available", documents: [{ document_id: `doc_${"d".repeat(64)}`, relative_path: "sample.pdf", size_bytes: 100, sha256: "e".repeat(64) }],
+          manifest_hash: manifest, total: 1, limit: Number(query.get("limit")), offset: Number(query.get("offset")),
+          complete: true, max_upload_bytes: 1024 * 1024, max_pages: 200,
+        });
+      }
+      if (path === "/bootstrap-api/v1/bootstrap/configuration") return jsonResponse({ schema_version: "1", configuration_source: "trusted_server_defaults", resolved_config: config });
+      if (path === "/bootstrap-api/v1/bootstrap/preview") return jsonResponse({ document_count: 1, manifest_hash: manifest, index_fingerprint: fingerprint, run_fingerprint: fingerprint, existing_index: existing, fresh_build_eligible: !existing, reason_code: existing ? "index_already_exists" : "fresh_build_available" });
+      if (path === "/bootstrap-api/v1/bootstrap/index-inventory") {
+        const { limit, offset } = JSON.parse(String(init?.body)) as { limit: number; offset: number };
+        const candidates = compatible ? [selectedReport] : existing ? [{
+          ...selectedReport, compatibility: "failed", reason_code: "report_failed", report_status: "failed",
+          reported_text_records: null, reported_image_records: null,
+        }] : [];
+        await inventoryReady;
+        return jsonResponse({ expected_index_fingerprint: fingerprint, document_manifest_hash: manifest, candidates, total_candidates: candidates.length, offset, limit, complete: true, reason_code: "inventory_complete", check_level: "report", store_checked: false });
+      }
+      return fallback(input, init);
+    });
+    vi.stubGlobal("fetch", fetcher);
+    const user = userEvent.setup();
+    mount("/?mode=document");
+    const input = screen.getByRole("textbox", { name: "Message" });
+    await waitFor(() => expect(fetcher).toHaveBeenCalledWith("/bootstrap-api/v1/bootstrap/index-inventory", expect.anything()));
+    expect(input).toHaveAccessibleDescription(/Checking for a compatible prepared index/);
+    finishInventory();
+    const next = await screen.findByRole("link", { name: action });
+    if (state === "stale") {
+      const welcome = within(screen.getByRole("region", { name: "Start reading" }));
+      expect(welcome.getByText("Your PDFs changed.", { exact: true })).toBeInTheDocument();
+      expect(input).toHaveAccessibleDescription(compatible ? /Select a compatible index/ : /Prepare your PDFs/);
+    }
+    if (existing && !compatible) {
+      expect(input).toHaveAccessibleDescription(/An existing index needs review/);
+      expect(screen.queryByRole("link", { name: "Prepare PDFs" })).not.toBeInTheDocument();
+    }
+    await user.type(input, "Only answer from the sample");
+    const send = screen.getByRole("button", { name: "Send message" });
+    expect(send).toBeDisabled();
+    await user.keyboard("{Enter}");
+    await user.click(send);
+    expect(fetcher.mock.calls.filter(([url]) => ["/api/v1/ask", "/api/v1/chat"].includes(String(url)))).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "Switch to General Chat" })).toBeInTheDocument();
+    await user.click(next);
+    expect(await screen.findByRole("heading", { name: "Library", level: 1 })).toBeInTheDocument();
+    if (existing && !compatible) {
+      expect(await screen.findByRole("heading", { name: "Preparation needs review" })).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Prepare documents" })).not.toBeInTheDocument();
+      expect(fetcher.mock.calls.some(([url, init]) => String(url).endsWith("/bootstrap/jobs") && init?.method === "POST")).toBe(false);
+    }
   });
 
   it("adds a PDF from Chat to the shared collection and makes the prior selection stale", async () => {
@@ -653,6 +767,11 @@ describe("chat-first local application", () => {
     await user.type(screen.getByRole("textbox", { name: "Message" }), "Wait for this response");
     await user.click(screen.getByRole("button", { name: "Send message" }));
     await waitFor(() => expect(fetcher.mock.calls.filter(([url]) => String(url) === "/api/v1/chat")).toHaveLength(1));
+    const pendingTranscript = within(screen.getByRole("log", { name: "General Chat messages" }));
+    expect(pendingTranscript.getByText("Wait for this response")).toBeVisible();
+    expect(pendingTranscript.getByRole("status")).toHaveTextContent(/Waiting for the local model/);
+    expect(screen.getByRole("textbox", { name: "Message" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
     const originalId = storedActiveConversationId();
     const originalUrl = `/?mode=general&conversation=${encodeURIComponent(originalId)}`;
     await expectMode(user, "Chat with PDFs", false);
@@ -693,6 +812,8 @@ describe("chat-first local application", () => {
   });
 
   it("uses selected-index Ask evidence and authenticated image references in Document Chat", async () => {
+    let resolveAsk!: (response: Response) => void;
+    const pendingAsk = new Promise<Response>((resolve) => { resolveAsk = resolve; });
     window.localStorage.setItem("rag-pdf.general-chat-preferences", JSON.stringify({
       version: 1, selectedModel: "qwen2.5:3b", temperature: 1.2, maxOutputTokens: 128,
     }));
@@ -703,7 +824,7 @@ describe("chat-first local application", () => {
       if (path === "/api/v1/runtime/models") return jsonResponse(runtime);
       if (path === "/api/v1/chat/models") return jsonResponse(models);
       if (path === "/api/v1/index/selection") return jsonResponse(selected);
-      if (path === "/api/v1/ask") return jsonResponse(askAnswer);
+      if (path === "/api/v1/ask") return pendingAsk;
       if (path === "/api/v1/ask/images/" + "a".repeat(32)) return new Response(new Uint8Array([1, 2, 3]), { headers: { "Content-Type": "image/png" } });
       if (path.startsWith("/bootstrap-api/v1/bootstrap/documents?") && init?.method !== "POST") {
         const query = new URL(path, "http://local.test").searchParams;
@@ -731,6 +852,15 @@ describe("chat-first local application", () => {
     await user.type(input, "What does the figure show?");
     await waitFor(() => expect(screen.getByRole("button", { name: "Send message" })).toBeEnabled());
     await user.keyboard("{Enter}");
+    const pendingTranscript = within(screen.getByRole("log", { name: "PDF conversation messages" }));
+    expect(pendingTranscript.getByText("What does the figure show?")).toBeVisible();
+    expect(pendingTranscript.getByRole("status")).toHaveTextContent(/Retrieving evidence and preparing an answer/);
+    expect(screen.getByRole("textbox", { name: "Message" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
+    await act(async () => {
+      resolveAsk(jsonResponse(askAnswer));
+      await pendingAsk;
+    });
     await user.click(await screen.findByRole("button", { name: "Copy answer" }));
     expect(writeText).toHaveBeenCalledWith(askAnswer.answer);
     const citation = await screen.findByRole("button", { name: "Text source T1, page 2" });

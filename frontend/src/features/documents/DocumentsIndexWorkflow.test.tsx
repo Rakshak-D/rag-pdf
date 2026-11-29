@@ -44,6 +44,28 @@ function mount(sourceManifestHash: string | null = manifest, sourceCount: number
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 describe("DocumentsIndexWorkflow", () => {
+  it("previews once per source identity when visibility toggles or the same manifest is re-read", async () => {
+    let previews = 0;
+    let scans = 0;
+    vi.stubGlobal("fetch", vi.fn<typeof fetch>().mockImplementation(async (input) => {
+      const path = String(input);
+      if (path === "/bootstrap-api/v1/bootstrap/configuration") return json({ schema_version: "1", configuration_source: "trusted_server_defaults", resolved_config: config() });
+      if (path.startsWith("/bootstrap-api/v1/bootstrap/jobs?")) return json({ jobs: [], limit: 25, offset: 0 });
+      if (path === "/bootstrap-api/v1/bootstrap/preview") { previews += 1; return json(preview); }
+      if (path === "/bootstrap-api/v1/bootstrap/index-inventory") { scans += 1; return json(emptyInventory); }
+      return json({ error: { code: "unexpected_route" } }, 404);
+    }));
+    const props = { token: "bootstrap-token-for-workflow", status: { mode: "bootstrap", status: "running", accepting_jobs: true, worker_count: 1, queue_capacity: 2 } as const, onRefreshDocuments: vi.fn() };
+    const view = render(<MemoryRouter><DocumentsIndexWorkflow {...props} visible sourceManifestHash={manifest} sourceCount={2} /></MemoryRouter>);
+    await waitFor(() => expect(scans).toBe(1));
+    view.rerender(<MemoryRouter><DocumentsIndexWorkflow {...props} visible={false} sourceManifestHash={manifest} sourceCount={2} /></MemoryRouter>);
+    view.rerender(<MemoryRouter><DocumentsIndexWorkflow {...props} visible sourceManifestHash={null} sourceCount={null} /></MemoryRouter>);
+    view.rerender(<MemoryRouter><DocumentsIndexWorkflow {...props} visible sourceManifestHash={manifest} sourceCount={2} /></MemoryRouter>);
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(previews).toBe(1);
+    expect(scans).toBe(1);
+  });
+
   it("can recheck documents while an older report scan is still in flight", async () => {
     let releaseFirstScan!: (value: Response) => void;
     let scans = 0;

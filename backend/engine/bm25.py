@@ -1,8 +1,10 @@
 """Offline BM25 indexing and querying compatible with the research pipeline."""
 from __future__ import annotations
 
+from collections import OrderedDict
 import re
 import statistics
+from threading import Lock
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -24,9 +26,9 @@ class BM25Error(ValueError):
 
 def safe_word_tokenize(text: str) -> list[str]:
     try:
-        return word_tokenize(text) if word_tokenize else re.findall(r"[A-Za-z0-9]+", text)
+        return word_tokenize(text) if word_tokenize else re.findall(r"[^\W_]+", text)
     except LookupError:
-        return re.findall(r"[A-Za-z0-9]+", text)
+        return re.findall(r"[^\W_]+", text)
 
 def get_stopword_set() -> set[str]:
     try:
@@ -51,7 +53,7 @@ class BM25Index:
         self.enable_preprocessing = enable_preprocessing
         self.processed_docs = [self._preprocess(d) for d in self.documents] if enable_preprocessing else [safe_word_tokenize(d.lower()) for d in self.documents]
         self.corpus_tokens = set().union(*self.processed_docs) if self.processed_docs else set()
-        self.bm25 = BM25Okapi(self.processed_docs) if self.processed_docs else None
+        self.bm25 = BM25Okapi(self.processed_docs) if self.corpus_tokens else None
 
     def _preprocess(self, text: str) -> list[str]:
         text = text.lower()
@@ -92,4 +94,30 @@ class BM25Index:
         order = positive[np.argsort(scores[positive])[::-1]][:top_k] if len(positive) else np.array([], dtype=int)
         top_scores = [float(scores[i]) for i in order]
         stats = {"query_length_tokens": len(tokens), "expanded_tokens": len(tokens), "max_score": max(top_scores) if top_scores else 0.0, "mean_score": statistics.mean(top_scores) if top_scores else 0.0, "min_score": min(top_scores) if top_scores else 0.0, "std_score": statistics.stdev(top_scores) if len(top_scores) > 1 else 0.0, "non_zero_docs": int(len(positive)) if not used_overlap else len(order), "corpus_coverage": float(len(positive) / len(scores)) if len(scores) and not used_overlap else float(len(order) / len(scores)) if len(scores) else 0.0, "used_overlap_fallback": used_overlap}
-        return {"documents": [[self.documents[i] for i in order]], "metadatas": [[self.metadatas[i] for i in order]], "ids": [[self.doc_ids[i] for i in order]], "scores": top_scores, "query_tokens": tokens, "bm25_stats": stats}
+        return {"documents": [[self.documents[i] for i in order]], "metadatas": [[dict(self.metadatas[i]) for i in order]], "ids": [[self.doc_ids[i] for i in order]], "scores": top_scores, "query_tokens": tokens, "bm25_stats": stats}
+
+
+# Bound retained corpora as well as entry count. A snapshot comparison
+# invalidates a cache entry even if a store was rewritten under the same ID.
+_CACHE_LIMIT = 4
+_CACHE_MAX_DOCUMENTS = 10_000
+_CACHE_MAX_CHARACTERS = 2_000_000
+_cached_indexes: OrderedDict[tuple[str, ...], tuple[object, BM25Index]] = OrderedDict()
+_cache_lock = Lock()
+
+
+def cached_bm25(key: tuple[str, ...], records: Any, documents: Sequence[str]) -> BM25Index:
+    if (len(documents) > _CACHE_MAX_DOCUMENTS
+            or sum(map(len, documents)) > _CACHE_MAX_CHARACTERS):
+        return BM25Index(documents, records.ids, records.metadatas)
+    with _cache_lock:
+        entry = _cached_indexes.get(key)
+        if entry is not None and entry[0] == records:
+            _cached_indexes.move_to_end(key)
+            return entry[1]
+        index = BM25Index(documents, records.ids, records.metadatas)
+        _cached_indexes[key] = (records, index)
+        _cached_indexes.move_to_end(key)
+        if len(_cached_indexes) > _CACHE_LIMIT:
+            _cached_indexes.popitem(last=False)
+        return index

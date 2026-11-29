@@ -30,7 +30,8 @@ from backend.engine.generation import (
     GenerationResult,
     LocalGenerationAdapter,
 )
-from backend.engine.manifest import DocumentManifest, build_document_manifest
+from backend.config.writer_lease import WriterLeaseError
+from backend.engine.manifest import DocumentManifest
 from backend.engine.retrieval import (
     HybridRetrievalResult,
     RetrievalReportFailed,
@@ -276,7 +277,7 @@ class AskService:
         generation_adapter: LocalGenerationAdapter,
         *,
         retrieval_callable: Callable[..., HybridRetrievalResult] | None = None,
-        max_concurrent_queries: int = 2,
+        max_concurrent_queries: int = 1,
         image_registry: AskImageReferenceRegistry | None = None,
     ) -> None:
         if not Path(source_root).is_absolute() or not Path(storage_root).is_absolute():
@@ -310,7 +311,7 @@ class AskService:
             import tiktoken
 
             encoder = tiktoken.get_encoding(plan.resolved_config().tiktoken_encoding)
-            token_count = len(encoder.encode(normalized))
+            token_count = len(encoder.encode_ordinary(normalized))
         except Exception as exc:
             raise AskError("ask_tokenizer_unavailable", 503) from exc
         if token_count > _MAX_QUESTION_TOKENS:
@@ -458,6 +459,8 @@ class AskService:
         if not isinstance(value, GenerationResult):
             raise AskError("generation_result_invalid", 502)
         if value.status == "failed":
+            if value.error_code == "generation_timeout":
+                raise AskError("generation_timeout", 504)
             if value.error_code == "ollama_unavailable":
                 raise AskError("ollama_unavailable", 503)
             raise AskError("generation_failed", 502)
@@ -540,7 +543,6 @@ class AskService:
                 raise
             question = self._validate_question(raw_question, plan)
             config = plan.resolved_config()
-            self._selection.validate_pinned(plan, pinned)
             adapters = self._adapters(plan)
             try:
                 raw_result = self._retrieve(
@@ -552,6 +554,8 @@ class AskService:
                     **adapters,
                 )
             except (RetrievalReportUnavailable, RetrievalReportMismatch, RetrievalReportFailed, RetrievalReportPartial, RetrievalStoreError) as exc:
+                if isinstance(exc.__cause__, WriterLeaseError) and str(exc.__cause__) == "writer_lease_busy":
+                    raise AskError("index_busy", 409) from exc
                 code = "index_store_unavailable" if isinstance(exc, (RetrievalReportUnavailable, RetrievalStoreError)) else "selected_report_incompatible"
                 raise AskError(code, 503 if code == "index_store_unavailable" else 409) from exc
             except SemanticRetrievalError as exc:
@@ -565,7 +569,6 @@ class AskService:
                     raise AskError(lifecycle_error.error_code, 503) from exc
                 raise AskError("retrieval_failed", 502) from exc
             result = self._validate_retrieval(raw_result, question, plan)
-            self._selection.validate_pinned(plan, pinned)
             try:
                 context = self._formatter.format(result, plan)
                 verify_context_fingerprint(context, config)
@@ -577,12 +580,7 @@ class AskService:
                     context.run_fingerprint != plan.run_fingerprint):
                 raise AskError("context_identity_mismatch", 502)
 
-            try:
-                manifest = build_document_manifest(self._source_root)
-            except Exception as exc:
-                raise AskError("source_manifest_unavailable", 503) from exc
-            if manifest.content_hash != pinned.document_manifest_hash:
-                raise IndexSelectionError("index_selection_stale")
+            manifest = self._selection.validate_pinned(plan, pinned)
             source_map = self._manifest_sources(manifest)
             warnings = list(context.warnings)
             text_evidence = self._public_text_evidence(context, source_map, warnings)
@@ -593,12 +591,13 @@ class AskService:
                     model_identifier=None, text_evidence=[], image_evidence=[], cited=[], warnings=warnings,
                 )
 
-            self._selection.validate_pinned(plan, pinned)
             try:
                 generated = self._generation.generate(context, plan)
             except GenerationClientError as exc:
                 raise AskError("ollama_unavailable", 503) from exc
             except GenerationInferenceError as exc:
+                if exc.error_code == "generation_timeout":
+                    raise AskError("generation_timeout", 504) from exc
                 if exc.error_code == "ollama_unavailable":
                     raise AskError("ollama_unavailable", 503) from exc
                 raise AskError("generation_failed", 502) from exc

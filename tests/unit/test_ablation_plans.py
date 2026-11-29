@@ -10,13 +10,13 @@ from backend.experiments.ablation_plans import (
     AblationPlanError,
     build_ablation_plan,
 )
-from notebooks.config import Config
+from tests.support.research_config import research_config
 from tests.support.source_loader import load_assignment
 
 
 def make_config(*, unsafe: bool = False) -> ResolvedRunConfig:
     return ResolvedRunConfig.from_legacy(
-        Config(),
+        research_config(),
         workbench_policy=WorkbenchSafetyPolicy(
             allow_destructive_index_reset=unsafe,
             allow_collection_delete=unsafe,
