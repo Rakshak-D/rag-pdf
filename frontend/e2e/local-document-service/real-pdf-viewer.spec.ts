@@ -150,13 +150,21 @@ test("Library imports the tracked Orbit PDF through the authenticated gateway", 
   expect((await uploaded).ok()).toBe(true);
   const row = page.getByRole("row").filter({ hasText: "Orbit_Field_Notes.pdf" });
   await expect(row).toBeVisible();
+  const isDocumentContent = (url: URL) =>
+    /\/documents\/doc_[a-f0-9]{64}\/content$/.test(url.pathname);
+  let browserPdfSha256: string | undefined;
+  await page.route(isDocumentContent, async (route) => {
+    const response = await route.fetch();
+    const bytes = await response.body();
+    browserPdfSha256 = createHash("sha256").update(bytes).digest("hex");
+    await route.fulfill({ response, body: bytes });
+  });
   const source = page.waitForResponse((response) =>
-    response.ok() && /\/documents\/doc_[a-f0-9]{64}\/content$/.test(new URL(response.url()).pathname),
+    response.ok() && isDocumentContent(new URL(response.url())),
   );
   await row.getByRole("link", { name: "Preview" }).click();
   const response = await source;
-  const digest = "65ba3e145dcb1ab75a6d89717bc46791fda88b1957b4d63c258c044f5ad7a77c";
-  expect(createHash("sha256").update(await response.body()).digest("hex")).toBe(digest);
+  expect(browserPdfSha256).toBe("65ba3e145dcb1ab75a6d89717bc46791fda88b1957b4d63c258c044f5ad7a77c");
   expect((await response.allHeaders())["x-rag-page-count"]).toBe("3");
   await expect(page.locator(".textLayer")).toContainText("184");
   expect(mutations.filter((path) => path === "/bootstrap-api/v1/bootstrap/documents")).toHaveLength(1);
