@@ -10,7 +10,7 @@ from backend.config import ResolvedRunConfig
 from backend.embeddings import ImageEmbeddingAdapter, ImageModelComponents
 from backend.experiments import build_run_plan
 from backend.vectorstore import ChromaVectorStore
-from notebooks.config import Config
+from tests.support.research_config import research_config
 
 
 class DeterministicImageModel:
@@ -33,7 +33,7 @@ def test_fake_image_embeddings_persist_through_chroma_reopen(tmp_path: Path):
     image_path = tmp_path / "image.png"
     Image.new("RGB", (8, 8), "red").save(image_path)
     config = ResolvedRunConfig.from_legacy(
-        Config(
+        research_config(
             pdf_dir=str(tmp_path / "pdfs"),
             images_dir=str(tmp_path / "images"),
             database_dir=str(tmp_path / "database"),

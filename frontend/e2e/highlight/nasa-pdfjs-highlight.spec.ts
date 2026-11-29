@@ -486,7 +486,7 @@ test("mobile citation remains visible above the bottom sheet and snap behavior s
   await page.setViewportSize({ width: 390, height: 844 });
   await openDesk(page);
   const pageBox = await page.getByTestId("sample-pdf-preview").boundingBox();
-  const composerBox = await page.locator(".reading-first-run .chat-composer").boundingBox();
+  const composerBox = await page.locator(".chat-composer").boundingBox();
   expect(pageBox).not.toBeNull();
   expect(composerBox).not.toBeNull();
   expect(pageBox!.y + pageBox!.height).toBeLessThan(composerBox!.y);

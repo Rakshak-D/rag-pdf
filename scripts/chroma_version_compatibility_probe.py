@@ -367,7 +367,7 @@ def _writer(root: Path, project_root: Path, expected_version: str) -> dict[str, 
                 lease.release()
             except BaseException as cleanup_error:
                 _event(root, role, "lease_release_failed", exception_type=type(cleanup_error).__name__)
-        _event(root, role, "worker_failed", stage=stage, exception_type=type(exc).__name__)
+        _event(root, role, "worker_failed", failed_stage=stage, exception_type=type(exc).__name__)
         _worker_failure(root, role, stage, exc)
         raise
 
@@ -490,7 +490,7 @@ def _reader(root: Path, project_root: Path, expected_version: str, expected_fing
         print(json.dumps(result, sort_keys=True))
         return result
     except BaseException as exc:
-        _event(root, role, "worker_failed", stage=stage, exception_type=type(exc).__name__)
+        _event(root, role, "worker_failed", failed_stage=stage, exception_type=type(exc).__name__)
         _worker_failure(root, role, stage, exc)
         raise
 

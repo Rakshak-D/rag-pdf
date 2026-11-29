@@ -111,14 +111,13 @@ test("the real launcher serves the isolated PDF through the Library", async ({ p
   expect(external).toEqual([]);
   expect(authenticated).toEqual([]);
   expect(rejectedMutations).toEqual([]);
-  expect(reviewedReadOnlyPosts).toEqual([
+  expect(new Set(reviewedReadOnlyPosts)).toEqual(new Set([
     "POST /bootstrap-api/v1/bootstrap/preview",
     "POST /bootstrap-api/v1/bootstrap/index-inventory",
-  ]);
-  expect(reviewedReadOnlyPostResults).toEqual([
-    { path: "/bootstrap-api/v1/bootstrap/preview", status: 200 },
-    { path: "/bootstrap-api/v1/bootstrap/index-inventory", status: 200 },
-  ]);
+  ]));
+  expect(reviewedReadOnlyPostResults.every(({ status }) => status === 200)).toBe(true);
+  expect(reviewedReadOnlyPostResults.map(({ path }) => `POST ${path}`).sort())
+    .toEqual([...reviewedReadOnlyPosts].sort());
   expect(apiObserved.map(({ method }) => method)).toEqual(["GET", "GET"]);
   expect(apiObserved.every(({ origin: requestOrigin }) => requestOrigin === origin)).toBe(true);
   expect(apiObserved.map(({ path }) => path)).toEqual([

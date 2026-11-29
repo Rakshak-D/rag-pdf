@@ -14,6 +14,8 @@ from backend.services.index_readiness import IndexReadinessService
 from backend.services.ask_service import AskService
 from backend.services.general_chat import GeneralChatService
 
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
 from backend.api.experiments import build_routes, ExperimentSecurityMiddleware
 
 
@@ -76,6 +78,7 @@ def create_app(
     app.state.ask_service = ask_service
     app.state.general_chat_service = chat_service
     app.add_middleware(ExperimentSecurityMiddleware, api_token=api_token)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost", "testserver"])
     return app
 
 

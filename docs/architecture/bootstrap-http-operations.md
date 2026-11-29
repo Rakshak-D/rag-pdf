@@ -4,8 +4,8 @@ The bootstrap service is a separate, loopback-only application for the first
 fresh index build. It can start before any build report exists. It supports
 bounded PDF import and source inventory, but does not expose experiment
 execution, ablation execution, index reset, retrieval, deletion, or automatic
-index activation. The ordinary experiment runtime continues to require its
-configured successful build report.
+index activation. The ordinary runtime can start without a build report.
+Document Chat requires an explicitly selected, compatible index.
 
 ## Trusted settings and startup
 

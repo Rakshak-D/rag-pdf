@@ -1,2 +1,2 @@
 # Exact generator used by the deterministic PDF.js layout fixtures.
-PyMuPDF==1.26.7
+PyMuPDF==1.28.2

@@ -143,6 +143,15 @@ class _LegacyConfigBase(BaseModel):
             raise ValueError("llm_retries must be non-negative")
         if self.llm_retry_backoff_sec < 0:
             raise ValueError("llm_retry_backoff_sec must be non-negative")
+        # Optional sampling settings: validated when notebooks/config.py
+        # defines them (they are absent from older research configurations).
+        top_p = getattr(self, "llm_top_p", None)
+        if top_p is not None and not 0.0 < top_p <= 1.0:
+            raise ValueError("llm_top_p must be greater than 0 and at most 1")
+        for field_name in ("llm_top_k", "llm_num_ctx"):
+            value = getattr(self, field_name, None)
+            if value is not None and value <= 0:
+                raise ValueError(f"{field_name} must be greater than zero")
 
         for field_name in (
             "text_distance_threshold",

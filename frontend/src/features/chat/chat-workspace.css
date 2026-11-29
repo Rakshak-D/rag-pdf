@@ -207,6 +207,8 @@
 .chat-compose-area { width: 100%; flex: 0 0 auto; margin-top: auto; padding-top: 10px; background: #fff; }
 .chat-compose-hint { margin: 0 0 6px; color: #8a4b41; font-size: 10px; line-height: 1.4; }
 .chat-composer { width: 100%; margin: 0; padding: 9px 11px 6px; border: 1px solid #d7deea; border-radius: 7px; background: #fff; box-shadow: 0 2px 8px #1b2b4808; }
+.chat-blocked-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin-bottom: 6px; font-size: 11px; }
+.chat-blocked-actions a { color: inherit; text-underline-offset: 3px; }
 .chat-composer:focus-within { border-color: #7489ec; box-shadow: 0 0 0 2px #294ff21a; }
 .chat-composer textarea { display: block; width: 100%; min-height: 55px; max-height: 150px; padding: 2px 1px; resize: vertical; border: 0; outline: 0; background: transparent; color: #1b2942; font-size: 13px; line-height: 1.55; }
 .chat-composer textarea::placeholder { color: #8b95a8; }

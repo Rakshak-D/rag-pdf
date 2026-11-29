@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import App from "../App";
+import { SESSION_KEY } from "./chat/conversations";
 import type { CatalogArtifactRecord, CatalogMetricRecord, ExperimentJobRecord } from "../api/types";
 
 const runtime = { components: [{ component_kind: "text", model_identifier: "text-test", state: "unloaded", error_code: null, explicitly_warmed: false }] };
@@ -69,6 +70,47 @@ function standardFetch(handler: (path: string, init: RequestInit | undefined) =>
 }
 
 beforeEach(() => vi.stubGlobal("fetch", vi.fn<typeof fetch>()));
+
+it("blocks PDF chat with an ordinary bearer token and a disconnected Library", async ({ onTestFinished }) => {
+  onTestFinished(() => window.sessionStorage.removeItem(SESSION_KEY));
+  const fetcher = standardFetch((path, init) => {
+    if (path === "/api/v1/index/selection" && new Headers(init?.headers).has("Authorization")) {
+      return response({
+        selection_status: "unselected", revision: 0, selection: null,
+        legacy_report_reference: null, reason_code: "index_not_selected", check_level: "report", store_checked: false,
+      });
+    }
+    return response({ error: { code: "not_found" } }, 404);
+  });
+  vi.stubGlobal("fetch", fetcher);
+  const user = userEvent.setup();
+  mount("/?mode=document");
+  await connect(user);
+  await waitFor(() => expect(fetcher.mock.calls.some(([url, init]) =>
+    url === "/api/v1/index/selection" && new Headers(init?.headers).get("Authorization") === "Bearer test-token",
+  )).toBe(true));
+
+  const input = screen.getByRole("textbox", { name: "Message" });
+  expect(input).toHaveAccessibleDescription(/Library is not connected/);
+  expect(screen.queryByText("Checking for a compatible prepared index.")).not.toBeInTheDocument();
+  expect(screen.getByRole("link", { name: "Open Library" })).toHaveAttribute("href", "/documents");
+
+  await user.type(input, "Keep this PDF draft");
+  const send = screen.getByRole("button", { name: "Send message" });
+  expect(send).toBeDisabled();
+  await user.keyboard("{Enter}");
+  await user.click(send);
+  expect(fetcher.mock.calls.map(([url]) => String(url)).filter((url) =>
+    url.includes("bootstrap") || url === "/api/v1/ask" || url === "/api/v1/chat",
+  )).toEqual([]);
+  expect(input).toHaveValue("Keep this PDF draft");
+
+  await user.click(screen.getByRole("button", { name: "Switch to General Chat" }));
+  expect(screen.getByRole("log", { name: "General Chat messages" })).toBeInTheDocument();
+  await user.click(screen.getByRole("button", { name: "Menu" }));
+  await user.click(screen.getByRole("button", { name: "Chat with PDFs" }));
+  expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Keep this PDF draft");
+});
 
 describe("jobs and artifacts explorer", () => {
   it("navigates by URL and responds to browser back and forward", async () => {

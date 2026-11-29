@@ -5,6 +5,7 @@ import type { AskResponse, BootstrapDocumentRecord, BootstrapDocumentsResponse, 
 import type { GeneralChatPreferences, PreferenceLoadStatus } from "../settings/preferences";
 import { resolveChatModel } from "../settings/preferences";
 import { boundedChatHistory } from "./history";
+import { getIndexPreparation, type IndexPreparation } from "../documents/documentsApi";
 import { ChatComposer } from "./ChatComposer";
 import { ChatPdfAttachment } from "./ChatPdfAttachment";
 import { ChatMessage } from "./ChatMessage";
@@ -38,8 +39,10 @@ const errorText: Record<string, string> = {
   index_selection_stale: "The selected index no longer matches the current PDFs. Prepare the updated collection in Documents.",
   index_selection_invalid: "The saved index selection could not be verified. Review Documents and select a compatible index.",
   ask_requires_explicit_index_selection: "Select a compatible index in Documents before asking about PDFs.",
+  index_busy: "The selected index is in use. Wait for the other operation to finish, then try again.",
   index_store_unavailable: "The selected index could not be opened. Review its status in Documents.",
   retrieval_failed: "Document retrieval failed. Review the selected index in Documents.",
+  generation_timeout: "The document answer model did not respond in time. Try again.",
   generation_failed: "The document answer model could not complete this response.",
 };
 
@@ -167,6 +170,10 @@ export function ChatPage({ token, bootstrapToken, preferences, preferenceLoadSta
   const currentManifest = sourceInventory?.manifest_hash ?? null;
   const selectedManifestMatches = selection?.selection_status === "selected" && selection.selection !== null && currentManifest !== null && selection.selection.document_manifest_hash === currentManifest;
   const hasIndex = Boolean(selectedManifestMatches);
+  const [preparedIndex, setPreparedIndex] = useState<{
+    inventory: BootstrapDocumentsResponse;
+    status: IndexPreparation | "checking" | "unknown";
+  } | null>(null);
   const busy = pendingConversationId !== null;
   const activePending = pendingConversationId === activeId;
   const figureMessage = [...messages].reverse().find((message) => message.role === "assistant" && message.document?.image_evidence.length);
@@ -245,6 +252,19 @@ export function ChatPage({ token, bootstrapToken, preferences, preferenceLoadSta
     window.addEventListener("focus", refresh);
     return () => { active = false; controller?.abort(); window.removeEventListener("focus", refresh); };
   }, [bootstrapClient, bootstrapToken, visible]);
+
+  useEffect(() => {
+    if (!visible || mode !== "document" || !bootstrapToken || !selection || hasIndex || !sourceInventory?.total) return;
+    const controller = new AbortController();
+    setPreparedIndex({ inventory: sourceInventory, status: "checking" });
+    void getIndexPreparation(bootstrapClient, bootstrapToken, sourceInventory.manifest_hash, sourceInventory.total, controller.signal)
+      .then((status) => {
+        if (!controller.signal.aborted) setPreparedIndex({ inventory: sourceInventory, status });
+      }).catch(() => {
+        if (!controller.signal.aborted) setPreparedIndex({ inventory: sourceInventory, status: "unknown" });
+      });
+    return () => controller.abort();
+  }, [bootstrapClient, bootstrapToken, hasIndex, mode, selection, sourceInventory, visible]);
 
   // Keep the evidence inspector across the source-viewer route only. Other
   // destinations and conversation switches dismiss it; reloads never restore it.
@@ -354,8 +374,9 @@ export function ChatPage({ token, bootstrapToken, preferences, preferenceLoadSta
     };
   }, [client, figureMessage, visible]);
 
+  const isViewerRoute = /^\/documents\/view\/doc_[0-9a-f]{64}$/.test(location.pathname);
   useEffect(() => {
-    if (!drawerMessage || !visible) return;
+    if (!drawerMessage || !visible || isViewerRoute) return;
     evidenceClose.current?.focus();
     const onKeyDown = (event: globalThis.KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -374,7 +395,7 @@ export function ChatPage({ token, bootstrapToken, preferences, preferenceLoadSta
     };
     document.addEventListener("keydown", onKeyDown);
     return () => document.removeEventListener("keydown", onKeyDown);
-  }, [activeEvidence, drawerMessage, visible]);
+  }, [activeEvidence, drawerMessage, visible, isViewerRoute]);
 
   const focusComposer = useCallback(() => { textarea.current?.focus(); }, []);
   const selectConversation = (conversation: Conversation) => {
@@ -587,7 +608,7 @@ export function ChatPage({ token, bootstrapToken, preferences, preferenceLoadSta
     }
   }
 
-  const documentsState = selectionError || sourceError ? "unavailable" : sourceInventory?.total === 0 ? "empty" :
+  const documentsState = !bootstrapToken || selectionError || sourceError ? "unavailable" : sourceInventory?.total === 0 ? "empty" :
     selection?.selection_status === "stale" || (selection?.selection_status === "selected" && !selectedManifestMatches && sourceInventory !== null) ? "stale" :
     selection?.selection_status === "invalid" ? "invalid" : hasIndex ? "selected" : sourceInventory ? "unselected" : "checking";
   const sampleQuestion = (SAMPLE_QUESTIONS as readonly string[]).includes(question.trim());
@@ -596,7 +617,7 @@ export function ChatPage({ token, bootstrapToken, preferences, preferenceLoadSta
     : documentsState === "empty"
       ? "No PDFs imported. Add the NASA sample PDF in Library to ask these questions."
       : documentsState === "stale"
-        ? "Your PDFs changed. Prepare the updated collection in Library."
+        ? "Your PDFs changed."
         : documentsState === "invalid"
           ? "The selected index could not be verified. Review Library before asking."
           : sampleDocument === null
@@ -605,15 +626,27 @@ export function ChatPage({ token, bootstrapToken, preferences, preferenceLoadSta
                 ? `${sourceInventory.total} PDF${sourceInventory.total === 1 ? "" : "s"} in Library. Add the NASA sample PDF to use these questions.`
                 : "Add the NASA sample PDF in Library to use these questions."
       : !hasIndex ? "Select a prepared index in Library before asking these sample questions." : null;
+  const documentBlocked = mode === "document" && (!hasIndex || (sampleQuestion && !sampleDocument));
+  const preparationStatus = preparedIndex?.inventory === sourceInventory ? preparedIndex?.status : undefined;
+  const indexStep = documentsState === "unavailable" ? "Open Library" :
+    preparationStatus === "select" ? "Select a compatible index" :
+    preparationStatus === "prepare" ? "Prepare PDFs" :
+    preparationStatus === "review" ? "Review preparation in Library" : "Open Library";
+  const indexReason = !bootstrapToken ? "Library is not connected. Open Library to connect before asking about PDFs." :
+    documentsState === "empty" ? "Add a PDF in Library and select a prepared index before asking." :
+    documentsState === "unavailable" || preparationStatus === "unknown" ? "The document collection or its prepared indexes could not be checked. Review Library." :
+    preparationStatus === "select" ? "Select a compatible index in Library before sending." :
+    preparationStatus === "prepare" ? "Prepare your PDFs in Library before sending." :
+    preparationStatus === "review" ? "An existing index needs review in Library before you can ask about these PDFs." :
+    "Checking for a compatible prepared index.";
   const disabledReason = activePending ? null : busy ? "Another conversation is finishing a response. You can keep a draft here." :
     !hasConversationExchangeCapacity(messages.length) ? "This conversation has no room for another complete exchange. Start a new chat to continue." :
     mode === "general" && generalChatDisabledReason !== null ? generalChatDisabledReason :
-    mode === "document" && !hasIndex ? (documentsState === "empty" ? "Add a PDF in Library and select a prepared index before asking." : "Select a compatible index in Library before sending.") :
+    mode === "document" && !hasIndex ? indexReason :
     mode === "document" && sampleQuestion && !sampleDocument ? "Add the NASA sample PDF in Library to use these questions." : null;
 
   const evidenceResponse = drawerMessage?.document;
   const showPendingElsewhere = busy && !activePending;
-  const isViewerRoute = /^\/documents\/view\/doc_[0-9a-f]{64}$/.test(location.pathname);
   const modelCannotBeReached = ollamaUnavailable || catalog?.availability === "unavailable" || catalog?.error_code === "ollama_unavailable";
 
   const composer = <ChatComposer
@@ -625,6 +658,10 @@ export function ChatPage({ token, bootstrapToken, preferences, preferenceLoadSta
     onChange={setQuestion}
     onSubmit={(event) => { void submit(event); }}
     onKeyDown={handleKeyDown}
+    blockedActions={documentBlocked && disabledReason && !busy ? <>
+      {documentsState === "empty" ? null : <Link to="/documents">{hasIndex ? "Open Library" : indexStep}</Link>}
+      <button className="reading-ghost" type="button" onClick={() => selectMode("general")}>Switch to General Chat</button>
+    </> : null}
     attachmentControl={<ChatPdfAttachment
       client={bootstrapClient}
       inventory={sourceInventory}
@@ -632,6 +669,7 @@ export function ChatPage({ token, bootstrapToken, preferences, preferenceLoadSta
       inventoryError={sourceError}
       tokenAvailable={bootstrapToken !== null}
       requestPending={busy}
+      addFirstPdf={mode === "document" && documentsState === "empty"}
       onInventoryChange={(value) => { setSourceInventory(value); setSourceError(null); }}
     />}
   />;
@@ -685,7 +723,6 @@ export function ChatPage({ token, bootstrapToken, preferences, preferenceLoadSta
           <span><strong>{sampleDocument?.relative_path.split(/[\\/]/u).at(-1) ?? "Mars Science Laboratory factsheet"}</strong><small>NASA sample · separate from your Library</small></span>
           {sampleDocument ? <button id="sample-document-open" type="button" onClick={openSampleDocument}>Open PDF</button> : <Link to="/documents">Library</Link>}
         </div>
-        {composer}
       </section>
       <figure className="reading-first-run__preview">
         {visible && !isViewerRoute ? <SamplePdfPreview /> : null}
@@ -712,8 +749,8 @@ export function ChatPage({ token, bootstrapToken, preferences, preferenceLoadSta
         {activePending ? <div className="chat-thinking" role="status"><span className="chat-thinking__dots" aria-hidden="true"><i /><i /><i /></span><span>{mode === "general" ? "Waiting for the local model…" : "Retrieving evidence and preparing an answer…"}</span></div> : null}
       </div>
       {copyNotice ? <p className="chat-copy-notice" role="status">{copyNotice}</p> : null}
-      {composer}
     </section>}
+    <div className="reading-composer">{composer}</div>
 
     {conversationsOpen ? <>
       <ConversationRail
@@ -731,14 +768,14 @@ export function ChatPage({ token, bootstrapToken, preferences, preferenceLoadSta
       />
     </> : null}
 
-    {drawerMessage && evidenceResponse ? <EvidenceInspector
+    {drawerMessage && evidenceResponse && !isViewerRoute ? <EvidenceInspector
       message={drawerMessage}
       activeLabel={activeEvidence}
       imageUrls={imageUrls}
       imageErrors={imageErrors}
       closeRef={evidenceClose}
       onClose={closeEvidence}
-      onOpenDocument={openDocument}
+      onOpenDocument={(message, evidence) => openDocument(message, evidence, `source-open-${message.id}-${evidence.label}`)}
     /> : null}
   </div>;
 }

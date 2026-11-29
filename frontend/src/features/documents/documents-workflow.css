@@ -1,9 +1,28 @@
+.app-frame--library .topbar {
+  border-bottom-color: #49463d;
+  background: #16140f;
+}
+.app-frame--library .topbar__crumb { color: #b3ad9f; font-family: "Reading Instrument Sans", sans-serif; }
+.app-frame--library .topbar__crumb strong,
+.app-frame--library .topbar__local { color: #eee8dc; }
+.app-frame--library .topbar .mobile-menu-button { border-color: #49463d; background: #25231d; color: #eee8dc; }
+.app-frame--library .topbar .mobile-menu-button:focus-visible { outline-color: #d7ff3a; }
+
 .documents-page { color: var(--ink); font-size: 14px; }
 .documents-page p { line-height: 1.6; }
 .documents-page .documents-heading { display: flex; align-items: end; justify-content: space-between; gap: 20px; margin: 4px 0 28px; }
-.documents-kicker { margin: 0 0 10px; color: var(--accent); font: 11px var(--mono); letter-spacing: .11em; }
-.documents-heading h1 { margin: 0; font: 44px/1.05 var(--display); letter-spacing: -.045em; }
-.documents-heading p:last-child { margin: 12px 0 0; color: var(--muted); }
+.documents-back {
+  display: inline-flex;
+  min-height: 44px;
+  align-items: center;
+  gap: 7px;
+  margin-top: 4px;
+  color: var(--ink);
+  font: 14px "Reading Instrument Sans", sans-serif;
+  text-underline-offset: 3px;
+}
+.documents-heading h1 { margin: 0; font: 44px/1.05 "Reading Newsreader", var(--display); letter-spacing: -.045em; }
+.documents-heading p { margin: 8px 0 0; color: var(--muted); }
 .documents-count { flex: 0 0 auto; padding: 8px 0; font: 14px var(--mono); color: var(--muted); }
 .documents-connection { font-size: 12px; margin: -12px 0 22px; color: var(--muted); }
 .documents-connection > summary { cursor: pointer; padding: 4px 0; }

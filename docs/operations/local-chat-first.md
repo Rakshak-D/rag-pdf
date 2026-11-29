@@ -2,17 +2,19 @@
 
 ## Start the app
 
-From a prepared RAG-PDF checkout and Python environment, configure the existing
-document source and index storage, then run:
+From the canonical checkout, initialize its project-local paths and launch the
+application:
 
 ```powershell
+. .\scripts\project-env.ps1
 python scripts/start_local_app.py
 ```
 
 The launcher requires Node.js and the frontend's locked npm dependencies. It
 starts the ordinary API, bootstrap API, credential-holding gateway, and Vite
-only on `127.0.0.1`; the UI is at `http://127.0.0.1:5173`. It preserves the
-configured source, index, SQLite, and artifact locations and does not load
+only on `127.0.0.1`; the UI is at `http://127.0.0.1:5173`. The launcher uses
+`data/library`, `data/indexes`, and `.local-state` inside this checkout by
+default, and does not load
 embedding or reranking models. Stop the services with Ctrl+C. The launcher
 stops only child processes it created. On Windows, Ctrl+C is sent as a console
 break to those owned services and shutdown is bounded; the launcher never
@@ -21,13 +23,19 @@ launcher also stops its owned services and allows the bootstrap process to
 release its ownership marker during an idle shutdown. A hard kill cannot
 guarantee cleanup.
 
-Set `RAG_WORKBENCH_DATA_DIR` and `RAG_WORKBENCH_INDEX_STORAGE_ROOT` to the
-existing trusted source and index roots. They must be absolute, non-overlapping
-paths and must not overlap `RAG_WORKBENCH_LOCAL_STATE_DIR`. The source directory
-must already exist. By default, application state is kept under
-`%LOCALAPPDATA%\RAG-PDF` on Windows or `$XDG_STATE_HOME/rag-pdf` (falling back
-to `~/.local/state/rag-pdf`) on Linux/macOS. Existing supported environment
-settings for artifact and SQLite locations remain in effect.
+The project environment script also directs application databases, artifacts,
+temporary files, Python and npm caches, Hugging Face/Sentence Transformers and
+Torch caches, and Playwright browser files into ignored project-local folders.
+Python environments belong in `.venv`; create and activate one from the
+checkout before installing pinned requirements. Browser traces and reports are
+kept under `frontend/test-results`. The script clears a legacy report override
+so an old index is never selected on startup. The existing research database
+under `data/database` is preserved and is not selected as the product index.
+
+The launcher still accepts explicit path overrides for isolated tests. For
+ordinary local use, source, index, runtime state, and cache directories should
+remain under this checkout. Existing shared Ollama model storage is not moved
+or modified by the project environment script.
 
 ## Local access boundary
 

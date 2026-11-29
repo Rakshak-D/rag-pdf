@@ -176,7 +176,7 @@ export default function App() {
 
   return <AppShell readingMode={readingRoute} pdfViewerOpen={pdfViewerRoute}>
     {!localGateway && !location.pathname.startsWith("/index-builds") && !location.pathname.startsWith("/documents") ? <ConnectionPanel connected={connected} checking={connectionChecking} runtimeModels={runtimeModels} error={connectionError} onConnect={connect} onDisconnect={disconnect} /> : null}
-    <div hidden={!readingRoute}>
+    <div className="reading-route" hidden={!readingRoute}>
       <ChatPage token={token} bootstrapToken={bootstrapToken} preferences={generalChatPreferences} preferenceLoadStatus={generalChatPreferenceState.status} onResetUnavailableModel={resetUnavailableChatModel} conversations={conversations} visible={readingRoute} />
     </div>
     {(documentsVisited || location.pathname === "/documents") ? <div hidden={location.pathname !== "/documents"}>

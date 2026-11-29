@@ -10,7 +10,7 @@ from pathlib import Path
 import fitz
 
 
-PYMUPDF_VERSION = "1.26.7"
+PYMUPDF_VERSION = "1.28.2"
 
 
 def _glyph_rect(page: fitz.Page, text: str, origin: tuple[float, float], font_size: float) -> list[float]:
@@ -61,7 +61,7 @@ def _write_layout_pdf(destination: Path) -> dict[str, object]:
         "subject": "Synthetic text placement for source-geometry regression tests",
         "keywords": "test fixture, PDF.js, layout",
         "creator": "generate_pdfjs_layout_fixtures.py",
-        "producer": "PyMuPDF 1.26.7",
+        "producer": "PyMuPDF 1.28.2",
         "creationDate": "D:20200101000000Z",
         "modDate": "D:20200101000000Z",
     })

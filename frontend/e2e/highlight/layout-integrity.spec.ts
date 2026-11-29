@@ -48,7 +48,7 @@ async function getFixture(page: Page): Promise<LayoutDocument> {
   const response = await page.request.get("/bootstrap-api/test-fixtures/layout-manifest");
   expect(response.ok()).toBe(true);
   const manifest = await response.json() as LayoutManifest;
-  expect(manifest.pymupdf_version).toBe("1.26.7");
+  expect(manifest.pymupdf_version).toBe("1.28.2");
   expect(manifest.oracle).toContain("independent expected rectangles");
   expect(manifest.documents).toHaveLength(1);
   return manifest.documents[0]!;

@@ -13,7 +13,7 @@ from numbers import Real
 import os
 from pathlib import Path
 import uuid
-from typing import Any
+from typing import Any, TYPE_CHECKING
 from dataclasses import dataclass
 
 import chromadb
@@ -23,7 +23,9 @@ from pydantic import BaseModel, ConfigDict, field_validator
 from backend.config.fingerprint import INDEX_SCHEMA_VERSION
 from backend.config.paths import resolve_disjoint_paths, resolve_owned_path
 from backend.config.writer_lease import WriterLease
-from backend.experiments.run_plan import RunPlan
+
+if TYPE_CHECKING:
+    from backend.experiments.run_plan import RunPlan
 
 
 INDEX_STORE_SCHEMA_VERSION = "1"
@@ -295,6 +297,8 @@ class ChromaVectorStore:
     ) -> "ChromaVectorStore":
         """Open a verified index, optionally creating a new empty store."""
 
+        from backend.experiments.run_plan import RunPlan
+
         if not isinstance(run_plan, RunPlan):
             raise TypeError("ChromaVectorStore.open requires a RunPlan")
         run_plan.verify_integrity()
@@ -422,6 +426,8 @@ class ChromaVectorStore:
 
     @classmethod
     def _open_writable(cls, storage_root: str | Path, run_plan: RunPlan, *, fresh_only: bool, lease: WriterLease | None) -> "ChromaVectorStore":
+        from backend.experiments.run_plan import RunPlan
+
         if not isinstance(run_plan, RunPlan):
             raise TypeError("ChromaVectorStore.open requires a RunPlan")
         run_plan.verify_integrity()
@@ -454,6 +460,8 @@ class ChromaVectorStore:
         run_plan: RunPlan,
     ) -> "ChromaVectorStore":
         """Open an existing store read-only while holding its shared reservation."""
+        from backend.experiments.run_plan import RunPlan
+
         if not isinstance(run_plan, RunPlan):
             raise TypeError("ChromaVectorStore.open_existing requires a RunPlan")
         run_plan.verify_integrity()
@@ -525,9 +533,12 @@ class ChromaVectorStore:
             raise ChromaStoreInputError("documents must be strings matching ids length")
         metadata = _validate_metadatas(metadatas, len(values))
         try:
-            self._collection("text").upsert(
-                ids=values, embeddings=vectors, documents=docs, metadatas=metadata
-            )
+            collection = self._collection("text")
+            limit = self._client.get_max_batch_size()
+            for start in range(0, len(values), limit):
+                batch = slice(start, start + limit)
+                collection.upsert(ids=values[batch], embeddings=vectors[batch], documents=docs[batch],
+                                  metadatas=metadata[batch] if metadata is not None else None)
         except Exception as exc:
             raise ChromaStoreInputError(f"Chroma rejected text records: {exc}") from exc
 
@@ -542,7 +553,12 @@ class ChromaVectorStore:
         vectors = self._validate_embeddings(embeddings, len(values))
         metadata = _validate_metadatas(metadatas, len(values))
         try:
-            self._collection("image").upsert(ids=values, embeddings=vectors, metadatas=metadata)
+            collection = self._collection("image")
+            limit = self._client.get_max_batch_size()
+            for start in range(0, len(values), limit):
+                batch = slice(start, start + limit)
+                collection.upsert(ids=values[batch], embeddings=vectors[batch],
+                                  metadatas=metadata[batch] if metadata is not None else None)
         except Exception as exc:
             raise ChromaStoreInputError(f"Chroma rejected image records: {exc}") from exc
 
@@ -579,6 +595,7 @@ class ChromaVectorStore:
             raise ChromaStoreInputError("page_size must be a positive integer")
         collection = self._collection(modality)
         ids: list[str] = []; docs: list[str | None] = []; metas: list[Mapping[str, Any]] = []
+        seen_ids: set[str] = set()
         offset = 0
         while True:
             try:
@@ -588,7 +605,10 @@ class ChromaVectorStore:
             pids = list(page.get("ids") or []); pdocs = list(page.get("documents") or [None] * len(pids)); pmetas = list(page.get("metadatas") or [{}] * len(pids))
             if not (len(pids) == len(pdocs) == len(pmetas)):
                 raise ChromaStoreStateError(f"{modality} corpus page fields are misaligned")
-            if any(i in ids for i in pids): raise ChromaStoreStateError(f"duplicate {modality} record returned by Chroma")
+            page_ids = set(pids)
+            if len(page_ids) != len(pids) or seen_ids.intersection(page_ids):
+                raise ChromaStoreStateError(f"duplicate {modality} record returned by Chroma")
+            seen_ids.update(page_ids)
             ids.extend(pids); docs.extend(pdocs); metas.extend(dict(m or {}) for m in pmetas); offset += len(pids)
             if len(pids) < page_size: break
         return StoredRecords(tuple(ids), tuple(docs), tuple(metas))

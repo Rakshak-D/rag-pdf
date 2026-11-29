@@ -24,7 +24,7 @@ from backend.experiments import (
 from backend.experiments.ablation_runner import _comparison
 import backend.experiments.artifact_store as artifact_store_module
 from backend.experiments.serialization import serialize_ablation_result, serialize_evaluation_result
-from notebooks.config import Config
+from tests.support.research_config import research_config
 from tests.unit.test_experiment_serialization import _evaluation
 from tests.diagnostics.artifact_publisher import ArtifactPublishTrace, HarnessGateTimeout, exception_provenance
 
@@ -65,7 +65,7 @@ def test_evaluation_save_load_is_content_addressed_and_listed(tmp_path):
 
 
 def test_ablation_save_load_is_bound_to_the_supplied_plan(tmp_path):
-    base = ResolvedRunConfig.from_legacy(Config(reset_collections_on_start=False))
+    base = ResolvedRunConfig.from_legacy(research_config(reset_collections_on_start=False))
     plan = build_ablation_plan(base, "c" * 64)
     result = _failed_ablation(plan)
     store = ExperimentArtifactStore(tmp_path / "artifacts")
@@ -101,7 +101,7 @@ def test_size_limit_is_validated_before_publication(tmp_path):
     assert not (tmp_path / "artifacts").exists()
 
 
-def _publish_concurrently(monkeypatch, publish, count=4, diagnostic_trace=None, gate_timeout=10):
+def _publish_concurrently(monkeypatch, publish, count=4, diagnostic_trace=None, gate_timeout=10, *, wait_for_gate=None):
     original_os = artifact_store_module.os
     original_link = original_os.link
     start = threading.Barrier(count)
@@ -133,7 +133,7 @@ def _publish_concurrently(monkeypatch, publish, count=4, diagnostic_trace=None, 
                 if gate_release_reason[0] is None:
                     gate_release_reason[0] = "all_arrived"
                 gate_release.set()
-        if not gate_release.wait(gate_timeout):
+        if not (gate_release.wait(gate_timeout) if wait_for_gate is None else wait_for_gate(gate_release, gate_timeout)):
             if diagnostic_trace is not None:
                 diagnostic_trace._record_safely("hard_link_gate_timed_out")
             raise HarnessGateTimeout("all publishers did not reach the final link boundary")
@@ -320,7 +320,7 @@ def _publish_concurrently(monkeypatch, publish, count=4, diagnostic_trace=None, 
 
 
 def test_concurrent_publication_helper_preserves_first_prelink_exception(tmp_path, monkeypatch):
-    base = ResolvedRunConfig.from_legacy(Config(reset_collections_on_start=False))
+    base = ResolvedRunConfig.from_legacy(research_config(reset_collections_on_start=False))
     plan = build_ablation_plan(base, "d" * 64)
     result = _failed_ablation(plan)
     store = ExperimentArtifactStore(tmp_path / "artifacts")
@@ -371,7 +371,7 @@ def test_concurrent_evaluation_saves_publish_one_complete_canonical_artifact(tmp
 
 
 def test_concurrent_ablation_saves_are_idempotent_and_plan_bound(tmp_path, monkeypatch):
-    base = ResolvedRunConfig.from_legacy(Config(reset_collections_on_start=False))
+    base = ResolvedRunConfig.from_legacy(research_config(reset_collections_on_start=False))
     plan = build_ablation_plan(base, "d" * 64)
     result = _failed_ablation(plan)
     store = ExperimentArtifactStore(tmp_path / "artifacts")

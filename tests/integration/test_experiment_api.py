@@ -219,7 +219,7 @@ def test_body_limit_is_enforced_while_consuming_asgi_stream(tmp_path: Path):
         "type": "http", "asgi": {"version": "3.0"}, "http_version": "1.1",
         "method": "POST", "scheme": "http", "path": "/api/v1/evaluations",
         "raw_path": b"/api/v1/evaluations", "query_string": b"", "root_path": "",
-        "headers": [(b"authorization", b"Bearer test-token"), (b"content-type", b"application/json")],
+        "headers": [(b"host", b"testserver"), (b"authorization", b"Bearer test-token"), (b"content-type", b"application/json")],
         "client": ("test", 123), "server": ("test", 80),
     }
     asyncio.run(app(scope, receive, send))

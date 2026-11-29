@@ -567,6 +567,13 @@ def _build_index_owned(
                 failure_message="extraction failed for one or more PDF files",
             )
 
+        warnings = tuple(
+            f'{item["code"]}: {item["source"]}, page {item["page"]}, image {item["image"]}'
+            for item in extraction.image_omissions
+        )
+        if extraction.image_omission_count > len(extraction.image_omissions):
+            warnings += (f"Image omissions: {extraction.image_omission_count} total; first 100 listed.",)
+
         stage = "chunking"
         chunks = bbox_chunker(extraction.pages, config)
         text_ids, text_documents, text_metadata = _text_records(chunks)
@@ -597,7 +604,7 @@ def _build_index_owned(
             image_seconds = max(0.0, float(image_result.elapsed_time))
             image_failures = int(image_result.failed_loads)
             caption_fallbacks = int(image_result.caption_fallbacks)
-            warnings = tuple(
+            warnings += tuple(
                 f"{issue.kind} issue for {issue.identifier}: {issue.message}"
                 for issue in image_result.issues
             )

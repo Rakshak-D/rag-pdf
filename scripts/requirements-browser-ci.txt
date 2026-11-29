@@ -4,22 +4,22 @@
 # No torch, sentence-transformers, Ollama or CUDA stack is installed.
 chromadb==1.5.0
 httpx==0.28.1
-langchain-core==1.2.10
+langchain-core==1.3.3
 nltk==3.9.2
 numpy==2.2.6
 pandas==2.3.3
 psutil==7.2.2
 pydantic==2.12.5
 pydantic-core==2.41.5
-PyMuPDF==1.26.7
+PyMuPDF==1.28.2
 PyYAML==6.0.3
 rank-bm25==0.2.2
 scikit-learn==1.7.2
 scipy==1.15.3
 SQLAlchemy==2.0.46
-starlette==0.52.1
+starlette==1.7.0
 tiktoken==0.12.0
-uvicorn==0.40.0
+uvicorn==0.54.0
 
 # Test-only runner dependency; not part of the application requirements.
 pytest==9.1.1

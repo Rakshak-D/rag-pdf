@@ -9,7 +9,7 @@ from chromadb.config import Settings
 from backend.config import PathContainmentError, ResolvedRunConfig
 from backend.experiments import build_run_plan
 from backend.vectorstore import ChromaStoreStateError, ChromaVectorStore
-from notebooks.config import Config
+from tests.support.research_config import research_config
 
 
 def make_plan(
@@ -20,7 +20,7 @@ def make_plan(
     pdf_dir: Path | None = None,
 ):
     config = ResolvedRunConfig.from_legacy(
-        Config(
+        research_config(
             pdf_dir=str(pdf_dir or (tmp_path / "pdfs")),
             images_dir=str(tmp_path / "images"),
             database_dir=str(tmp_path / "database"),
@@ -203,3 +203,18 @@ def test_persistent_store_rejects_overlapping_configured_pdf_root(tmp_path, layo
     with pytest.raises(PathContainmentError, match="must be disjoint"):
         ChromaVectorStore.open(storage, plan)
     assert not storage.exists()
+
+
+def test_upserts_respect_client_batch_limit(tmp_path, monkeypatch):
+    store = ChromaVectorStore.open(tmp_path / "owned", make_plan(tmp_path))
+    try:
+        monkeypatch.setattr(store._client, "get_max_batch_size", lambda: 2)
+        ids = ["first", "second", "third"]
+        vectors = [[1.0, 0.0]] * len(ids)
+        metadata = [{"page": i} for i in range(1, 4)]
+        store.upsert_text(ids, vectors, ids, metadata)
+        store.upsert_image(ids, vectors, metadata)
+        assert set(store.ids("text")) == set(ids)
+        assert set(store.ids("image")) == set(ids)
+    finally:
+        store.close()

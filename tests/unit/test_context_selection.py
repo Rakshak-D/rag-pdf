@@ -9,7 +9,7 @@ from backend.engine.context import ContextFormatter, ContextImagePathError, Cont
 from backend.engine.retrieval import HybridHit, HybridRetrievalResult, query_id_for
 from backend.engine.manifest import build_document_manifest
 from backend.experiments import build_run_plan
-from notebooks.config import Config
+from tests.support.research_config import research_config
 
 
 def make_plan(tmp_path: Path, **overrides):
@@ -18,7 +18,7 @@ def make_plan(tmp_path: Path, **overrides):
     (pdf_dir / "source.pdf").write_bytes(b"source")
     values = dict(pdf_dir=str(pdf_dir), images_dir=str(tmp_path / "images"), database_dir=str(tmp_path / "db"), results_dir=str(tmp_path / "results"), model_comparison_results_dir=str(tmp_path / "comparison"), retrieval_results_dir=str(tmp_path / "retrieval"), reset_collections_on_start=False, use_filtering=False, use_percentile_filtering=False, max_text_chunks=3, max_images=2, max_context_tokens=100)
     values.update(overrides)
-    config = ResolvedRunConfig.from_legacy(Config(**values))
+    config = ResolvedRunConfig.from_legacy(research_config(**values))
     return build_run_plan(config, build_document_manifest(pdf_dir).content_hash), config
 
 

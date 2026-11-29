@@ -16,7 +16,7 @@ from backend.engine.manifest import build_document_manifest
 from backend.engine.retrieval import HybridHit, query_id_for
 from backend.experiments import BenchmarkCase, BenchmarkSuite, build_run_plan
 from backend.services.index_selection import IndexSelectionError
-from notebooks.config import Config
+from tests.support.research_config import research_config
 
 
 BUILD_A = "a" * 32
@@ -36,7 +36,7 @@ def _pdf_bytes(text: str = "source document") -> bytes:
 
 
 def _config(source: Path, root: Path) -> ResolvedRunConfig:
-    return ResolvedRunConfig.from_legacy(Config(
+    return ResolvedRunConfig.from_legacy(research_config(
         pdf_dir=str(source),
         images_dir=str(root / "images"),
         database_dir=str(root / "database"),
@@ -44,6 +44,7 @@ def _config(source: Path, root: Path) -> ResolvedRunConfig:
         model_comparison_results_dir=str(root / "comparison"),
         retrieval_results_dir=str(root / "retrieval"),
         text_k=5,
+        rerank_k=5,
         image_k=5,
         reset_collections_on_start=False,
         max_context_tokens=500,
@@ -468,7 +469,7 @@ def test_evaluation_without_selection_fails_before_model_access(tmp_path: Path, 
         assert response.json()["error"]["code"] == "index_not_selected"
 
 
-def test_job_admission_pins_report_identity_before_a_later_selection_change(tmp_path: Path):
+def test_job_admission_pins_report_identity_before_a_later_selection_change(tmp_path: Path, monkeypatch):
     settings, config, manifest, _report = _fixture(tmp_path)
     report_b = _write_report(settings.index_storage_root, config, manifest.content_hash, BUILD_B)
     runtime = build_runtime(settings)
@@ -479,7 +480,8 @@ def test_job_admission_pins_report_identity_before_a_later_selection_change(tmp_
     plan = build_run_plan(config, manifest.content_hash)
     suite = BenchmarkSuite("pin-test", "1", (BenchmarkCase("case-1", "question", ("text",), text_k=5),))
     manager = runtime.job_manager
-    manager._started = True  # Exercise the bounded admission path without starting a worker.
+    monkeypatch.setattr(manager, "_worker", manager._stop.wait)
+    manager.start()
     try:
         accepted = manager.submit_evaluation(plan, suite)
         work = manager._queue.get_nowait()
@@ -490,5 +492,4 @@ def test_job_admission_pins_report_identity_before_a_later_selection_change(tmp_
         assert work.pinned_index_report.build_id == BUILD_A
         assert accepted.status == "queued"
     finally:
-        manager._queue.task_done()
-        manager._shutdown = True
+        manager.shutdown()

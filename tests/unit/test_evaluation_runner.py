@@ -12,7 +12,7 @@ from backend.engine.retrieval import HybridHit, HybridRetrievalResult, query_id_
 from backend.experiments import BenchmarkCase, BenchmarkSuite, EvaluationRunner, EvaluationRunnerError, build_run_plan
 from backend.experiments.cpu_metrics import CpuUsageResult
 from backend.experiments.memory_metrics import RamUsageResult
-from notebooks.config import Config
+from tests.support.research_config import research_config
 
 
 class Encoder:
@@ -23,7 +23,7 @@ class Encoder:
 def setup_chain(tmp_path: Path):
     pdf_dir = tmp_path / "pdfs"
     pdf_dir.mkdir()
-    config = ResolvedRunConfig.from_legacy(Config(pdf_dir=str(pdf_dir), images_dir=str(tmp_path / "images"), database_dir=str(tmp_path / "db"), results_dir=str(tmp_path / "results"), model_comparison_results_dir=str(tmp_path / "comparison"), retrieval_results_dir=str(tmp_path / "retrieval"), reset_collections_on_start=False, max_context_tokens=500, llm_retries=0))
+    config = ResolvedRunConfig.from_legacy(research_config(pdf_dir=str(pdf_dir), images_dir=str(tmp_path / "images"), database_dir=str(tmp_path / "db"), results_dir=str(tmp_path / "results"), model_comparison_results_dir=str(tmp_path / "comparison"), retrieval_results_dir=str(tmp_path / "retrieval"), reset_collections_on_start=False, max_context_tokens=500, llm_retries=0))
     plan = build_run_plan(config, "a" * 64)
     query = "What is the evidence?"
     modalities = ("text",)
@@ -453,3 +453,20 @@ def test_m19_start_failure_does_not_change_cpu_or_generation(tmp_path):
     m19 = next(item for item in output.report.observations if item.metric_id == "M19")
     assert m18.status == "computed" and m18.value == 10.0
     assert m19.status == "failed" and m19.reason_code == "ram_monitor_start_failed"
+
+
+def test_small_corpus_and_document_qualified_coverage(tmp_path):
+    plan, query, result, formatter, generation = setup_chain(tmp_path)
+    result = replace(
+        result,
+        effective_text_k=1,
+        query_id=query_id_for(query, plan, ("text",), 1, None),
+    )
+    suite = BenchmarkSuite("bench", "2", (
+        BenchmarkCase("case-1", query, ("text",), text_k=5, required_pages=("other.pdf#3", "paper.pdf#3")),
+    ))
+    output = EvaluationRunner(plan, lambda case, supplied_plan: result, formatter, generation).run(suite)
+    assert output.outcomes[0].status == "succeeded"
+    coverage = next(item for item in output.report.observations if item.metric_id == "M5")
+    assert coverage.implementation_version == "document-m5-v2"
+    assert coverage.value == 50

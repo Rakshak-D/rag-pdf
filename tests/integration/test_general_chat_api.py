@@ -134,3 +134,11 @@ def test_chat_api_returns_safe_unavailable_and_missing_model_codes(tmp_path: Pat
         assert response.status_code == 409
         assert response.json() == {"error": {"code": "chat_model_unavailable"}}
         assert available.requests == []
+
+
+def test_runtime_authentication_and_host_policy(tmp_path):
+    service = GeneralChatService("gemma4:e2b", client_factory=FakeOllama)
+    with TestClient(_runtime(tmp_path, service).app) as client:
+        assert client.get("/health").status_code == 200
+        assert client.get("/api/v1/chat/models").status_code == 401
+        assert client.get("/health", headers={"Host": "outside.example"}).status_code == 400

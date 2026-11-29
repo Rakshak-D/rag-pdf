@@ -20,7 +20,7 @@ from backend.model_lifecycle import (
     ResourceMeasurements,
 )
 from backend.services.model_registry import ModelAdapterRegistry, ModelRuntimeError
-from notebooks.config import Config
+from tests.support.research_config import research_config
 from backend.config import ResolvedRunConfig
 
 
@@ -32,7 +32,7 @@ def _cpu_resource_device(monkeypatch):
 def _config(tmp_path):
     source = tmp_path / "source"
     source.mkdir()
-    return ResolvedRunConfig.from_legacy(Config(
+    return ResolvedRunConfig.from_legacy(research_config(
         pdf_dir=str(source),
         images_dir=str(tmp_path / "images"),
         database_dir=str(tmp_path / "database"),

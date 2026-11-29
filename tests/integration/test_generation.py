@@ -9,7 +9,7 @@ from backend.engine.context import EvidenceContext, SelectedTextEvidence, build_
 from backend.engine.generation import LocalGenerationAdapter
 from backend.engine.retrieval import HybridHit, query_id_for
 from backend.experiments import build_run_plan
-from notebooks.config import Config
+from tests.support.research_config import research_config
 
 
 class Encoder:
@@ -20,7 +20,7 @@ class Encoder:
 def test_local_generation_uses_only_supplied_evidence(tmp_path: Path):
     pdf_dir = tmp_path / "pdfs"
     pdf_dir.mkdir()
-    config = ResolvedRunConfig.from_legacy(Config(pdf_dir=str(pdf_dir), images_dir=str(tmp_path / "images"), database_dir=str(tmp_path / "db"), results_dir=str(tmp_path / "results"), model_comparison_results_dir=str(tmp_path / "comparison"), retrieval_results_dir=str(tmp_path / "retrieval"), reset_collections_on_start=False, max_context_tokens=500, llm_retries=0))
+    config = ResolvedRunConfig.from_legacy(research_config(pdf_dir=str(pdf_dir), images_dir=str(tmp_path / "images"), database_dir=str(tmp_path / "db"), results_dir=str(tmp_path / "results"), model_comparison_results_dir=str(tmp_path / "comparison"), retrieval_results_dir=str(tmp_path / "retrieval"), reset_collections_on_start=False, max_context_tokens=500, llm_retries=0))
     plan = build_run_plan(config, "a" * 64)
     hit = HybridHit("chunk", 1, 0.1, {"source": "doc.pdf", "page_num": 2}, document="Only supplied evidence.")
     context_text = "[T1] Source: doc.pdf, page 2 (ID: chunk)\nOnly supplied evidence."

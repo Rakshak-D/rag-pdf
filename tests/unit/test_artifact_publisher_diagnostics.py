@@ -504,8 +504,14 @@ def test_prelink_injection_followed_by_gate_timeout_is_not_natural(tmp_path, mon
         if threading.current_thread().name == "artifact-publisher-0":
             raise InjectedPublisherFault("controlled pre-link fault")
         return store._publish("evaluation_result", b"synthetic")
+    reached_gate = threading.Barrier(3)
+
+    def expire_gate(gate, timeout):
+        reached_gate.wait(timeout=5)
+        return False
+
     with pytest.raises(AssertionError):
-        helpers._publish_concurrently(monkeypatch, publish, diagnostic_trace=trace, gate_timeout=0.05)
+        helpers._publish_concurrently(monkeypatch, publish, diagnostic_trace=trace, wait_for_gate=expire_gate)
     evidence = json.loads((tmp_path / "artifact-publisher-diagnostics" / "failure-evidence.json").read_text())
     origins = {item["provenance"] for item in evidence["errors"] if item is not None}
     assert {"harness_gate_timeout", "injected_fault"}.issubset(origins)

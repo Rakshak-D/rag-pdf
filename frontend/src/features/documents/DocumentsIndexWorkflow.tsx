@@ -185,8 +185,16 @@ export function DocumentsIndexWorkflow({ token, status, sourceManifestHash, sour
     }
   }, [activeJob?.job_id, activeJob?.status]);
 
+  // Preview once per source/configuration identity. Visibility toggles, a reloaded
+  // but identical configuration, or an inventory refresh that returns the same
+  // manifest must not repeat the preview/inventory pair.
+  const lastPreviewKey = useRef<string | null>(null);
   useEffect(() => {
-    if (visible && config && client && sourceManifestHash && sourceCount) void createPreview();
+    if (!(visible && config && client && sourceManifestHash && sourceCount)) return;
+    const key = `${sourceManifestHash}:${sourceCount}:${JSON.stringify(config)}`;
+    if (lastPreviewKey.current === key) return;
+    lastPreviewKey.current = key;
+    void createPreview();
   }, [config, client, sourceManifestHash, sourceCount, visible]);
 
   async function createPreview() {

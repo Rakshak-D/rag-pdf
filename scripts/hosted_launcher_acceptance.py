@@ -646,7 +646,7 @@ def _main(diagnostics: dict[str, object]) -> None:
                 str(trace_path),
                 "--",
                 sys.executable,
-                "scripts/start_local_app.py",
+                "scripts/start_research_workbench_legacy.py",
                 "--port-offset",
                 str(offset),
             ]
@@ -664,7 +664,7 @@ def _main(diagnostics: dict[str, object]) -> None:
                 launcher_monitor = ProcessTreeMonitor(
                     launcher,
                     interval=PROCESS_SAMPLE_INTERVAL,
-                    launcher_marker="start_local_app.py",
+                    launcher_marker="start_research_workbench_legacy.py",
                 )
                 launcher_monitor.start()
                 deadline = time.monotonic() + 120

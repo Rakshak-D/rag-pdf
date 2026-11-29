@@ -38,3 +38,22 @@ def test_empty_corpus_is_explicit_and_query_is_empty():
     assert result["ids"] == [[]]
     assert result["scores"] == []
     assert result["bm25_stats"]["used_overlap_fallback"] is True
+
+
+def test_stopword_only_corpus_has_no_lexical_hits():
+    index = BM25Index(["the and"], ["first"], [{}])
+    assert index.query("orbit")["ids"] == [[]]
+
+
+def test_cached_index_reuses_snapshot_but_never_reuses_rewritten_records():
+    from backend.engine.bm25 import cached_bm25
+    from backend.vectorstore.chroma_store import StoredRecords
+
+    key = ("test-storage", "test-fingerprint", "text")
+    initial = StoredRecords(("id",), ("old content",), ({"page": 1},))
+    changed = StoredRecords(("id",), ("new content",), ({"page": 2},))
+    first = cached_bm25(key, initial, ["old content"])
+    assert cached_bm25(key, initial, ["old content"]) is first
+    revised = cached_bm25(key, changed, ["new content"])
+    assert revised is not first
+    assert revised.query("new")["metadatas"] == [[{"page": 2}]]

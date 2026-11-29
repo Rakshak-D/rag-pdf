@@ -18,7 +18,7 @@ from backend.embeddings.image import ImageEmbeddingAdapter
 from backend.embeddings.text import TextEmbeddingAdapter
 from backend.experiments.run_plan import RunPlan
 from backend.vectorstore import ChromaVectorStore
-from backend.engine.bm25 import BM25Index, BM25Error
+from backend.engine.bm25 import BM25Error, cached_bm25
 from backend.engine.fusion import FusionEngine, FusionError
 from backend.engine.cross_modal import apply_cross_modal_boosts
 from backend.engine.reranking import CrossEncoderReranker, RerankerError
@@ -786,7 +786,7 @@ def _retrieve_bm25(
             except Exception as exc:
                 raise RetrievalStoreError(f"could not read {modality} records") from exc
             try:
-                index = BM25Index(documents, records.ids, records.metadatas)
+                index = cached_bm25((str(Path(storage_root).resolve()), run_plan.index_fingerprint, modality), records, documents)
                 response = index.query(normalized_query, limit or 1)
             except BM25Error as exc:
                 raise HybridRetrievalError(f"{modality} BM25 retrieval failed") from exc
@@ -901,7 +901,8 @@ def retrieve_hybrid(query: str, run_plan: RunPlan, storage_root: str | Path, *, 
             t0=perf_counter(); records=store.read_records(modality); n=len(records.ids)
             if not n: timings.append((modality, perf_counter()-t0)); continue
             docs=[(d or "") if modality=="text" else str(m.get("caption_text") or identifier) for identifier,d,m in zip(records.ids,records.documents,records.metadatas)]
-            try: bm=BM25Index(docs, records.ids, records.metadatas).query(q, min(n, max(k or 1, 20)))
+            try:
+                bm = cached_bm25((str(Path(storage_root).resolve()), run_plan.index_fingerprint, modality), records, docs).query(q, min(n, max(k or 1, 20)))
             except BM25Error as exc: raise HybridRetrievalError(f"{modality} BM25 retrieval failed") from exc
             if adapter is None: adapter = TextEmbeddingAdapter(config) if modality=="text" else ImageEmbeddingAdapter(config)
             try:
@@ -940,4 +941,8 @@ def retrieve_hybrid(query: str, run_plan: RunPlan, storage_root: str | Path, *, 
         image_hits = tuple(replace(hit, rank=index + 1) for index, hit in enumerate(image_hits))
     finally:
         if store is not None: store.close()
-    return HybridRetrievalResult(_query_id(q,run_plan,requested,tk,ik),run_plan.index_fingerprint,run_plan.document_manifest_hash,requested,tk,ik,text_hits,image_hits,strategy,effective,diagnostics,tuple(timings),perf_counter()-started,max(0.0, perf_counter()-boost_started) if 'boost_started' in locals() else 0.0, rerank_elapsed if 'rerank_elapsed' in locals() else 0.0, warnings if 'warnings' in locals() else (), q, report.text_embedding_seconds, report.image_embedding_seconds, report.text_records_persisted, report.image_records_persisted)
+    effective_text_k = min(tk, report.text_records_persisted) if tk is not None else None
+    effective_image_k = min(ik, report.image_records_persisted) if ik is not None else None
+    diagnostics["requested_text_k"] = tk
+    diagnostics["requested_image_k"] = ik
+    return HybridRetrievalResult(_query_id(q,run_plan,requested,effective_text_k,effective_image_k),run_plan.index_fingerprint,run_plan.document_manifest_hash,requested,effective_text_k,effective_image_k,text_hits,image_hits,strategy,effective,diagnostics,tuple(timings),perf_counter()-started,max(0.0, perf_counter()-boost_started) if 'boost_started' in locals() else 0.0, rerank_elapsed if 'rerank_elapsed' in locals() else 0.0, warnings if 'warnings' in locals() else (), q, report.text_embedding_seconds, report.image_embedding_seconds, report.text_records_persisted, report.image_records_persisted)

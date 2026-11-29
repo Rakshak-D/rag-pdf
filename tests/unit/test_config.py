@@ -5,7 +5,9 @@ from pathlib import Path
 
 import pytest
 
+from backend.config import ResolvedRunConfig
 from notebooks.config import Config
+from tests.support.research_config import RESEARCH_BASELINE, research_config
 
 
 def temporary_config(tmp_path: Path) -> Config:
@@ -19,9 +21,20 @@ def temporary_config(tmp_path: Path) -> Config:
     )
 
 
-def test_default_configuration_fields_and_values_are_current():
+def test_live_research_defaults_are_a_valid_typed_configuration():
+    # notebooks/config.py holds the owner's working settings, so its exact
+    # values are not pinned here. They must still form a valid configuration
+    # and keep every field that the pinned baseline (and history) relies on.
     config = Config()
     names = {field.name for field in fields(Config)}
+
+    assert set(RESEARCH_BASELINE) <= names
+    assert {"pdf_dir", "database_dir", "retrieval_mode", "llm_model"}.issubset(names)
+    ResolvedRunConfig.from_legacy(config)
+
+
+def test_pinned_research_baseline_reproduces_the_committed_defaults():
+    config = research_config()
 
     assert config.retrieval_mode == "hybrid"
     assert config.bm25_weight == 0.5
@@ -32,7 +45,9 @@ def test_default_configuration_fields_and_values_are_current():
     assert config.llm_max_tokens == 384
     assert config.reset_collections_on_start is True
     assert config.llm_models == ["gemma4:e2b"]
-    assert {"pdf_dir", "database_dir", "retrieval_mode", "llm_model"}.issubset(names)
+    assert config.text_k == 10
+    assert config.rerank_k == 5
+    assert config.llm_think_mode is False
 
 
 def test_valid_configuration_creates_only_explicit_temporary_directories(tmp_path):

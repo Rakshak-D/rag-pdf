@@ -18,7 +18,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from backend.config.paths import PathContainmentError, resolve_disjoint_paths, resolve_owned_path
 from backend.config.schema import ResolvedRunConfig
-from backend.engine.manifest import build_document_manifest
+from backend.engine.manifest import DocumentManifest, build_document_manifest
 from backend.experiments.ablation_plans import create_ablation_plan
 from backend.experiments.run_plan import RunPlan, build_run_plan
 from backend.services.index_inventory import IndexInventoryService
@@ -638,7 +638,7 @@ class IndexSelectionService:
                 except OSError:
                     pass
 
-    def validate_pinned(self, plan: RunPlan, pinned: PinnedIndexReport) -> None:
+    def validate_pinned(self, plan: RunPlan, pinned: PinnedIndexReport) -> DocumentManifest:
         if not isinstance(plan, RunPlan) or not isinstance(pinned, PinnedIndexReport):
             raise IndexSelectionError("index_selection_invalid")
         plan.verify_integrity()
@@ -653,6 +653,7 @@ class IndexSelectionService:
         candidate, digest, _path = self._candidate_and_digest(config, manifest.content_hash, pinned.build_id)
         if (candidate.expected_index_fingerprint != plan.index_fingerprint or digest != pinned.report_sha256):
             raise IndexSelectionError("index_selection_stale")
+        return manifest
 
     def verify_report_pin(self, plan: RunPlan, pinned: PinnedIndexReport) -> None:
         """Recheck source and report identity immediately before retrieval."""

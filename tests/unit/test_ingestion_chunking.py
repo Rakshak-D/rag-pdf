@@ -7,6 +7,7 @@ from langchain_core.documents import Document
 
 from backend.config import ResolvedRunConfig
 from backend.engine.ingestion import (
+    _page_text_regions,
     bbox_chunker,
     build_image_objects,
     get_overlapping_images,
@@ -15,12 +16,12 @@ from backend.engine.ingestion import (
     stable_chunk_id,
     vertical_gap,
 )
-from notebooks.config import Config
+from tests.support.research_config import research_config
 from tests.support.source_loader import load_functions
 
 
 def chunk_config(**overrides) -> ResolvedRunConfig:
-    values = Config(
+    values = research_config(
         reset_collections_on_start=False,
         pdf_dir=str(Path("pdf")),
         images_dir=str(Path("images")),
@@ -117,3 +118,59 @@ def test_image_object_metadata_matches_research_definition():
     expected = selected["build_image_objects"](pages)
     actual = build_image_objects(pages)
     assert actual == expected
+
+
+def test_repeated_chunk_text_retains_distinct_occurrences():
+    pages = synthetic_pages()
+    for block in pages[0]["text_blocks"]:
+        block["text"] = "Same phrase."
+    config = chunk_config(chunk_max_tokens=20, chunk_overlap_tokens=0, chunk_max_vertical_gap=0)
+    chunks = bbox_chunker(pages, config)
+    assert len(chunks) == 3
+    assert len({chunk.metadata["chunk_id"] for chunk in chunks}) == 3
+
+
+def test_oversized_block_with_special_token_text_remains_bounded():
+    pages = synthetic_pages()
+    text = ("Literal <|endoftext|> and multilingual text. " * 30).strip()
+    pages[0]["text_blocks"] = [{**pages[0]["text_blocks"][0], "text": text}]
+    config = chunk_config(chunk_max_tokens=30, chunk_overlap_tokens=0, chunk_max_vertical_gap=20)
+    chunks = bbox_chunker(pages, config)
+    tokenizer = tiktoken.get_encoding(config.tiktoken_encoding)
+    assert len(chunks) > 1
+    assert all(len(tokenizer.encode_ordinary(chunk.page_content)) <= 30 for chunk in chunks)
+    assert "".join(chunk.page_content for chunk in chunks) == text
+
+
+def test_column_regions_keep_overlapping_columns_separate():
+    blocks = [
+        (20, 30, 100, 52, "Left first"), (150, 32, 230, 54, "Right first"),
+        (20, 60, 100, 82, "Left next"), (150, 62, 230, 84, "Right next"),
+    ]
+    assert [[block[4] for block in region] for region in _page_text_regions(blocks, 125)] == [
+        ["Left first", "Left next"], ["Right first", "Right next"],
+    ]
+
+
+def test_column_regions_handle_off_center_gutters_and_keep_single_column_together():
+    left = (20, 30, 80, 90, "Narrow left")
+    right = (90, 31, 230, 91, "Wide right")
+    assert list(_page_text_regions([right, left], 125)) == [[left], [right]]
+    paragraphs = [(20, 30, 225, 45, "Body one"), (20, 50, 228, 75, "Body two")]
+    assert list(_page_text_regions(paragraphs, 125)) == [paragraphs]
+
+
+def test_legacy_chunker_resolves_changed_gap_at_call_time():
+    from types import SimpleNamespace
+
+    cfg = SimpleNamespace(chunk_max_tokens=300, chunk_max_vertical_gap=200,
+                          chunk_overlap_tokens=0, tiktoken_encoding="cl100k_base")
+    selected = load_functions(
+        "vertical_gap", "merge_bbox", "stable_chunk_id", "bbox_overlap",
+        "is_caption_block", "get_overlapping_images", "build_chunk", "bbox_chunker",
+        globals_override={"Document": Document, "tiktoken": tiktoken, "cfg": cfg,
+                          "LOGGER": type("Logger", (), {"info": lambda *args, **kwargs: None})()},
+    )
+    assert len(selected["bbox_chunker"](synthetic_pages())) == 1
+    cfg.chunk_max_vertical_gap = 0
+    assert len(selected["bbox_chunker"](synthetic_pages())) == 3

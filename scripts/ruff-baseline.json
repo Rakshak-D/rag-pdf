@@ -15,10 +15,10 @@
       "scripts"
     ]
   },
-  "finding_count": 177,
+  "finding_count": 175,
   "rule_counts": {
     "E402": 26,
-    "E701": 26,
+    "E701": 24,
     "E702": 94,
     "E731": 3,
     "F401": 19,
@@ -33,7 +33,7 @@
     "backend/engine/fusion.py": 47,
     "backend/engine/generation.py": 1,
     "backend/engine/manifest.py": 1,
-    "backend/engine/retrieval.py": 38,
+    "backend/engine/retrieval.py": 37,
     "backend/experiments/ablation_plans.py": 1,
     "backend/experiments/ablation_runner.py": 1,
     "backend/experiments/evaluation_runner.py": 8,
@@ -45,7 +45,7 @@
     "backend/services/experiment_service.py": 1,
     "backend/services/index_selection.py": 3,
     "backend/services/job_manager.py": 2,
-    "backend/vectorstore/chroma_store.py": 9,
+    "backend/vectorstore/chroma_store.py": 8,
     "scripts/authenticated_browser_e2e.py": 4,
     "scripts/authenticated_browser_e2e_linux.py": 1,
     "scripts/bootstrap_http_smoke.py": 7,
@@ -781,21 +781,6 @@
       "path": "backend/engine/retrieval.py",
       "code": "E701",
       "message": "Multiple statements on one line (colon)",
-      "fingerprint": "sha256:598b976eebb2601c6a1b6472b837395f4bbda3e84086bbee9287b6b87b422ccb",
-      "occurrences": 1,
-      "locations": [
-        {
-          "row": 904,
-          "column": 16,
-          "end_row": 904,
-          "end_column": 17
-        }
-      ]
-    },
-    {
-      "path": "backend/engine/retrieval.py",
-      "code": "E701",
-      "message": "Multiple statements on one line (colon)",
       "fingerprint": "sha256:785dbae237c820bdbf9c56630166ecf4c2e2e9654937d431765367b34e5ea9d5",
       "occurrences": 1,
       "locations": [
@@ -1500,21 +1485,6 @@
           "column": 37,
           "end_row": 591,
           "end_column": 38
-        }
-      ]
-    },
-    {
-      "path": "backend/vectorstore/chroma_store.py",
-      "code": "E701",
-      "message": "Multiple statements on one line (colon)",
-      "fingerprint": "sha256:a289bef1c9c787ad258125b11e4aa7be75b8f5a3db3276628600494607e85cfd",
-      "occurrences": 1,
-      "locations": [
-        {
-          "row": 589,
-          "column": 43,
-          "end_row": 589,
-          "end_column": 44
         }
       ]
     },

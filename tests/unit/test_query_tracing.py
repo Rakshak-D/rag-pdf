@@ -9,7 +9,7 @@ from backend.engine.context import ContextFormatter
 from backend.engine.generation import LocalGenerationAdapter
 from backend.engine.retrieval import HybridHit, HybridRetrievalResult, query_id_for
 from backend.experiments import TraceContractError, TraceEvidence, TraceFailure, TraceStageTiming, build_query_trace, build_run_plan
-from notebooks.config import Config
+from tests.support.research_config import research_config
 
 
 class Encoder:
@@ -20,7 +20,7 @@ class Encoder:
 def chain(tmp_path: Path):
     pdf_dir = tmp_path / "pdfs"
     pdf_dir.mkdir()
-    config = ResolvedRunConfig.from_legacy(Config(pdf_dir=str(pdf_dir), images_dir=str(tmp_path / "images"), database_dir=str(tmp_path / "db"), results_dir=str(tmp_path / "results"), model_comparison_results_dir=str(tmp_path / "comparison"), retrieval_results_dir=str(tmp_path / "retrieval"), reset_collections_on_start=False, max_context_tokens=500, llm_retries=0))
+    config = ResolvedRunConfig.from_legacy(research_config(pdf_dir=str(pdf_dir), images_dir=str(tmp_path / "images"), database_dir=str(tmp_path / "db"), results_dir=str(tmp_path / "results"), model_comparison_results_dir=str(tmp_path / "comparison"), retrieval_results_dir=str(tmp_path / "retrieval"), reset_collections_on_start=False, max_context_tokens=500, llm_retries=0))
     plan = build_run_plan(config, "a" * 64)
     query = "What is the evidence?"
     modalities = ("text",)
@@ -71,7 +71,7 @@ def test_trace_failure_is_explicit_and_sanitized(tmp_path):
         TraceFailure("generation", "raw server error")
 
 
-@pytest.mark.parametrize("record_id", [r"C:\Users\abhis\secret\chunk.txt", "/home/abhis/secret/chunk", "../private", "x" * 300])
+@pytest.mark.parametrize("record_id", [r"C:\Users\example\secret\chunk.txt", "/home/example/secret/chunk", "../private", "x" * 300])
 def test_path_like_record_ids_are_redacted_in_trace(tmp_path, record_id):
     plan, retrieval, context, _ = chain(tmp_path)
     hit = HybridHit(record_id, 1, 0.25, {"source": "paper.pdf", "page_num": 3}, document="evidence", semantic_distance=0.25, semantic_similarity=0.75, sources=("semantic",))
