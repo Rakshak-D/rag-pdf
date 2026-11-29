@@ -77,7 +77,7 @@ The server itself holds no model weights: measured after a full workload, it use
 | A 4-page PDF | ready in about 3 s |
 | `gemma4:e2b` answers | about 64 tokens/s, fully on the GPU |
 
-If a model doesn't fit in free memory, RAG-PDF says so and suggests a smaller model. Lowering **Model memory (context)** in Settings also reduces memory use. See [docs/product/OVERHAUL-REPORT.md](docs/product/OVERHAUL-REPORT.md) for the full measurements.
+If a model doesn't fit in free memory, RAG-PDF says so and suggests a smaller model. Lowering **Model memory (context)** in Settings also reduces memory use. These measurements are examples from one configuration.
 
 ## Security
 
@@ -85,7 +85,7 @@ The server listens on `127.0.0.1` only. It rejects requests addressed to another
 
 ## Research workbench
 
-The original research pipeline, notebooks, benchmark v3, historical results and the evaluation workbench (RunPlans, fingerprinted Chroma indexes, evaluation and ablation jobs) are preserved unchanged. To use the workbench, install the research dependencies and start with `--research`:
+The original research pipeline, notebooks, benchmark v3, historical results and the evaluation workbench (RunPlans, fingerprinted Chroma indexes, evaluation and ablation jobs) remain available. To use the workbench, install the research dependencies and start with `--research`:
 
 ```powershell
 .venv\Scripts\python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.5.1+cpu torchvision==0.20.1+cpu
@@ -107,7 +107,7 @@ npx playwright test --config playwright.product.config.ts  # browser journeys (u
 
 For live interface development, run the server (`python -m backend.product`) with `RAG_PDF_DEV_ORIGIN=http://127.0.0.1:5174`, then `npm run dev` in `frontend/`.
 
-The [overhaul report](docs/product/OVERHAUL-REPORT.md) and [issue ledger](docs/product/ISSUE-LEDGER.md) describe the architecture, the issues fixed and the verification evidence.
+See the [local runtime architecture](docs/architecture/local-runtime.md), [historical demo](docs/DEMO.md), and [release qualification and integration evidence](https://github.com/Rakshak-D/rag-pdf/pull/15).
 
 ## License
 
