@@ -118,6 +118,7 @@ export function AssistantMessage({ answer, onOpenSource, activeSource, onRetry, 
   const figures = answer.sources.filter((source) => source.kind === "figure" && !source.auto);
   const found = answer.sources.filter((source) => source.kind === "figure" && source.auto);
   const figure = figures[0];
+  const selectedExamined = figures.filter((source) => source.viewed).length;
   const unciteds = figures.filter((source) => !source.cited);
   const examined = found.filter((source) => source.viewed).length;
   const visibleSources = cited.length ? (showAll ? [...cited, ...others] : [...unciteds, ...cited].sort((a, b) => a.n - b.n))
@@ -125,7 +126,9 @@ export function AssistantMessage({ answer, onOpenSource, activeSource, onRetry, 
   const memory = answer.notices.find((notice) => notice.code === "memory_included");
   const modelName = answer.model?.replace(/:latest$/, "") ?? "";
   // Where the answer came from and which model wrote it: kept quiet, beside the answer's actions.
-  const origin = [answer.mode === "documents" ? "From your documents" : answer.mode === "general" ? "General answer, not from your documents" : "",
+  const recap = answer.notices.some((notice) => notice.code === "conversation_recap");
+  const origin = [recap ? "Conversation recap" : answer.mode === "documents" ? "From your documents"
+    : answer.mode === "general" ? "General answer, not from your documents" : "",
     modelName ? `answered by ${modelName}` : ""].filter(Boolean).join(" · ");
   const live = answer.status === "thinking" || answer.status === "writing";
   const notices = answer.notices.map(noticeText).filter((text): text is string => text !== null);
@@ -168,7 +171,8 @@ export function AssistantMessage({ answer, onOpenSource, activeSource, onRetry, 
         <div className="message__meta">
           {figure ? (
             <span className="grounding grounding--documents"><Icon name="crop" size={13} />
-              {figures.length > 1 ? `Looked at ${figures.length} figures` : "Looked at a figure"}</span>
+              {selectedExamined > 1 ? `Looked at ${selectedExamined} figures`
+                : selectedExamined ? "Looked at a figure" : figures.length > 1 ? "Selected figures" : "Selected figure"}</span>
           ) : <span className="grounding grounding--documents"><Icon name="file" size={13} />From your documents
             {examined ? ` · ${examined} ${examined === 1 ? "picture" : "pictures"} examined` : ""}</span>}
         </div>

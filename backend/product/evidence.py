@@ -53,6 +53,16 @@ def citation_ids(kinds: list[bool]) -> list[str]:
     return ids
 
 
+def wants_separate_summary(question: str) -> bool:
+    """A broad request to explain the selection as a whole."""
+    return bool(re.fullmatch(
+        r"(?:please\s+)?(?:explain|describe|summari[sz]e|give (?:me )?an? overview of)\s+"
+        r"(?:about\s+|what\s+)?(?:(?:the|this|these)\s+)?(?:(?:given|selected|collected|attached)\s+)?"
+        r"(?:data|evidence|materials?|selections?|items?|sources?|this|these)(?:\s+(?:show|mean))?[.?!]*",
+        question.strip(), re.IGNORECASE,
+    ))
+
+
 def resolve_mixed_citations(text: str, ids: list[str],
                             sources: list[dict[str, Any]]) -> tuple[str, list[int]]:
     """Map exact typed markers to stored source numbers. Discard ambiguous markers."""

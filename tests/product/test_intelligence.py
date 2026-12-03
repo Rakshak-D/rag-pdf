@@ -292,6 +292,61 @@ def figure_of(harness, document):
     return {"document_id": document["id"], "page": 1, "text": "", "rects": [picture(harness, document["id"])["rect"]], "kind": "figure"}
 
 
+def test_recap_with_attached_documents_uses_only_previous_conversation(harness):
+    chat = conversation(harness)
+    harness.fake.answer = "You mentioned Thursday as the deadline."
+    ask(harness, chat, "Our deadline is Thursday.")
+    document = harness.wait_document(harness.upload(pdf_bytes("Unrelated text about redwood forests."))["id"])
+    harness.client.put(f"/api/conversations/{chat}/documents", json={"document_ids": [document["id"]]}, headers=HEADERS)
+    count = harness.fake.embed_calls
+    message = ask(harness, chat, "Brief about what we spoke")[-1]["message"]
+    request = harness.fake.answer_requests[-1]
+    assert message["sources"] == [] and harness.fake.embed_calls == count
+    assert "Thursday" in json.dumps(request) and "redwood" not in json.dumps(request)
+
+
+def test_plain_picture_followup_uses_the_previous_selected_region(harness, monkeypatch):
+    harness.fake.add_vision_model()
+    doc = upload(harness)
+    selected = figure_of(harness, doc)
+    service = harness.app.app_state.services.chat
+    read_region = service._visuals.region
+    rect = selected["rects"][0]
+    caption = "Turbine housing (left) and the pressure chart (right)."
+    right = [rect[2] + 5, rect[1], rect[2] + 55, rect[3]]
+    monkeypatch.setattr(service._visuals, "region", lambda *args, **kwargs: {**read_region(*args, **kwargs), "caption": caption})
+    monkeypatch.setattr(service._figures, "rows", lambda document_id: [
+        {"document_id": document_id, "page": 1, "rect": box, "caption": caption, "text": caption} for box in (rect, right)
+    ])
+    chat = conversation(harness)
+    first = ask(harness, chat, "Explain this figure", quote=selected)[-1]["message"]
+    second = ask(harness, chat, "What does that picture show?")[-1]["message"]
+    assert second["sources"][0]["rects"] == first["sources"][0]["rects"]
+    prompt = harness.fake.answer_requests[-1]["messages"][-1]
+    assert prompt["images"] and second["sources"][0]["text"] == "Turbine housing"
+    assert "Turbine housing" in prompt["content"] and "pressure chart" not in prompt["content"]
+
+
+def test_mixed_overview_examines_regions_individually_and_cites_only_their_own_entries(harness):
+    harness.fake.add_vision_model()
+    doc = upload(harness)
+    chart = next(r for r in harness.client.get(f"/api/documents/{doc['id']}/pages/1/regions").json()["regions"]
+                 if r["kind"] == "drawing")
+    items = [figure_of(harness, doc), passage(doc, "Madrid is mentioned in the selected passage."),
+             {**figure_of(harness, doc), "rects": [chart["rect"]]}]
+    harness.fake.answer = "A visible object [99]."
+    message = ask(harness, conversation(harness), "Describe what these selections show",
+                  quote={"kind": "set", "items": items})[-1]["message"]
+    assert [source["cited"] for source in message["sources"]] == [True, True, True]
+    assert [bool(source.get("viewed")) for source in message["sources"]] == [True, False, True]
+    assert "[99]" not in message["content"]
+    assert all(f"[{n}]" in message["content"] for n in (1, 2, 3))
+    calls = harness.fake.answer_requests
+    assert len(calls) == 2
+    assert all(len(request["messages"][-1]["images"]) == 1 for request in calls)
+    assert calls[0]["messages"][-1]["images"] != calls[1]["messages"][-1]["images"]
+
+
 def test_pictures_and_passages_from_two_documents_go_together_in_order(harness):
     harness.fake.add_vision_model()
     first = upload(harness)

@@ -21,6 +21,7 @@ Only the few figures chosen for a question are ever shown to a vision model.
 
 from __future__ import annotations
 
+from collections import Counter
 import hashlib
 import logging
 import re
@@ -102,6 +103,94 @@ def wants_figures(question: str) -> bool:
     """Whether the question asks about pictures: they are then looked at and cited, or their absence
     is said. Other questions may still get related pictures (:func:`select`)."""
     return bool(_ASKS.search(question)) and not _DECLINES.search(question)
+
+
+def wants_overview(question: str) -> bool:
+    """A request for representative figures across the document, with no named subject."""
+    if not wants_figures(question) or _NUMBERED.search(question) or wants_similar(question):
+        return False
+    visual = r"(?:images|pictures|photos|photographs|figures|diagrams|charts|graphs|illustrations|visuals)"
+    if re.search(rf"\b{visual}\s+(?:of|about|showing|depicting|related to)\b", question, re.IGNORECASE):
+        return False
+    important = re.search(rf"\b(?:important|key|main|notable|representative|significant|all)\s+{visual}\b", question, re.IGNORECASE)
+    whole = re.search(r"\b(?:whole|complete|entire|full)\s+(?:pdf|document|report|paper)\b", question, re.IGNORECASE)
+    return bool(important or (whole and re.search(r"\b(?:find|show|list|identify|pick)\b", question, re.IGNORECASE)))
+
+
+def wants_subject_gallery(question: str) -> bool:
+    """A direct request to display pictures of a subject, without an explanation."""
+    return (wants_figures(question) and not _NUMBERED.search(question) and not wants_similar(question)
+            and bool(re.match(r"\s*(?:please\s+)?(?:give|show|find|list|display|get)\b", question, re.IGNORECASE))
+            and any(re.match(r"\s+(?:of|showing|depicting)\s+\w", question[match.end():], re.IGNORECASE)
+                    for match in _SEVERAL.finditer(question))
+            and not re.search(r"\b(?:explain|describe|compare|contrast|why|how|each|both)\b", question, re.IGNORECASE))
+
+
+def region_captions(rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Separate explicitly labelled halves only when the two crops match that layout."""
+    groups: dict[tuple, list[dict[str, Any]]] = {}
+    result = [dict(row) for row in rows]
+    for item in result:
+        if item["caption"]:
+            groups.setdefault((item["document_id"], item["page"], item["caption"]), []).append(item)
+    for (_, _, caption), items in groups.items():
+        if len(items) < 2:
+            continue
+        for item in items:
+            item["shared_caption"] = caption
+        pieces = re.split(r"\(\s*(left|right|top|bottom)\s*\)", caption, flags=re.IGNORECASE)
+        if len(items) != 2 or len(pieces) != 5:
+            continue
+        labels = (pieces[1].lower(), pieces[3].lower())
+        if set(labels) not in ({"left", "right"}, {"top", "bottom"}):
+            continue
+        axis = 0 if "left" in labels else 1
+        first, second = sorted(items, key=lambda item: item["rect"][axis])
+        if first["rect"][axis + 2] > second["rect"][axis]:
+            continue
+        across = 1 - axis
+        if min(first["rect"][across + 2], second["rect"][across + 2]) <= max(first["rect"][across], second["rect"][across]):
+            continue
+        first_label = "left" if axis == 0 else "top"
+        for item, label in ((first, first_label), (second, "right" if axis == 0 else "bottom")):
+            part = pieces[0] if labels[0] == label else pieces[2]
+            if labels[1] == label and part.lstrip().startswith(","):
+                part = re.split(r"(?<=[.!?])\s+(?=[A-Z])", part)[-1]
+            part = re.sub(r"^\s*(?:(?:figure|fig\.?|plate)\s*\d+\s*[:.]\s*|[,;:–—-]\s*|and\s+)+", "", part, flags=re.IGNORECASE)
+            part = part.strip(" .,;:")
+            if part:
+                item["caption"] = item["text"] = part[0].upper() + part[1:]
+                item["caption_scoped"] = True
+    return result
+
+
+def overview(rows: list[dict[str, Any]], documents: list[dict[str, Any]], limit: int = SHOWN) -> list[dict[str, Any]]:
+    """Rank captioned, substantial figures by theme coverage and spread them across pages."""
+    def terms(value: str) -> set[str]:
+        return {word for word in _WORD.findall(value.casefold()) if len(word) > 3 and word not in _STOPWORDS}
+
+    ranked = []
+    for document in documents:
+        items = [item for item in rows if item["document_id"] == document["id"]]
+        topics = terms(document["title"])
+        pages: dict[int, set[str]] = {}
+        for item in items:
+            pages.setdefault(item["page"], set()).update(terms(item["caption"]))
+        frequency = Counter(term for page_terms in pages.values() for term in page_terms)
+        for item in items:
+            matched = terms(item["caption"] or item["text"][:320])
+            recurring = sum(frequency[term] > 1 for term in matched)
+            score = bool(item["caption"]) + min(item["area"], .35) + .12 * min(recurring, 4) + .1 * min(len(matched & topics), 3)
+            ranked.append({**item, "score": score})
+    ranked.sort(key=lambda item: -item["score"])
+    pages = set()
+    distinct = []
+    for item in ranked:
+        key = (item["document_id"], item["page"])
+        if key not in pages:
+            distinct.append(item)
+            pages.add(key)
+    return _per_document_first(distinct, limit)
 
 
 def declines_figures(question: str) -> bool:
@@ -233,6 +322,18 @@ class FigureIndex:
                  "rect": loads(row["rect"], []), "shape": loads(row["shape"], None) if row["shape"] else None,
                  "caption": row["caption"], "text": row["context"], "area": row["area"], "region_key": row["region_key"]}
                 for row in rows]
+
+    def selected_caption(self, document_id: str, page: int, view: dict[str, Any]) -> str:
+        """Use a panel caption only when the selection matches that indexed region."""
+        caption = view["caption"]
+        rows = [row for row in self.rows(document_id) if row["page"] == page and row["caption"] == caption]
+        if len(rows) < 2:
+            return caption
+        if not view.get("shape"):
+            for item in region_captions(rows):
+                if item.get("caption_scoped") and item["rect"] == view["rect"]:
+                    return item["caption"]
+        return ""
 
     # -- vectors -----------------------------------------------------------
     def _stored(self, document_id: str, space: str) -> dict[str, Any]:
@@ -383,7 +484,7 @@ class FigureIndex:
                 log.warning("figures of a document could not be listed: %s", exc.code)
             except Exception as exc:  # noqa: BLE001 - one unreadable document must not stop the answer
                 log.warning("figures of a document could not be listed: %s", type(exc).__name__)
-        return out
+        return region_captions(out)
 
     def retrieve(self, question: str, documents: list[dict[str, Any]], embedder: str, hits: list[Hit],
                  visual: dict[str, str] | None = None) -> list[dict[str, Any]]:
@@ -428,8 +529,10 @@ class FigureIndex:
             item["near"] = near.get((item["document_id"], item["page"]))
             item["best_text"] = best_text
             caption_words = set(_WORD.findall(item["caption"].casefold()))
+            region_caption = not item.get("shared_caption") or item.get("caption_scoped")
+            item["caption_subject"] = bool(region_caption and named_words & caption_words)
             item["overlap"] = len(words & caption_words) / len(words) if words and item["caption"] else 0.0
-            named = _NUMBERED.match(item["caption"])
+            named = _NUMBERED.match(item.get("shared_caption") or item["caption"])
             item["numbered"] = bool(named) and (named.group(1)[:3].casefold(), named.group(2)) in asked
         return rank(candidates)
 
@@ -562,6 +665,9 @@ def select(ranked: list[dict[str, Any]], question: str, *, asked: bool, calibrat
     """
     visual = any(item["pixels"] is not None for item in ranked)
     if asked:
+        numbered = [item for item in ranked if item["numbered"]]
+        if numbered:
+            return _per_document_first(numbered, limit)
         if not visual:
             eligible = [item for item in ranked
                         if item["numbered"] or item.get("named") is None or item["named"] > 0]
@@ -573,10 +679,16 @@ def select(ranked: list[dict[str, Any]], question: str, *, asked: bool, calibrat
             # A weaker figure from the same document needs corroboration when the leader
             # already matches the named subject. Shared captions may describe several panels.
             leading: dict[str, dict[str, Any]] = {}
+            shared: set[tuple[str, int, str]] = set()
             distinct = []
-            compare = re.search(r"\b(?:compare|contrast|both|each|panels)\b", question, re.I)
+            compare = re.search(r"\b(?:compare|contrast|both|each|panels)\b", question, re.IGNORECASE)
             for item in eligible:
                 first = leading.setdefault(item["document_id"], item)
+                if not compare and item.get("shared_caption") and not item.get("caption_scoped"):
+                    group = (item["document_id"], item["page"], item["shared_caption"])
+                    if group in shared:
+                        continue
+                    shared.add(group)
                 if first is not item and first.get("named") and not item["numbered"]:
                     if item.get("named") == 0 and (item["pixels"] is None or item["pixels"] < calibration.strong):
                         continue
@@ -593,6 +705,15 @@ def select(ranked: list[dict[str, Any]], question: str, *, asked: bool, calibrat
         limit = min(limit, UNASKED)
     if not eligible:
         return []
+    if asked and wants_subject_gallery(question):
+        seen_documents: set[str] = set()
+        matching = []
+        for item in eligible:
+            document_id = item["document_id"]
+            if document_id not in seen_documents or item.get("caption_subject"):
+                matching.append(item)
+            seen_documents.add(document_id)
+        eligible = matching
     chosen = _per_document_first(eligible, limit)
     best = max(item["score"] for item in chosen)
     # The tail is trimmed, but a document's only figure stays: a comparison needs each side.
