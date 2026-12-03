@@ -219,8 +219,10 @@ __marimo__/
 *.sqlite3-shm
 *.gguf
 *.safetensors
-/data/pdf/*
-!/data/pdf/Voyager Grand Tour PDF.pdf
+# Local PDFs, downloaded fixtures, extracted images and generated research data.
+# Redistributable demo/test fixtures belong in examples/ or test fixture folders.
+/data/
+/notebooks/figures/
 
 # Local experiment API state (SQLite, artifacts, and locally built indexes).
 /local-runtime/
@@ -244,11 +246,6 @@ __marimo__/
 /.local-recovery/
 # Copies of local files kept before they were replaced or removed (never committed).
 /.local-backup/
-/data/library/
-/data/research-library/
-/data/indexes/
-/data/database/
-/data/retrieval_results/
 /logs/
 /frontend/.playwright/
 /frontend/playwright-report/
