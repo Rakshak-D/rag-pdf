@@ -173,6 +173,14 @@ class PictureSearch:
         return [document for document in self._searchable()
                 if (document not in listed or document in missing) and self._scan_failures.get(document, 0) < _SCAN_ATTEMPTS]
 
+    def preparing(self, document_ids: set[str], visual: dict[str, str] | None, models: list[ModelInfo]) -> bool:
+        """Whether an incomplete picture index could make this search miss results."""
+        if visual is not None:
+            return bool(document_ids.intersection(self.pending(Target(visual["model"], visual["digest"]))))
+        with self._lock:
+            failed = self._failure is not None
+        return bool(document_ids and not failed and self.choice(models).model)
+
     def next_work(self, models: list[ModelInfo], target: Target | None) -> tuple[str, Target] | None:
         """The next document to prepare: first for the model being built, then keeping the active
         index complete for documents added while a replacement is built."""

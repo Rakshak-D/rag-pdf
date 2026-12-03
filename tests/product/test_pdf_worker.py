@@ -1,5 +1,6 @@
 """The sandboxed worker handles hostile and unusual PDFs without affecting the server."""
 
+import builtins
 import os
 from pathlib import Path
 import sys
@@ -162,6 +163,48 @@ def test_deadline_and_cancellation_kill_the_worker(tmp_path):
     with pytest.raises(SandboxError) as caught:
         extract(path, tmp_path, cancel=cancel)
     assert caught.value.code == "cancelled"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX worker startup and resource limits")
+def test_worker_starts_without_using_parent_python_locks(tmp_path, monkeypatch):
+    from backend.product import sandbox
+
+    parent = os.getpid()
+    original_import = builtins.__import__
+    entered, release = threading.Event(), threading.Event()
+    lock = threading.Lock()
+
+    def hold():
+        with lock:
+            entered.set()
+            release.wait()
+
+    def guarded_import(name, *args, **kwargs):
+        if name == "resource" and os.getpid() != parent:
+            if not lock.acquire(timeout=2):
+                raise RuntimeError("worker tried to acquire a lock held by a parent thread")
+            lock.release()
+        return original_import(name, *args, **kwargs)
+
+    limit = 128 * 1024 * 1024
+    code = ("import os, resource; "
+            "print(resource.getrlimit(resource.RLIMIT_AS), resource.getrlimit(resource.RLIMIT_CORE), "
+            "os.getsid(0) == os.getpid())")
+    holder = threading.Thread(target=hold)
+    holder.start()
+    try:
+        assert entered.wait(5)
+        monkeypatch.setattr(builtins, "__import__", guarded_import)
+        process = sandbox.spawn_contained([sandbox.interpreter(), "-I", "-B", "-c", code], cwd=tmp_path,
+                                          env=sandbox._environment(tmp_path), memory_limit=limit)
+        try:
+            assert process.wait(timeout=10) == 0
+            assert process.stdout.read().decode().strip() == f"({limit}, {limit}) (0, 0) True"
+        finally:
+            sandbox._release(process)
+    finally:
+        release.set()
+        holder.join()
 
 
 def test_overprinted_text_is_read_once(tmp_path):

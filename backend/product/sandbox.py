@@ -39,6 +39,22 @@ from typing import Any, BinaryIO, Sequence
 
 WORKER = Path(__file__).with_name("pdf_worker.py")
 _MAX_OUTPUT_BYTES = 256 * 1024 * 1024
+_LIMITS_FAILED = 125
+_POSIX_BOOTSTRAP = """
+import os
+import sys
+
+try:
+    import resource
+
+    memory_limit = int(sys.argv[2])
+    resource.setrlimit(resource.RLIMIT_AS, (memory_limit, memory_limit))
+    resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
+    os.nice(5)
+    os.execv(sys.argv[3], sys.argv[3:])
+except (ImportError, OSError, ValueError):
+    sys.exit(int(sys.argv[1]))
+"""
 log = logging.getLogger("rag_pdf.sandbox")
 _isolation: str | None = None
 
@@ -367,16 +383,15 @@ def spawn_contained(argv: Sequence[str], *, cwd: Path, env: dict[str, str], memo
         except (OSError, SandboxError) as exc:
             raise SandboxError("sandbox_unavailable") from exc
 
-    def limits() -> None:  # pragma: no cover - exercised on POSIX only
-        import resource
-
-        resource.setrlimit(resource.RLIMIT_AS, (memory_limit, memory_limit))
-        resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
-        os.nice(5)
-
+    # Run Python only after exec, where locks from the threaded server cannot be inherited.
+    launcher = [interpreter(), "-I", "-S", "-B", "-c", _POSIX_BOOTSTRAP, str(_LIMITS_FAILED), str(memory_limit), *argv]
+    try:
+        process = subprocess.Popen(launcher, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                   cwd=cwd, env=env, start_new_session=True)
+    except OSError as exc:
+        raise SandboxError("sandbox_unavailable") from exc
     _isolation = "rlimit"
-    return subprocess.Popen(list(argv), stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-                            cwd=cwd, env=env, preexec_fn=limits, start_new_session=True)
+    return process
 
 
 def _release(process: Any) -> None:
@@ -429,6 +444,8 @@ def run_worker(request: dict, *, temp_dir: Path, timeout: float, memory_limit: i
                 continue
         reader.join(timeout=10)
         data = output[0] if output else b""
+        if os.name == "posix" and process.returncode == _LIMITS_FAILED:
+            raise SandboxError("sandbox_unavailable")
         if process.returncode != 0:
             raise SandboxError("pdf_too_complex" if data == b"" else "extraction_failed")
         if len(data) > _MAX_OUTPUT_BYTES:
