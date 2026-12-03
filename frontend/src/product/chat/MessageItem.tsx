@@ -77,6 +77,7 @@ function noticeText(notice: Notice): string | null {
     case "not_covered": return null;
     case "no_figures_found": return "No pictures were found on the pages of the attached documents.";
     case "no_matching_figure": return "No picture in the attached documents matches what you asked to see.";
+    case "figures_index_pending": return "Picture search is still being prepared. Try again when indexing finishes.";
     case "figures_not_examined": return `The pictures are shown but were not examined. ${notice.message ?? "No model that reads images is available."}`;
     case "figure_not_read": return `The picture on page ${notice.count} could not be examined.`;
     case "figures_partial_scan": return `Pictures were looked for in the first ${notice.count} pages of ${title}.`;
@@ -131,7 +132,8 @@ export function AssistantMessage({ answer, onOpenSource, activeSource, onRetry, 
     : answer.mode === "general" ? "General answer, not from your documents" : "",
     modelName ? `answered by ${modelName}` : ""].filter(Boolean).join(" · ");
   const live = answer.status === "thinking" || answer.status === "writing";
-  const notices = answer.notices.map(noticeText).filter((text): text is string => text !== null);
+  const notices = answer.notices.filter((notice) => notice.code !== "figures_index_pending" || answer.model)
+    .map(noticeText).filter((text): text is string => text !== null);
   // Documents behind the cited passages (or, without citations, the documents searched).
   const documentCount = new Set((cited.length ? cited : read).map((source) => source.document_id)).size;
   const sourceByNumber = new Map(answer.sources.map((source) => [source.n, source]));

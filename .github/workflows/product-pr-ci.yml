@@ -50,7 +50,19 @@ jobs:
           fixture() {
             local name="$1" digest="$2" url="$3"
             if [ ! -f "data/pdf/$name" ]; then
-              curl --fail --silent --show-error --location --max-time 60 "$url" -o "data/pdf/$name"
+              local partial
+              partial=$(mktemp "data/pdf/.fixture.XXXXXX")
+              if ! curl --fail --silent --show-error --location \
+                --connect-timeout 15 --max-time 60 --retry 3 --retry-connrefused \
+                --retry-max-time 240 --output "$partial" "$url"; then
+                rm -f -- "$partial"
+                return 1
+              fi
+              if ! printf '%s  %s\n' "$digest" "$partial" | sha256sum --check; then
+                rm -f -- "$partial"
+                return 1
+              fi
+              mv -- "$partial" "data/pdf/$name"
             fi
             printf '%s  %s\n' "$digest" "data/pdf/$name" | sha256sum --check
           }

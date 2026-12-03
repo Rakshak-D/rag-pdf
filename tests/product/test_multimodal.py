@@ -83,11 +83,23 @@ def vectors(harness, modality: str = "image") -> list[sqlite3.Row]:
 
 
 def settled(harness, model: str = MULTI):
+    state = {}
+
     def done():
+        nonlocal state
         state = retrieval(harness)
         return (state["active_visual_model"] == model and state["pixel_search"] and not state["figures"]["documents_pending"]
                 and not state["switching"] and state)
-    return wait_for(done, message=f"the picture index of {model}")
+    try:
+        return wait_for(done, message=f"the picture index of {model}")
+    except AssertionError as exc:
+        app = services(harness)
+        worker = app.indexer._thread
+        current = app.indexer._current
+        raise AssertionError(f"{exc}; retrieval={state!r}; worker_alive={worker is not None and worker.is_alive()}; "
+                             f"current_document={current.document_id if current else None}; "
+                             f"qualification_running={app.pictures._qualification_thread is not None}; "
+                             f"worker_error={app.pictures._failure!r}") from exc
 
 
 def put(harness, **changes):
@@ -139,6 +151,11 @@ def test_blocked_visual_qualification_does_not_block_passages(harness, calibrate
         second = harness.upload(picture_pdf(*reversed(COLOURS)), name="second.pdf")
         assert harness.wait_document(second["id"], timeout=8)["status"] == "ready"
         assert not retrieval(harness)["pixel_search"]
+        message = last_answer(harness.ask(conversation(harness, first), "Show me pictures of a yellow submarine."))
+        assert not figures_in(message)
+        assert "still being prepared" in message["content"]
+        assert "figures_index_pending" in {notice["code"] for notice in message["notices"]}
+        assert "no_matching_figure" not in {notice["code"] for notice in message["notices"]}
     finally:
         release.set()
     assert settled(harness)["active_visual_model"] == MULTI
@@ -162,6 +179,39 @@ def test_qualification_does_not_cache_a_result_across_runtime_change(harness, mo
     assert checks.known(MULTI, DIGEST) is None
     runtime = "first-runtime"
     assert checks.known(MULTI, DIGEST) is None
+
+
+def test_stopping_indexer_cancels_picture_qualification_between_requests(harness, calibrated, monkeypatch):
+    app = services(harness)
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+    requests = []
+    embed_images = app.embeddings.embed_images
+    qualify = app.pictures.checks.qualify
+
+    def blocked(*args, **kwargs):
+        requests.append(args[0])
+        entered.set()
+        assert release.wait(10)
+        return embed_images(*args, **kwargs)
+
+    def tracked(*args, **kwargs):
+        try:
+            return qualify(*args, **kwargs)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(app.embeddings, "embed_images", blocked)
+    monkeypatch.setattr(app.pictures.checks, "qualify", tracked)
+    harness.fake.add_multimodal_model(MULTI, DIGEST)
+    try:
+        ready(harness, picture_pdf(*COLOURS))
+        assert entered.wait(8)
+        app.indexer.stop(timeout=0)
+    finally:
+        release.set()
+    assert finished.wait(8)
+    assert requests == [MULTI]
+    assert app.pictures.checks.known(MULTI, DIGEST) is None
 
 
 def test_late_embedding_timeout_does_not_requeue_a_cancelled_document(harness, monkeypatch):
@@ -459,23 +509,45 @@ def test_pictures_never_come_from_documents_outside_the_conversation(harness, ca
     assert outside["id"] not in {source["document_id"] for source in message["sources"]}
 
 
-def test_similar_pictures_are_listed_by_their_pixels_without_any_model(harness, calibrated):
+def test_similar_pictures_are_listed_by_their_pixels_without_any_model(harness, calibrated, monkeypatch):
     harness.fake.add_multimodal_model(MULTI, DIGEST)
     first = ready(harness, picture_pdf(("First report.", ["red"]), ("Its second page.", ["blue"])), "one.pdf")
-    second = ready(harness, picture_pdf(("Second report with its own marker.", ["red"])), "two.pdf")
     settled(harness)
-    chat = conversation(harness, first, second)
-    with services(harness).db.connect() as conn:
+    app = services(harness)
+    with app.db.connect() as conn:
         rect = json.loads(conn.execute("SELECT rect FROM document_figures WHERE document_id = ? AND page = 1", (first["id"],)).fetchone()[0])
+    quote = {"kind": "figure", "document_id": first["id"], "page": 1, "rects": [rect], "text": ""}
+    entered, release = threading.Event(), threading.Event()
+    build = app.pictures.figures.build_images
+
+    def blocked(*args, **kwargs):
+        entered.set()
+        assert release.wait(20)
+        return build(*args, **kwargs)
+
+    def ask_similar(conversation_id):
+        response = harness.post(f"/api/conversations/{conversation_id}/messages", {"content": "Find similar pictures.", "quote": quote})
+        assert response.status_code == 200, response.text
+        events = [json.loads(line) for line in response.iter_lines() if line]
+        return last_answer([event for event in events if event["type"] != "title"])
+
+    monkeypatch.setattr(app.pictures.figures, "build_images", blocked)
+    try:
+        second = ready(harness, picture_pdf(("Second report with its own marker.", ["red"])), "two.pdf")
+        assert entered.wait(8)
+        chat = conversation(harness, first, second)
+        pending = ask_similar(chat)
+        assert not figures_in(pending)
+        assert "figures_index_pending" in {notice["code"] for notice in pending["notices"]}
+        assert "still being prepared" in pending["content"]
+    finally:
+        release.set()
+    settled(harness)
     asked_before = len(harness.fake.chat_requests)
     visuals = services(harness).chat._visuals
     original, rendered = visuals.region, []
     visuals.region = lambda *args, **kwargs: (rendered.append(args[3] if len(args) > 3 else kwargs.get("long_side")), original(*args, **kwargs))[1]
-    with harness.client.stream("POST", f"/api/conversations/{chat}/messages", headers=HEADERS,
-                               json={"content": "Find similar pictures.",
-                                     "quote": {"kind": "figure", "document_id": first["id"], "page": 1, "rects": [rect], "text": ""}}) as response:
-        events = [json.loads(line) for line in response.iter_lines() if line]
-    message = last_answer([event for event in events if event["type"] != "title"])
+    message = ask_similar(chat)
     found = figures_in(message)
     assert [(source["document_id"], source["page"]) for source in found] == [(second["id"], 1)], \
         "the other red picture: not the selection itself, and not the blue one"

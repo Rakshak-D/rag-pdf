@@ -104,6 +104,9 @@ NO_FIGURES_NOTE = ("(No figures could be found on the pages of the attached docu
                    "say that none could be located.)")
 NO_MATCH_NOTE = ("(No picture in the attached documents matches what the question asks to see. Say that no matching picture "
                  "was found, and answer the rest from the excerpts if you can.)")
+PICTURES_PREPARING = "Picture search is still being prepared for the attached documents. Try again when indexing finishes."
+PICTURES_PREPARING_NOTE = (f"({PICTURES_PREPARING} Explain that image results are incomplete, and answer any separate "
+                           "text question from the supplied excerpts.)")
 SIMILAR_FOUND = "These pictures in the attached documents look most like your selection, compared by their pixels:"
 SIMILAR_NONE = "No other picture in the attached documents looks similar enough to your selection."
 SIMILAR_FAILED = "Your selection could not be compared with the other pictures just now. Try again."
@@ -1464,14 +1467,17 @@ class ChatService:
                 observations: dict[int, str] = {}
                 asked_for_figures = quote is None and self._figures is not None and figures.wants_figures(question)
                 visual = await run_in_threadpool(self._pictures.usable) if self._pictures is not None else None
+                pending_figures = False
                 if asked_for_figures:
-                    async for event in self._find_figures(question, searchable, embedder, hits, installed, settings,
+                    async for event in self._find_figures(question, searchable, embedder, hits, installed, searchers, settings,
                                                           chosen, observations, notices, visual):
                         yield event
-                    if chosen and figures.wants_subject_gallery(question):
+                    pending_figures = any(notice["code"] == "figures_index_pending" for notice in notices)
+                    if figures.wants_subject_gallery(question) and (chosen or pending_figures):
                         sources = [_figure_source(n, item, None) for n, item in enumerate(chosen, 1)]
                         message = await run_in_threadpool(lambda: self._finish(
-                            assistant_id, conversation_id, content="Open a matching figure to see it in the PDF.",
+                            assistant_id, conversation_id,
+                            content="Open a matching figure to see it in the PDF." if chosen else PICTURES_PREPARING,
                             status="complete", mode=mode, model=None, sources=sources, notices=notices))
                         finished = True
                         yield {"type": "done", "message": message}
@@ -1485,7 +1491,8 @@ class ChatService:
                 for index, item in enumerate(chosen):
                     sources.append(_figure_source(len(hits) + index + 1, item, observations.get(index)))
                     entries.append(_figure_entry(len(hits) + index + 1, item, observations.get(index)))
-                nothing = (NO_MATCH_NOTE if any(n["code"] == "no_matching_figure" for n in notices) else NO_FIGURES_NOTE)
+                nothing = (PICTURES_PREPARING_NOTE if pending_figures
+                           else NO_MATCH_NOTE if any(n["code"] == "no_matching_figure" for n in notices) else NO_FIGURES_NOTE)
                 prompt = _grounded_prompt(question, searchable, hits, quote is not None,
                                           "\n\n".join(entries) if entries else nothing if asked_for_figures else "",
                                           group_documents=compare_documents)
@@ -1690,6 +1697,7 @@ class ChatService:
         visual = self._pictures.usable()
         calibration = self._pictures.calibration(visual)
         content = SIMILAR_NEEDS_SEARCH
+        notices = [{"code": "similar_pictures"}]
         if visual is not None and calibration is not None and self._figures is not None:
             try:
                 ready = [doc for doc in documents if doc["status"] == "ready" and self._figures.listed(doc["id"])]
@@ -1701,6 +1709,9 @@ class ChatService:
                                               {"document_id": quote["document_id"], "page": quote["page"], "rect": view["rect"]},
                                               calibration.similar)
                 content = SIMILAR_FOUND if found else SIMILAR_NONE
+                if not found and self._pictures.preparing({doc["id"] for doc in documents}, visual, []):
+                    content = PICTURES_PREPARING
+                    notices.append({"code": "figures_index_pending"})
             except (OllamaError, LibraryError) as exc:
                 log.warning("similar pictures could not be found: %s", exc.code)
                 content = SIMILAR_FAILED
@@ -1709,10 +1720,10 @@ class ChatService:
         if found:
             content += "\n\n" + "\n".join(f"- {source['document_title']}, page {source['page']} [{source['n']}]" for source in sources)
         return self._finish(assistant_id, conversation_id, content=content, status="complete", mode="documents", model=None,
-                            sources=sources, notices=[{"code": "similar_pictures"}], error_code=None)
+                            sources=sources, notices=notices, error_code=None)
 
     async def _find_figures(self, question: str, documents: list[dict[str, Any]], embedder: str, hits: list[Hit],
-                            installed: list[Any], settings: Settings, chosen: list[dict[str, Any]],
+                            installed: list[Any], embedding_models: list[Any], settings: Settings, chosen: list[dict[str, Any]],
                             observations: dict[int, str], notices: list[dict[str, Any]],
                             visual: dict[str, str] | None = None) -> AsyncIterator[dict[str, Any]]:
         """Choose the figures for a question and have a vision model look at the first few, one at a time.
@@ -1730,7 +1741,9 @@ class ChatService:
                 notices.append({"code": "figures_partial_scan", "document_id": document["id"], "document_title": document["title"],
                                 "count": scanned})
         if not chosen:
-            notices.append({"code": "no_matching_figure" if ranked else "no_figures_found"})
+            ids = {doc["id"] for doc in documents}
+            pending = self._pictures is not None and await run_in_threadpool(self._pictures.preparing, ids, visual, embedding_models)
+            notices.append({"code": "figures_index_pending" if pending else "no_matching_figure" if ranked else "no_figures_found"})
             return
         if figures.wants_subject_gallery(question):
             return
