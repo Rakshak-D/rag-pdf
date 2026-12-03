@@ -323,6 +323,18 @@ class FigureIndex:
                  "caption": row["caption"], "text": row["context"], "area": row["area"], "region_key": row["region_key"]}
                 for row in rows]
 
+    def selected_caption(self, document_id: str, page: int, view: dict[str, Any]) -> str:
+        """Use a panel caption only when the selection matches that indexed region."""
+        caption = view["caption"]
+        rows = [row for row in self.rows(document_id) if row["page"] == page and row["caption"] == caption]
+        if len(rows) < 2:
+            return caption
+        if not view.get("shape"):
+            for item in region_captions(rows):
+                if item.get("caption_scoped") and item["rect"] == view["rect"]:
+                    return item["caption"]
+        return ""
+
     # -- vectors -----------------------------------------------------------
     def _stored(self, document_id: str, space: str) -> dict[str, Any]:
         with self._db.connect() as conn:

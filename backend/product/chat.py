@@ -1185,8 +1185,14 @@ class ChatService:
     async def _look(self, item: dict[str, Any], side: int) -> dict[str, Any]:
         if self._visuals is None:
             raise ChatError("vision_unavailable", 503)
-        return await run_in_threadpool(self._visuals.region, item["document_id"], item["page"], item["rects"][0], side,
-                                       False, item.get("shape"))
+        def read() -> dict[str, Any]:
+            document_id, page = item["document_id"], item["page"]
+            view = self._visuals.region(document_id, page, item["rects"][0], side, False, item.get("shape"))
+            if self._figures is not None and view["caption"]:
+                view["caption"] = self._figures.selected_caption(document_id, page, view)
+            return view
+
+        return await run_in_threadpool(read)
 
     # -- automatic titles ------------------------------------------------
     def request_title(self, conversation_id: str, model: str) -> asyncio.Task[str | None] | None:
