@@ -136,6 +136,8 @@ celerybeat.pid
 
 # Environments
 .env
+.env.*
+!.env.example
 .envrc
 .venv
 env/
@@ -206,8 +208,21 @@ marimo/_static/
 marimo/_lsp/
 __marimo__/
 
-rag-env
-.idea
+/rag-env/
+/.idea/
+/.vscode/
+/.local-quarantine/
+/docs/product/acceptance/
+*.sqlite
+*.sqlite3
+*.sqlite3-wal
+*.sqlite3-shm
+*.gguf
+*.safetensors
+# Local PDFs, downloaded fixtures, extracted images and generated research data.
+# Redistributable demo/test fixtures belong in examples/ or test fixture folders.
+/data/
+/notebooks/figures/
 
 # Local experiment API state (SQLite, artifacts, and locally built indexes).
 /local-runtime/
@@ -229,11 +244,8 @@ rag-env
 /.local-temp/
 /.local-test-tmp/
 /.local-recovery/
-/data/library/
-/data/research-library/
-/data/indexes/
-/data/database/
-/data/retrieval_results/
+# Copies of local files kept before they were replaced or removed (never committed).
+/.local-backup/
 /logs/
 /frontend/.playwright/
 /frontend/playwright-report/

@@ -29,6 +29,9 @@ export function status(overrides: Partial<AppStatus> = {}): AppStatus {
     chat_model: { name: "gemma4:e2b", configured: null },
     embedding_model: { name: "nomic-embed-text:latest", configured: "nomic-embed-text:latest" },
     recommended: { chat: "gemma3:4b", embedding: "nomic-embed-text" },
+    search_models: [
+      { name: "nomic-embed-text:latest", size_bytes: 2.7e8, parameter_size: "137M", text: true, pictures: false, multimodal: false, experimental: false },
+    ],
     library: { documents: 0, processing: 0 },
     storage: { library: "C:/rag-pdf/data/library", data: "C:/rag-pdf/.local-state/app" },
     research_enabled: false,
@@ -41,6 +44,7 @@ export function documentRecord(overrides: Partial<LibraryDocument> = {}): Librar
     id: "a".repeat(24), title: "Mars Facts", filename: "mars.pdf", size_bytes: 120_000, page_count: 4, status: "ready",
     stage: null, progress: 1, error_code: null, warnings: [], text_page_count: 4, chunk_count: 12,
     embedding_model: "nomic-embed-text:latest", created_at: 1_700_000_000, updated_at: 1_700_000_000, indexed_at: 1_700_000_100,
+    has_cover: false, outline_source: null,
     ...overrides,
   };
 }

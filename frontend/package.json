@@ -8,7 +8,7 @@
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "test:watch": "vitest",
-    "test:e2e": "playwright test --config playwright.config.ts",
+    "test:e2e": "playwright test --config playwright.product.config.ts",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
     "build:app": "vite build"

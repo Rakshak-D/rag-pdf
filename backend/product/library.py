@@ -65,6 +65,7 @@ def title_from_filename(name: str) -> str:
 
 
 def public_document(row: sqlite3.Row) -> dict[str, Any]:
+    keys = row.keys()
     return {
         "id": row["id"],
         "title": row["title"],
@@ -82,7 +83,12 @@ def public_document(row: sqlite3.Row) -> dict[str, Any]:
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
         "indexed_at": row["indexed_at"],
+        "has_cover": bool(row["has_cover"]) if "has_cover" in keys else False,
+        "outline_source": row["outline_source"] if "outline_source" in keys else None,
     }
+
+
+DOCUMENT_COLUMNS = "d.*, EXISTS(SELECT 1 FROM document_covers c WHERE c.document_id = d.id) AS has_cover"
 
 
 @dataclass
@@ -100,17 +106,32 @@ class Library:
     # -- reading -------------------------------------------------------
     def list(self) -> list[dict[str, Any]]:
         with self._db.connect() as conn:
-            rows = conn.execute("SELECT * FROM documents ORDER BY created_at DESC").fetchall()
+            rows = conn.execute(f"SELECT {DOCUMENT_COLUMNS} FROM documents d ORDER BY d.created_at DESC").fetchall()
         return [public_document(row) for row in rows]
 
     def get(self, document_id: str) -> dict[str, Any]:
         if not valid_document_id(document_id):
             raise LibraryError("document_not_found", 404)
         with self._db.connect() as conn:
-            row = conn.execute("SELECT * FROM documents WHERE id = ?", (document_id,)).fetchone()
+            row = conn.execute(f"SELECT {DOCUMENT_COLUMNS} FROM documents d WHERE d.id = ?", (document_id,)).fetchone()
         if row is None:
             raise LibraryError("document_not_found", 404)
         return public_document(row)
+
+    def outline(self, document_id: str) -> dict[str, Any]:
+        self.get(document_id)
+        with self._db.connect() as conn:
+            row = conn.execute("SELECT outline, outline_source, details_version FROM documents WHERE id = ?", (document_id,)).fetchone()
+        return {"outline": loads(row["outline"], []), "source": row["outline_source"], "pending": row["details_version"] < 1}
+
+    def cover(self, document_id: str) -> bytes:
+        if not valid_document_id(document_id):
+            raise LibraryError("document_not_found", 404)
+        with self._db.connect() as conn:
+            row = conn.execute("SELECT image FROM document_covers WHERE document_id = ?", (document_id,)).fetchone()
+        if row is None:
+            raise LibraryError("cover_not_found", 404)
+        return bytes(row["image"])
 
     def file_path(self, document_id: str) -> Path:
         with self._db.connect() as conn:
@@ -185,6 +206,8 @@ class Library:
                     (document_id, sha256, filename, title_from_filename(filename), size, stamp, stamp),
                 )
                 row = conn.execute("SELECT * FROM documents WHERE id = ?", (document_id,)).fetchone()
+                # The id is the content hash: notes kept from an earlier copy of this exact file open its pages again.
+                conn.execute("UPDATE notes SET document_id = ? WHERE document_id IS NULL AND origin_id = ?", (document_id, document_id))
                 created = True
         self._on_change()
         return ImportResult(public_document(row), created)

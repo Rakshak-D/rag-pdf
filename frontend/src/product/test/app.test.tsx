@@ -35,7 +35,7 @@ describe("first run", () => {
       "GET /api/conversations": () => json({ conversations: [] }),
     });
     renderApp();
-    expect(await screen.findByRole("heading", { name: "What would you like to know?" })).toBeInTheDocument();
+    expect(await screen.findByRole("button", { name: /Add a PDF to answer from/ })).toBeInTheDocument();
     const setup = await screen.findByRole("region", { name: "Finish setting up" });
     expect(within(setup).getByRole("button", { name: "Install gemma3:4b" })).toBeInTheDocument();
     expect(within(setup).getByRole("button", { name: "Install nomic-embed-text" })).toBeInTheDocument();
@@ -50,13 +50,13 @@ describe("first run", () => {
       "GET /api/conversations": () => json({ conversations: [] }),
     });
     renderApp();
-    expect(await screen.findByText(/answers and document indexing are paused/)).toBeInTheDocument();
+    expect(await screen.findByText(/Answers and indexing resume when it starts/)).toBeInTheDocument();
     expect(screen.getByText("Start Ollama")).toBeInTheDocument();
   });
 });
 
 describe("unified chat", () => {
-  it("answers a general question and labels it as not from documents", async () => {
+  it("answers a general question and keeps a quiet note that it is not from documents", async () => {
     const conversation = conversationRecord();
     const answered = { ...conversation, title: "What is 6 x 7?", messages: [
       { ...assistantMessage({ id: "u".repeat(20), role: "user", content: "What is 6 x 7?", mode: null, model: null }) },
@@ -80,7 +80,10 @@ describe("unified chat", () => {
     const input = await screen.findByLabelText("Message");
     await userEvent.type(input, "What is 6 x 7?{Enter}");
     expect(await screen.findByText("42")).toBeInTheDocument();
-    expect(screen.getByText(/General answer · not from your documents/)).toBeInTheDocument();
+    // No sentence above the answer; the origin stays available beside it, and it never claims documents.
+    expect(screen.queryByText(/General answer, not from your documents/)).not.toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole("img", { name: /^General answer, not from your documents/ })).toBeInTheDocument());
+    expect(screen.queryByText("From your documents")).not.toBeInTheDocument();
     const post = calls.find((call) => call.method === "POST" && call.path.endsWith("/messages"));
     expect(post?.headers.get("X-RAG-PDF")).toBe("1");
     expect(post?.body).toEqual({ content: "What is 6 x 7?" });
@@ -101,13 +104,13 @@ describe("unified chat", () => {
     });
     renderApp(`/c/${conversation.id}`);
     expect(await screen.findByText("From your documents")).toBeInTheDocument();
-    expect(screen.getByText("1 cited passage")).toBeInTheDocument();
+    expect(screen.getByText("1 cited")).toBeInTheDocument();
     const citation = screen.getByRole("button", { name: "Source 1: Mars Facts, page 2" });
     citation.focus();
     await userEvent.click(citation);
     const panel = await screen.findByRole("complementary", { name: /Mars Facts/ });
     expect(within(panel).getByText("The drilled rock was 4.2 billion years old.")).toBeInTheDocument();
-    expect(within(panel).getByTestId("pdf-view")).toHaveTextContent("page 2");
+    expect(await within(panel).findByTestId("pdf-view")).toHaveTextContent("page 2"); // PDF.js loads on first use
     expect(within(panel).getByRole("link", { name: /Open full document/ })).toHaveAttribute("href", `/documents/${doc.id}?page=2`);
     await userEvent.click(within(panel).getByRole("button", { name: "Close source" }));
     await waitFor(() => expect(citation).toHaveFocus()); // focus returns to the citation that opened it
@@ -128,7 +131,7 @@ describe("unified chat", () => {
     });
     renderApp(`/c/${conversation.id}`);
     expect(await screen.findByText(/“Hubble” was not searched because it is still being prepared/)).toBeInTheDocument();
-    expect(screen.getByText(/does not cite the documents/)).toBeInTheDocument();
+    expect(screen.getByText(/cites none of the passages/)).toBeInTheDocument();
   });
 
   it("uploads from the composer and attaches the new document to the draft", async () => {
@@ -189,17 +192,18 @@ describe("library", () => {
 describe("settings", () => {
   it("asks before a search-model change re-indexes documents", async () => {
     const { calls } = installServer({
-      "GET /api/status": () => json(status({ models: [...status().models, { name: "mxbai-embed-large:latest", size_bytes: 6e8, family: "bert", parameter_size: "335M", quantization: "F16", capabilities: ["embedding"], context_length: 512 }] })),
+      "GET /api/status": () => json(status({ search_models: [...status().search_models!, { name: "mxbai-embed-large:latest", size_bytes: 6e8, parameter_size: "335M", text: true, pictures: false, multimodal: false, experimental: false }] })),
       "GET /api/documents": () => json({ documents: [documentRecord()] }),
       "GET /api/conversations": () => json({ conversations: [] }),
       "GET /api/settings": () => json({ chat_model: null, embedding_model: "nomic-embed-text:latest", temperature: 0.3, context_window: 8192, max_answer_tokens: 1024, sources_per_answer: 8, keep_alive: "5m" }),
       "PUT /api/settings": (request) => json({ chat_model: null, embedding_model: (request.body as { embedding_model: string }).embedding_model, temperature: 0.3, context_window: 8192, max_answer_tokens: 1024, sources_per_answer: 8, keep_alive: "5m" }),
     });
     renderApp("/settings");
-    const select = await screen.findByLabelText(/Search model/);
+    const select = await screen.findByRole("combobox", { name: "Search model" });
     await waitFor(() => expect(select).not.toBeDisabled());
-    await userEvent.selectOptions(select, "mxbai-embed-large:latest");
-    expect(await screen.findByText(/will be re-indexed with the new model/)).toBeInTheDocument();
+    await userEvent.click(select);
+    await userEvent.click(await screen.findByRole("option", { name: /mxbai-embed-large/ }));
+    expect(await screen.findByText(/re-indexed with the new model in the background\. Search keeps using the current index/)).toBeInTheDocument();
     expect(calls.some((call) => call.method === "PUT")).toBe(false);
     await userEvent.click(screen.getByRole("button", { name: "Change and re-index" }));
     await waitFor(() => expect(calls.find((call) => call.method === "PUT")?.body).toEqual({ embedding_model: "mxbai-embed-large:latest" }));

@@ -10,7 +10,7 @@ This investigation records the current artifact-store contract, the limits of
 the original incident evidence, and one bounded run of the existing concurrent
 publisher tests with opt-in test diagnostics. A clean matrix does not resolve
 the historical incident. The broader release assessment is in
-[release-readiness-612f.md](release-readiness-612f.md).
+release-readiness-612f.md.
 
 ## Original incident evidence
 

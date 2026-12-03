@@ -1,5 +1,1 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36">
-  <rect width="36" height="36" rx="8" fill="#142033" />
-  <path d="M9 5h13l6 6v20H9z" fill="none" stroke="#f7f9fc" stroke-width="1.5" />
-  <path d="M22 5v7h6M13 18h11M13 22h8M13 26h10" fill="none" stroke="#6b83ff" stroke-linecap="round" stroke-width="1.7" />
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32" role="img" aria-label="RAG-PDF"><style>.i{stroke:#18181b}.p{fill:#ffffff}@media (prefers-color-scheme:dark){.i{stroke:#ededf0}.p{fill:#19191c}}</style><path class="p i" stroke-width="1.9" stroke-linejoin="round" d="M8.2 3.6H19.4L25.4 9.6V26.8A1.6 1.6 0 0 1 23.8 28.4H8.2A1.6 1.6 0 0 1 6.6 26.8V5.2A1.6 1.6 0 0 1 8.2 3.6Z"/><path fill="none" class="i" stroke-width="1.9" stroke-linejoin="round" stroke-linecap="round" d="M19.4 3.6V8A1.6 1.6 0 0 0 21 9.6H25.4"/><path fill="none" stroke="#d9f04a" stroke-width="5.4" stroke-linecap="round" d="M9.2 17.2H28.6"/><path fill="none" class="i" stroke-width="1.9" stroke-linecap="round" d="M10.4 12.4H18.6"/><path fill="none" class="i" stroke-width="1.9" stroke-linecap="round" d="M10.4 17.2H21.4"/><path fill="none" class="i" stroke-width="1.9" stroke-linecap="round" d="M10.4 22.0H16.8"/></svg>

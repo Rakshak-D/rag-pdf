@@ -151,6 +151,7 @@ class OllamaClient:
         self.base_url = base_url.rstrip("/")
         self._transport = transport
         self._async_transport = async_transport
+        self._thinking: dict[tuple[str, int], list] = {}
 
     def _client(self, read: float) -> httpx.Client:
         return httpx.Client(base_url=self.base_url, transport=self._transport, trust_env=False,
@@ -188,6 +189,24 @@ class OllamaClient:
         payload = self._get("/api/version", read=4.0)
         return str(payload.get("version", "")) if isinstance(payload, dict) else ""
 
+    def thinking_values(self, model: ModelInfo) -> list:
+        """The ``think`` values this model accepts, as Ollama reports them; empty if it cannot think."""
+        if "thinking" not in model.capabilities:
+            return []
+        key = (model.name, model.size_bytes)
+        known = self._thinking.get(key)
+        if known is not None:
+            return known
+        try:
+            shown = self._post("/api/show", {"model": model.name}, read=15.0)
+        except OllamaError:
+            return [False, True]  # not remembered: asked again next time
+        thinking = shown.get("thinking") if isinstance(shown, dict) else None
+        raw = thinking.get("values") if isinstance(thinking, dict) else None
+        values = [v for v in raw if isinstance(v, (bool, str))][:8] if isinstance(raw, list) else []
+        self._thinking[key] = values or [False, True]
+        return self._thinking[key]
+
     def list_models(self) -> list[ModelInfo]:
         payload = self._get("/api/tags")
         entries = payload.get("models", []) if isinstance(payload, dict) else []
@@ -209,20 +228,43 @@ class OllamaClient:
             models.append(info)
         return models
 
+    def embedding_digest(self, model: str) -> str:
+        payload = self._get("/api/tags")
+        entries = payload.get("models", []) if isinstance(payload, dict) else []
+        for entry in entries:
+            if isinstance(entry, dict) and (entry.get("model") or entry.get("name")) == model:
+                digest = entry.get("digest")
+                if isinstance(digest, str) and re.fullmatch(r"(?:sha256:)?[0-9a-fA-F]{64}", digest):
+                    return digest.lower().removeprefix("sha256:")
+        raise OllamaError("embedding_model_unavailable", "The embedding model has no usable manifest digest.")
+
     def embed(self, model: str, inputs: list[str], *, keep_alive: str = "2m") -> list[list[float]]:
+        return self._embed(model, inputs, keep_alive)
+
+    def embed_images(self, model: str, images: list[str], *, keep_alive: str = "2m") -> list[list[float]]:
+        """Each base64 image is one input: ``{"image": …}``, the media form of ``/api/embed``."""
+        return self._embed(model, [{"image": image} for image in images], keep_alive)
+
+    def _embed(self, model: str, inputs: list[Any], keep_alive: str) -> list[list[float]]:
         if not inputs:
             return []
-        payload = self._post("/api/embed", {"model": model, "input": inputs, "keep_alive": keep_alive, "truncate": True}, read=300.0)
+        payload = self._post("/api/embed", {"model": model, "input": inputs, "keep_alive": keep_alive, "truncate": True}, read=45.0)
         vectors = payload.get("embeddings") if isinstance(payload, dict) else None
         if not isinstance(vectors, list) or len(vectors) != len(inputs):
             raise OllamaError("embedding_invalid", "Ollama returned an unexpected embedding response.")
         return vectors
 
     async def chat_stream(self, model: str, messages: list[dict[str, Any]], *, options: dict[str, Any],
-                          keep_alive: str, think: bool | None) -> AsyncIterator[dict[str, Any]]:
-        """Yield ``{"content": str}`` deltas, then one ``{"done": True, ...}`` summary."""
+                          keep_alive: str, think: bool | str | None,
+                          format: dict[str, Any] | None = None) -> AsyncIterator[dict[str, Any]]:
+        """Yield ``{"thinking": str}`` and ``{"content": str}`` deltas, then one ``{"done": True, ...}`` summary.
+
+        ``format`` is a JSON schema the reply must follow (Ollama structured outputs).
+        """
         body: dict[str, Any] = {"model": model, "messages": messages, "stream": True,
                                 "keep_alive": keep_alive, "options": options}
+        if format is not None:
+            body["format"] = format
         if think is not None:
             body["think"] = think
         try:
@@ -240,6 +282,9 @@ class OllamaClient:
                         if "error" in event:
                             raise classify_error_text(str(event["error"]))
                         message = event.get("message") or {}
+                        thinking = message.get("thinking") or ""
+                        if thinking:
+                            yield {"thinking": thinking}
                         content = message.get("content") or ""
                         if content:
                             yield {"content": content}

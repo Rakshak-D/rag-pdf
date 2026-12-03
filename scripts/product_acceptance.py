@@ -5,7 +5,7 @@ Starts the actual server with disposable storage inside the checkout
 exercises the complete user workflow. Nothing here is mocked. Results are
 written to docs/product/acceptance/.
 
-    .venv\\Scripts\\python scripts\\product_acceptance.py
+    rag-env\\Scripts\\python scripts\\product_acceptance.py
 
 Requires Ollama with a chat model and an embedding model installed.
 """
@@ -280,6 +280,88 @@ def main() -> int:
         return {"answer": message["content"]}
     run.check("follow-up question uses conversation context", follow_up)
 
+    # -- reading workspace (real model) -------------------------------------------
+    def tool(path: str, body: dict[str, Any] | None = None) -> list[dict[str, Any]]:
+        started = time.monotonic()
+        with run.client.stream("POST", path, json=body or {}) as response:
+            response.raise_for_status()
+            events = [json.loads(line) for line in response.iter_lines() if line]
+        events.append({"_seconds": round(time.monotonic() - started, 1)})
+        return events
+
+    def explain_selection():
+        conversation = run.conversation([docs["mars"]["id"]])
+        text = "The rover’s electrical power is supplied by a U.S. Department of Energy radioisotope power generator."
+        with run.client.stream("POST", f"/api/conversations/{conversation}/messages", json={
+                "content": "Explain the selected passage in plain language.",
+                "quote": {"document_id": docs["mars"]["id"], "page": 3, "text": text, "rects": []}}) as response:
+            response.raise_for_status()
+            events = [json.loads(line) for line in response.iter_lines() if line]
+        message = next(event for event in events if event["type"] == "done")["message"]
+        _assert(message["sources"][0]["text"] == text and message["sources"][0]["cited"], message["content"])
+        _assert(any(word in message["content"].lower() for word in ("radioisotope", "plutonium", "generator")), message["content"])
+        return {"answer": message["content"]}
+    run.check("explaining a selected passage answers from that passage and cites it", explain_selection)
+
+    def automatic_title():
+        # The answer stream is left as soon as the answer is done; the title is still written.
+        conversation = run.conversation([docs["mars"]["id"]])
+        before = run.client.get(f"/api/conversations/{conversation}").json()["title"]
+        message = run.ask(conversation, "hey, what did the rover's drill find in the rocks?")
+        fallback = run.client.get(f"/api/conversations/{conversation}").json()
+        deadline = time.monotonic() + 30
+        stored = fallback
+        while time.monotonic() < deadline and stored["title_source"] != "model":
+            time.sleep(0.25)
+            stored = run.client.get(f"/api/conversations/{conversation}").json()
+        _assert(stored["title_source"] == "model" and 1 <= len(stored["title"].split()) <= 9, stored)
+        _assert(stored["title"].lower() != "hey, what did the rover's drill find in the rocks?", stored["title"])
+        return {"before": before, "fallback": fallback["title"], "title": stored["title"], "answer_seconds": message["_seconds"]}
+    run.check("a conversation is named by the model after its first answer", automatic_title)
+
+    def overview():
+        events = tool(f"/api/documents/{docs['mars']['id']}/overview")
+        done = next(event for event in events if event.get("type") == "done")["overview"]
+        _assert(len(done["key_points"]) >= 3, done)
+        _assert(all(point["cited"] for point in done["key_points"]), done["key_points"])
+        _assert(len(done["questions"]) >= 2, done["questions"])
+        return {"summary": done["summary"], "key_points": len(done["key_points"]), "questions": done["questions"], "seconds": events[-1]["_seconds"]}
+    run.check("overview: grounded key points, each citing a passage, and questions", overview)
+
+    def flashcards():
+        events = tool("/api/decks", {"document_ids": [docs["mars"]["id"]], "count": 8})
+        done = next(event for event in events if event.get("type") == "done")
+        cards = done["deck"]["cards"]
+        _assert(len(cards) >= 5, {"cards": len(cards), "rejected": done["rejected"]})
+        _assert(all(card["quote"] and card["page"] for card in cards), cards)
+        return {"cards": len(cards), "rejected": done["rejected"], "seconds": events[-1]["_seconds"],
+                "sample": [(card["front"], card["back"]) for card in cards[:3]]}
+    run.check("flashcards: written from passages and checked against them", flashcards)
+
+    def compare_table():
+        table = run.client.post("/api/comparisons", json={"document_ids": [docs["mars"]["id"], docs["hubble"]["id"], docs["voyager"]["id"]],
+                                                           "fields": ["Launch date", "Power source", "Mass"]}).json()
+        events = tool(f"/api/comparisons/{table['id']}/run")
+        cells = {(cell["document_id"], cell["field"]): cell for cell in next(e for e in events if e.get("type") == "done")["comparison"]["cells"]}
+        launch = {name: cells[(docs[name]["id"], "Launch date")] for name in ("mars", "hubble", "voyager")}
+        _assert("2011" in launch["mars"]["value"] and "1990" in launch["hubble"]["value"], launch)
+        _assert(launch["voyager"]["status"] == "found" and launch["voyager"]["page"], launch["voyager"])
+        # Hubble's document states no power source and none of the documents states a mass: nothing may be invented.
+        _assert(cells[(docs["hubble"]["id"], "Power source")]["status"] == "not_found", cells[(docs["hubble"]["id"], "Power source")])
+        masses = [cells[(docs[name]["id"], "Mass")] for name in ("mars", "hubble", "voyager")]
+        _assert(all(cell["status"] == "not_found" and not cell["value"] and not cell["verified"] for cell in masses), masses)
+        found = sum(cell["status"] == "found" for cell in cells.values())
+        return {"found": found, "of": len(cells), "verified": sum(cell["verified"] for cell in cells.values()), "seconds": events[-1]["_seconds"],
+                "launch": {name: cell["value"] for name, cell in launch.items()}}
+    run.check("comparison table: known values found per document, unstated fields left empty", compare_table)
+
+    def library_search():
+        result = run.client.get("/api/search", params={"q": "what powers the rover"}).json()
+        _assert(result["semantic"] is True and result["passages"], result)
+        _assert(result["passages"][0]["document_id"] == docs["mars"]["id"], [(p["document_title"], p["page"]) for p in result["passages"][:3]])
+        return {"top": [(p["document_title"], p["page"], p["match"]) for p in result["passages"][:3]]}
+    run.check("library search finds passages by meaning", library_search)
+
     def edge_documents():
         outcome = {}
         for name in ("rotated", "japanese", "encrypted", "scanned", "malformed", "images", "large"):
@@ -395,8 +477,10 @@ def main() -> int:
     report = {"date": time.strftime("%Y-%m-%d %H:%M:%S %z"), "passed": passed, "total": len(run.results),
               "results": run.results, "observations": run.observations,
               "machine": _machine()}
-    (REPORT_DIR / "real-model-acceptance.json").write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
-    print(f"\n{passed}/{len(run.results)} checks passed. Report: {REPORT_DIR / 'real-model-acceptance.json'}")
+    # A separate name keeps earlier reports (RAG_PDF_ACCEPTANCE_REPORT=real-model-acceptance-<pass>.json).
+    report_name = os.environ.get("RAG_PDF_ACCEPTANCE_REPORT", "real-model-acceptance.json")
+    (REPORT_DIR / report_name).write_text(json.dumps(report, indent=2, ensure_ascii=False), encoding="utf-8")
+    print(f"\n{passed}/{len(run.results)} checks passed. Report: {REPORT_DIR / report_name}")
     shutil.rmtree(run.dir / "fixtures", ignore_errors=True)
     return 0 if passed == len(run.results) else 1
 

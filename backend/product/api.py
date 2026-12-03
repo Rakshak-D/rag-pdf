@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from dataclasses import asdict, dataclass
 import json
 from typing import Any
@@ -17,8 +18,16 @@ from .config import AppConfig
 from .db import Database
 from .indexer import Indexer
 from .library import Library, LibraryError, valid_document_id
+from .notes import NotesStore
 from .ollama import OllamaClient, OllamaError, valid_model_name
+from .picture_search import PictureSearch
+from .providers import EmbeddingBackend, embeds_images, embeds_text, is_multimodal, is_research
 from .retrieval import Retriever
+from .search import Search
+from .studio import Studio
+from . import thinking
+from .memory import Memory
+from .visuals import DEFAULT_SIDE, MODEL_SIDE, Visuals, clean_region, clean_shape, shape_bounds, vision_candidates
 from .settings import (
     RECOMMENDED_CHAT_MODEL,
     RECOMMENDED_EMBEDDING_MODEL,
@@ -42,7 +51,14 @@ class Services:
     indexer: Indexer
     retriever: Retriever
     chat: ChatService
+    notes: NotesStore
+    search: Search
+    studio: Studio
     research_error: str | None = None
+    visuals: Visuals | None = None
+    memory: Memory | None = None
+    embeddings: EmbeddingBackend | None = None
+    pictures: PictureSearch | None = None
 
 
 def error(code: str, status: int, message: str = "") -> JSONResponse:
@@ -64,6 +80,24 @@ async def read_json(request: Request) -> dict[str, Any]:
     if not isinstance(value, dict):
         raise LibraryError("json_invalid", 400)
     return value
+
+
+async def streamed(events: Any) -> Response:
+    """Stream a tool's events. Errors before the first event are ordinary JSON errors;
+    later ones become a final ``error`` event, since the response has started."""
+    first = await events.__anext__()
+
+    async def chained() -> Any:
+        yield first
+        try:
+            async for event in events:
+                yield event
+        except (LibraryError, ChatError) as exc:
+            yield {"type": "error", "code": exc.code, "message": exc.message}
+        except OllamaError as exc:
+            yield {"type": "error", "code": exc.code, "message": exc.message}
+
+    return ndjson(chained())
 
 
 def ndjson(events: Any) -> StreamingResponse:
@@ -103,19 +137,38 @@ def build_routes(services: Services) -> list[Route]:
             ollama["reachable"] = True
         except OllamaError as exc:
             ollama["error"] = exc.code
+        research = s.embeddings.research.list_models() if s.embeddings and s.embeddings.research else []
+        retrieval = None
+        if ollama["reachable"] and s.pictures is not None:
+            try:
+                retrieval = s.pictures.status(models + research)
+            except OllamaError:
+                retrieval = None
+        searchers = [{"name": model.name, "size_bytes": model.size_bytes, "parameter_size": model.parameter_size,
+                      "text": embeds_text(model), "pictures": embeds_images(model), "multimodal": is_multimodal(model),
+                      "experimental": is_research(model.name)}
+                     for model in models + research if embeds_text(model) or embeds_images(model)]
         chat_model = pick_chat_model(models, settings.chat_model) if ollama["reachable"] else None
-        embedding_model = pick_embedding_model(models, settings.embedding_model) if ollama["reachable"] else None
+        embedding_model = pick_embedding_model(models + research, settings.embedding_model) if ollama["reachable"] else None
         with s.db.connect() as conn:
             counts = conn.execute(
                 "SELECT COUNT(*) AS total, SUM(status IN ('queued','processing')) AS active FROM documents").fetchone()
+        thinking_options = {}
+        for model in models:
+            if model.can_chat and "thinking" in model.capabilities:
+                thinking_options[model.name] = thinking.options(s.ollama.thinking_values(model))
         return {
             "version": __version__,
+            "thinking": settings.thinking,
+            "memory_enabled": settings.memory_enabled,
             "ollama": ollama,
-            "models": [model.public() for model in models],
+            "models": [{**model.public(), "thinking_options": thinking_options.get(model.name, [])} for model in models],
             "chat_model": {"name": chat_model, "configured": settings.chat_model},
             "embedding_model": {"name": embedding_model, "configured": settings.embedding_model},
             "recommended": {"chat": RECOMMENDED_CHAT_MODEL, "embedding": RECOMMENDED_EMBEDDING_MODEL},
             "library": {"documents": counts["total"] or 0, "processing": counts["active"] or 0},
+            "search_models": searchers,
+            "retrieval": retrieval,
             "storage": {"library": str(s.config.library_dir), "data": str(s.config.state_dir)},
             "research_enabled": s.config.research_enabled and s.research_error is None,
             "research_error": s.research_error if s.config.research_enabled else None,
@@ -148,7 +201,8 @@ def build_routes(services: Services) -> list[Route]:
         body = await read_json(request)
         before = await run_in_threadpool(s.settings.get)
         updated = await run_in_threadpool(s.settings.update, body)
-        if updated.embedding_model != before.embedding_model:
+        if (updated.embedding_model, updated.retrieval_mode, updated.visual_model) != (
+                before.embedding_model, before.retrieval_mode, before.visual_model):
             s.indexer.invalidate_models()
         return JSONResponse(asdict(updated))
 
@@ -208,15 +262,263 @@ def build_routes(services: Services) -> list[Route]:
             "Content-Disposition": "inline; filename*=UTF-8''" + _quote(document["filename"]),
         })
 
+    async def document_outline(request: Request) -> Response:
+        return JSONResponse(await run_in_threadpool(s.library.outline, request.path_params["document_id"]))
+
+    async def document_cover(request: Request) -> Response:
+        image = await run_in_threadpool(s.library.cover, request.path_params["document_id"])
+        return Response(image, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=86400",
+                                                                 "Content-Security-Policy": "default-src 'none'; sandbox"})
+
     async def document_page_text(request: Request) -> Response:
         page = request.path_params["page"]
         if not 1 <= page <= 100000:
             return error("page_not_found", 404)
         return JSONResponse(await run_in_threadpool(s.library.page_text, request.path_params["document_id"], page))
 
+    # -- notebook -------------------------------------------------------
+    async def notes_list(request: Request) -> Response:
+        params = request.query_params
+        notes = await run_in_threadpool(s.notes.list, params.get("document_id"), params.get("kind"), params.get("q"))
+        return JSONResponse({"notes": notes})
+
+    def region_query(request: Request) -> tuple[list[float], int, list[list[float]] | None]:
+        """``rect=x0,y0,x1,y1`` and optionally ``shape=x,y;x,y;…`` for a freeform outline."""
+        try:
+            rect = [float(v) for v in request.query_params.get("rect", "").split(",")]
+            size = int(request.query_params.get("size", str(DEFAULT_SIDE)))
+            raw = request.query_params.get("shape")
+            shape = [[float(v) for v in point.split(",")] for point in raw.split(";", 100)] if raw else None
+        except ValueError as exc:
+            raise LibraryError("region_invalid", 400, "Select an area of the page.") from exc
+        shape = clean_shape(shape)
+        return clean_region(shape_bounds(shape) if shape else rect), size, shape
+
+    async def page_regions(request: Request) -> Response:
+        regions = await run_in_threadpool(s.visuals.regions, request.path_params["document_id"], request.path_params["page"])
+        return JSONResponse({"regions": regions})
+
+    async def page_region(request: Request) -> Response:
+        rect, size, shape = region_query(request)
+        view = await run_in_threadpool(s.visuals.region, request.path_params["document_id"], request.path_params["page"], rect, size,
+                                       False, shape)
+        return JSONResponse({key: view[key] for key in ("rect", "shape", "image", "width", "height", "text", "caption")})
+
+    async def page_crop(request: Request) -> Response:
+        rect, size, shape = region_query(request)
+        data = await run_in_threadpool(s.visuals.png, request.path_params["document_id"], request.path_params["page"], rect, size,
+                                       shape)
+        return Response(data, media_type="image/png", headers={"Cache-Control": "private, max-age=600",
+                                                             "Content-Disposition": "inline"})
+
+    async def note_image(request: Request) -> Response:
+        data = await run_in_threadpool(s.notes.image, request.path_params["note_id"])
+        return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=600"})
+
+    async def vision_status(_request: Request) -> Response:
+        # What is already known; nothing is loaded or tested by asking.
+        settings = await run_in_threadpool(s.settings.get)
+        installed = await run_in_threadpool(s.ollama.list_models)
+        chat = pick_chat_model(installed, settings.chat_model)
+        order = vision_candidates(installed, chat, settings.vision_model)
+        by_name = {m.name: m for m in installed}
+        version = await run_in_threadpool(s.ollama.version)
+        checks = {name: await run_in_threadpool(s.chat.vision_checks.known, by_name[name], version)
+                  for name in vision_candidates(installed, chat, None)}
+        expected = next((name for name in order if checks.get(name) is not False), None)
+        return JSONResponse({"models": [{"name": name, "reads_images": ok} for name, ok in checks.items()],
+                             "model": expected, "chosen": settings.vision_model})
+
+    async def vision_recheck(_request: Request) -> Response:
+        await run_in_threadpool(s.chat.vision_checks.forget)
+        return Response(status_code=204)
+
+    async def notes_create(request: Request) -> Response:
+        body = await read_json(request)
+        figure = None
+        if body.get("kind") == "figure":
+            rects = body.get("rects")
+            if not valid_document_id(body.get("document_id")) or not isinstance(rects, list) or len(rects) != 1:
+                raise LibraryError("region_invalid", 400, "Select one area of the page.")
+            view = await run_in_threadpool(lambda: s.visuals.region(body["document_id"], body.get("page"), rects[0], MODEL_SIDE, True,
+                                                                    body.get("shape")))
+            figure = {"rect": view["rect"], "shape": view["shape"], "caption": view["caption"], "thumbnail": base64.b64decode(view["thumbnail"]),
+                      "width": view["thumbnail_size"][0], "height": view["thumbnail_size"][1]}
+        return JSONResponse(await run_in_threadpool(s.notes.create, body, figure), status_code=201)
+
+    async def note_patch(request: Request) -> Response:
+        body = await read_json(request)
+        return JSONResponse(await run_in_threadpool(s.notes.update, request.path_params["note_id"], body))
+
+    async def note_delete(request: Request) -> Response:
+        await run_in_threadpool(s.notes.delete, request.path_params["note_id"])
+        return Response(status_code=204)
+
+    async def notes_export(request: Request) -> Response:
+        document_id = request.query_params.get("document_id")
+        if document_id is not None and not valid_document_id(document_id):
+            return error("document_not_found", 404)
+        title, text = await run_in_threadpool(s.notes.export_markdown, document_id)
+        return _download(text, "text/markdown; charset=utf-8", title, "md")
+
+    # -- memory ---------------------------------------------------------
+    async def memory_list(_request: Request) -> Response:
+        settings = await run_in_threadpool(s.settings.get)
+        return JSONResponse({"enabled": settings.memory_enabled, "items": await run_in_threadpool(s.memory.list)})
+
+    async def memory_add(request: Request) -> Response:
+        body = await read_json(request)
+        return JSONResponse(await run_in_threadpool(s.memory.add, body.get("text"), body.get("source")), status_code=201)
+
+    async def memory_clear(_request: Request) -> Response:
+        await run_in_threadpool(s.memory.clear)
+        return Response(status_code=204)
+
+    async def memory_patch(request: Request) -> Response:
+        body = await read_json(request)
+        return JSONResponse(await run_in_threadpool(s.memory.update, request.path_params["memory_id"], body))
+
+    async def memory_delete(request: Request) -> Response:
+        await run_in_threadpool(s.memory.delete, request.path_params["memory_id"])
+        return Response(status_code=204)
+
+    async def memory_export(_request: Request) -> Response:
+        return _download(await run_in_threadpool(s.memory.export_markdown), "text/markdown; charset=utf-8", "MEMORY", "md")
+
+    # -- search ---------------------------------------------------------
+    async def search(request: Request) -> Response:
+        query = request.query_params.get("q", "")
+        scope = request.query_params.get("scope", "all")
+        if scope not in {"all", "passages", "documents", "conversations", "notes"}:
+            return error("scope_invalid", 400)
+        return JSONResponse(await run_in_threadpool(s.search.run, query, scope))
+
+    # -- document tools -------------------------------------------------
+    async def overview_get(request: Request) -> Response:
+        # No overview yet is a normal state, not an error: {"overview": null}.
+        return JSONResponse({"overview": await run_in_threadpool(s.studio.find_overview, request.path_params["document_id"])})
+
+    async def overview_create(request: Request) -> Response:
+        return await streamed(s.studio.overview(request.path_params["document_id"]))
+
+    async def decks_list(_request: Request) -> Response:
+        return JSONResponse({"decks": await run_in_threadpool(s.studio.decks),
+                             "due": await run_in_threadpool(s.studio.due_count)})
+
+    async def study_activity(request: Request) -> Response:
+        try:
+            offset = int(request.query_params.get("tz", "0"))
+        except ValueError:
+            offset = 0
+        return JSONResponse(await run_in_threadpool(lambda: s.studio.activity(utc_offset_minutes=offset)))
+
+    async def decks_create(request: Request) -> Response:
+        body = await read_json(request)
+        return await streamed(s.studio.create_deck(body.get("document_ids", []), body.get("note_ids"), body.get("title"),
+                                                   body.get("count", 12)))
+
+    async def card_create(request: Request) -> Response:
+        body = await read_json(request)
+        figure = None
+        if body.get("visual"):
+            rects = body.get("rects")
+            if not valid_document_id(body.get("document_id")) or not isinstance(rects, list) or len(rects) != 1:
+                raise LibraryError("region_invalid", 400, "Select one area of the page.")
+            view = await run_in_threadpool(lambda: s.visuals.region(body["document_id"], body.get("page"), rects[0], MODEL_SIDE, True,
+                                                                    body.get("shape")))
+            figure = {"rect": view["rect"], "shape": view["shape"], "caption": view["caption"]}
+        return JSONResponse(await run_in_threadpool(s.studio.add_card, body, figure), status_code=201)
+
+    async def deck_get(request: Request) -> Response:
+        return JSONResponse(await run_in_threadpool(s.studio.deck, request.path_params["deck_id"]))
+
+    async def deck_patch(request: Request) -> Response:
+        body = await read_json(request)
+        return JSONResponse(await run_in_threadpool(s.studio.rename_deck, request.path_params["deck_id"], body.get("title")))
+
+    async def deck_delete(request: Request) -> Response:
+        await run_in_threadpool(s.studio.delete_deck, request.path_params["deck_id"])
+        return Response(status_code=204)
+
+    async def card_patch(request: Request) -> Response:
+        body = await read_json(request)
+        return JSONResponse(await run_in_threadpool(s.studio.edit_card, request.path_params["deck_id"],
+                                                    request.path_params["card_id"], body))
+
+    async def card_delete(request: Request) -> Response:
+        await run_in_threadpool(s.studio.delete_card, request.path_params["deck_id"], request.path_params["card_id"])
+        return Response(status_code=204)
+
+    async def card_review(request: Request) -> Response:
+        body = await read_json(request)
+        return JSONResponse(await run_in_threadpool(s.studio.review, request.path_params["deck_id"],
+                                                    request.path_params["card_id"], body.get("grade")))
+
+    async def comparisons_list(_request: Request) -> Response:
+        return JSONResponse({"comparisons": await run_in_threadpool(s.studio.comparisons)})
+
+    async def comparisons_create(request: Request) -> Response:
+        body = await read_json(request)
+        return JSONResponse(await run_in_threadpool(s.studio.create_comparison, body.get("document_ids"), body.get("fields"),
+                                                    body.get("title")), status_code=201)
+
+    async def comparison_get(request: Request) -> Response:
+        return JSONResponse(await run_in_threadpool(s.studio.comparison, request.path_params["comparison_id"]))
+
+    async def comparison_patch(request: Request) -> Response:
+        body = await read_json(request)
+        return JSONResponse(await run_in_threadpool(s.studio.update_comparison, request.path_params["comparison_id"], body))
+
+    async def comparison_cell(request: Request) -> Response:
+        body = await read_json(request)
+        return JSONResponse(await run_in_threadpool(s.studio.set_cell, request.path_params["comparison_id"],
+                                                    body.get("document_id"), body.get("field"), body.get("value")))
+
+    async def comparison_delete(request: Request) -> Response:
+        await s.studio.jobs.cancel(request.path_params["comparison_id"])
+        await run_in_threadpool(s.studio.delete_comparison, request.path_params["comparison_id"])
+        return Response(status_code=204)
+
+    async def comparison_run(request: Request) -> Response:
+        body = await read_json(request)
+        only = body.get("cell")
+        if only is not None and not (isinstance(only, dict) and valid_document_id(only.get("document_id"))
+                                     and isinstance(only.get("field"), str)):
+            return error("cell_invalid", 400)
+        comparison_id = request.path_params["comparison_id"]
+        if body.get("background"):
+            job = await s.studio.jobs.start(comparison_id, bool(body.get("refresh")), only, bool(body.get("thorough")),
+                                            body.get("replace_edited") is True)
+            return JSONResponse(job, status_code=202)
+        return await streamed(s.studio.run_comparison(comparison_id, bool(body.get("refresh")), only, bool(body.get("thorough")),
+                                                      body.get("replace_edited") is True))
+
+    async def comparison_cancel(request: Request) -> Response:
+        comparison_id = request.path_params["comparison_id"]
+        await run_in_threadpool(s.studio.comparison, comparison_id)  # 404 for an unknown table
+        return JSONResponse({"job": await s.studio.jobs.cancel(comparison_id)})
+
+    async def jobs_list(_request: Request) -> Response:
+        return JSONResponse({"jobs": await run_in_threadpool(s.studio.jobs.active)})
+
+    async def comparison_export(request: Request) -> Response:
+        kind = request.query_params.get("format", "csv")
+        if kind not in {"csv", "md"}:
+            return error("format_invalid", 400)
+        title, media, text = await run_in_threadpool(s.studio.export_comparison, request.path_params["comparison_id"], kind)
+        return _download(text, media, title, kind)
+
     # -- conversations --------------------------------------------------
-    async def conversations_list(_request: Request) -> Response:
-        return JSONResponse({"conversations": await run_in_threadpool(s.chat.list)})
+    async def conversations_list(request: Request) -> Response:
+        document_id = request.query_params.get("document_id")
+        if document_id is not None and not valid_document_id(document_id):
+            return error("document_not_found", 404)
+        return JSONResponse({"conversations": await run_in_threadpool(s.chat.list, document_id)})
+
+    async def conversation_export(request: Request) -> Response:
+        title, text = await run_in_threadpool(s.chat.export_markdown, request.path_params["conversation_id"])
+        return Response(text, media_type="text/markdown; charset=utf-8", headers={
+            "Content-Disposition": "attachment; filename*=UTF-8''" + _quote(_filename(title) + ".md")})
 
     async def conversations_create(request: Request) -> Response:
         body = await read_json(request)
@@ -233,6 +535,13 @@ def build_routes(services: Services) -> list[Route]:
         body = await read_json(request)
         return JSONResponse(await run_in_threadpool(s.chat.rename, request.path_params["conversation_id"], body.get("title")))
 
+    async def conversation_title(request: Request) -> Response:
+        conversation_id = request.path_params["conversation_id"]
+        title = await s.chat.retitle(conversation_id)
+        if title is None:
+            return error("title_unavailable", 422, "There is no answered question to name this conversation from yet.")
+        return JSONResponse(await run_in_threadpool(s.chat.get, conversation_id))
+
     async def conversation_delete(request: Request) -> Response:
         await run_in_threadpool(s.chat.delete, request.path_params["conversation_id"])
         return Response(status_code=204)
@@ -242,8 +551,9 @@ def build_routes(services: Services) -> list[Route]:
         return JSONResponse(await run_in_threadpool(s.chat.set_documents, request.path_params["conversation_id"],
                                                     body.get("document_ids")))
 
-    async def _stream_answer(conversation_id: str, question: str) -> Response:
-        events = s.chat.answer(conversation_id, question)
+    async def _stream_answer(conversation_id: str, question: str, quote: Any = None, choice: Any = None,
+                             replace: Any = None) -> Response:
+        events = s.chat.answer(conversation_id, question, quote, choice, replace)
         first = await events.__anext__()  # validation errors surface here as JSON, before streaming starts
 
         async def chained() -> Any:
@@ -255,12 +565,23 @@ def build_routes(services: Services) -> list[Route]:
 
     async def message_create(request: Request) -> Response:
         body = await read_json(request)
-        return await _stream_answer(request.path_params["conversation_id"], body.get("content"))
+        return await _stream_answer(request.path_params["conversation_id"], body.get("content"), body.get("quote"),
+                                    body.get("thinking"))
 
     async def message_retry(request: Request) -> Response:
         conversation_id = request.path_params["conversation_id"]
-        question = await run_in_threadpool(s.chat.prepare_retry, conversation_id)
-        return await _stream_answer(conversation_id, question)
+
+        plan = await run_in_threadpool(s.chat.plan_retry, conversation_id)
+        return await _stream_answer(conversation_id, plan.question, plan.quote, replace=plan)
+
+    async def message_edit(request: Request) -> Response:
+        conversation_id = request.path_params["conversation_id"]
+        body = await read_json(request)
+        content = body.get("content")
+        if not isinstance(content, str) or not content.strip():
+            return error("question_empty", 400, "Type a question first.")
+        plan = await run_in_threadpool(s.chat.plan_edit, conversation_id, request.path_params["message_id"])
+        return await _stream_answer(conversation_id, content, plan.quote, replace=plan)
 
     doc = "/api/documents/{document_id:str}"
     conv = "/api/conversations/{conversation_id:str}"
@@ -279,14 +600,59 @@ def build_routes(services: Services) -> list[Route]:
         (doc + "/cancel", document_cancel, ["POST"]),
         (doc + "/file", document_file, ["GET"]),
         (doc + "/pages/{page:int}/text", document_page_text, ["GET"]),
+        (doc + "/outline", document_outline, ["GET"]),
+        (doc + "/cover", document_cover, ["GET"]),
         ("/api/conversations", conversations_list, ["GET"]),
         ("/api/conversations", conversations_create, ["POST"]),
         (conv, conversation_get, ["GET"]),
         (conv, conversation_patch, ["PATCH"]),
         (conv, conversation_delete, ["DELETE"]),
         (conv + "/documents", conversation_documents, ["PUT"]),
+        (conv + "/title", conversation_title, ["POST"]),
         (conv + "/messages", message_create, ["POST"]),
         (conv + "/retry", message_retry, ["POST"]),
+        (conv + "/messages/{message_id:str}/edit", message_edit, ["POST"]),
+        (conv + "/export", conversation_export, ["GET"]),
+        ("/api/notes", notes_list, ["GET"]),
+        ("/api/notes", notes_create, ["POST"]),
+        ("/api/notes/export", notes_export, ["GET"]),
+        ("/api/notes/{note_id:str}", note_patch, ["PATCH"]),
+        ("/api/notes/{note_id:str}", note_delete, ["DELETE"]),
+        ("/api/notes/{note_id:str}/image", note_image, ["GET"]),
+        (doc + "/pages/{page:int}/regions", page_regions, ["GET"]),
+        (doc + "/pages/{page:int}/region", page_region, ["GET"]),
+        (doc + "/pages/{page:int}/crop", page_crop, ["GET"]),
+        ("/api/vision", vision_status, ["GET"]),
+        ("/api/vision/recheck", vision_recheck, ["POST"]),
+        ("/api/search", search, ["GET"]),
+        ("/api/memory", memory_list, ["GET"]),
+        ("/api/memory", memory_add, ["POST"]),
+        ("/api/memory", memory_clear, ["DELETE"]),
+        ("/api/memory/export", memory_export, ["GET"]),
+        ("/api/memory/{memory_id:str}", memory_patch, ["PATCH"]),
+        ("/api/memory/{memory_id:str}", memory_delete, ["DELETE"]),
+        (doc + "/overview", overview_get, ["GET"]),
+        (doc + "/overview", overview_create, ["POST"]),
+        ("/api/decks", decks_list, ["GET"]),
+        ("/api/study/activity", study_activity, ["GET"]),
+        ("/api/decks", decks_create, ["POST"]),
+        ("/api/cards", card_create, ["POST"]),
+        ("/api/decks/{deck_id:str}", deck_get, ["GET"]),
+        ("/api/decks/{deck_id:str}", deck_patch, ["PATCH"]),
+        ("/api/decks/{deck_id:str}", deck_delete, ["DELETE"]),
+        ("/api/decks/{deck_id:str}/cards/{card_id:str}", card_patch, ["PATCH"]),
+        ("/api/decks/{deck_id:str}/cards/{card_id:str}", card_delete, ["DELETE"]),
+        ("/api/decks/{deck_id:str}/cards/{card_id:str}/review", card_review, ["POST"]),
+        ("/api/comparisons", comparisons_list, ["GET"]),
+        ("/api/comparisons", comparisons_create, ["POST"]),
+        ("/api/comparisons/{comparison_id:str}", comparison_get, ["GET"]),
+        ("/api/comparisons/{comparison_id:str}", comparison_patch, ["PATCH"]),
+        ("/api/comparisons/{comparison_id:str}", comparison_delete, ["DELETE"]),
+        ("/api/comparisons/{comparison_id:str}/run", comparison_run, ["POST"]),
+        ("/api/comparisons/{comparison_id:str}/cancel", comparison_cancel, ["POST"]),
+        ("/api/jobs", jobs_list, ["GET"]),
+        ("/api/comparisons/{comparison_id:str}/cells", comparison_cell, ["PUT"]),
+        ("/api/comparisons/{comparison_id:str}/export", comparison_export, ["GET"]),
     ]
     # Starlette matches the first route for a path; group methods per path.
     grouped: dict[str, dict[str, Any]] = {}
@@ -303,6 +669,16 @@ def build_routes(services: Services) -> list[Route]:
             return await handler(request)
         routes.append(Route(path, dispatch, methods=sorted(set(handlers) | ({"HEAD"} if "GET" in handlers else set()))))
     return routes
+
+
+def _download(text: str, media: str, title: str, extension: str) -> Response:
+    return Response(text, media_type=media, headers={
+        "Content-Disposition": "attachment; filename*=UTF-8''" + _quote(f"{_filename(title)}.{extension}")})
+
+
+def _filename(title: str) -> str:
+    clean = "".join(c if c.isalnum() or c in " -_" else " " for c in title)
+    return "-".join(clean.split())[:80] or "export"
 
 
 def _quote(name: str) -> str:

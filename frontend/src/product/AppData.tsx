@@ -1,6 +1,8 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { api } from "./api/client";
-import type { AppStatus, ConversationSummary, LibraryDocument } from "./api/types";
+import type { AppStatus, ComparisonJob, ConversationSummary, LibraryDocument } from "./api/types";
+import { onTitle } from "./chat/streams";
+import { documentsPresent, reconcileEvidence } from "./collect/availability";
 import { errorText } from "./format";
 
 export interface Toast {
@@ -30,6 +32,11 @@ interface AppDataValue {
   toasts: Toast[];
   notify: (text: string, tone?: Toast["tone"]) => void;
   dismiss: (id: number) => void;
+  studyDue: number;
+  refreshStudy: () => Promise<void>;
+  /** Comparison tables being filled or waiting their turn. */
+  jobs: ComparisonJob[];
+  refreshJobs: () => Promise<void>;
 }
 
 const AppDataContext = createContext<AppDataValue | null>(null);
@@ -50,6 +57,9 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   const [conversationsLoaded, setConversationsLoaded] = useState(false);
   const [uploads, setUploads] = useState<Upload[]>([]);
   const [toasts, setToasts] = useState<Toast[]>([]);
+  const [studyDue, setStudyDue] = useState(0);
+  const [jobs, setJobs] = useState<ComparisonJob[]>([]);
+  const watched = useRef(new Map<string, string>());
   const toastId = useRef(0);
   const documentsInFlight = useRef<Promise<void> | null>(null);
   const statusInFlight = useRef<Promise<AppStatus | null> | null>(null);
@@ -95,14 +105,65 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     }
   }, []);
 
+  const refreshStudy = useCallback(async () => {
+    try {
+      setStudyDue((await api.decks()).due);
+    } catch {
+      // The badge keeps its last value.
+    }
+  }, []);
+
+  const refreshJobs = useCallback(async () => {
+    let next: ComparisonJob[];
+    try { next = await api.jobs(); } catch { return; }
+    const ids = new Set(next.map((job) => job.comparison_id));
+    // A table that stopped while the reader was elsewhere is reported once, with how it ended.
+    for (const [id, title] of watched.current) {
+      if (ids.has(id)) continue;
+      watched.current.delete(id);
+      if (window.location.pathname === `/compare/${id}`) continue;
+      api.comparison(id).then((table) => {
+        if (table.job?.status === "completed") notify(`“${title}” is filled. It is in Compare.`);
+        else if (table.job?.status === "failed") notify(`“${title}” stopped: ${table.job.error?.message ?? "it could not be filled."}`, "error");
+      }).catch(() => undefined);
+    }
+    for (const job of next) watched.current.set(job.comparison_id, job.title ?? "Comparison");
+    setJobs((current) => (JSON.stringify(current) === JSON.stringify(next) ? current : next));
+  }, [notify]);
+
   useEffect(() => {
     void refreshStatus();
     void refreshDocuments();
     void refreshConversations();
-    const onFocus = () => { void refreshStatus(); void refreshDocuments(); };
+    void refreshStudy();
+    void refreshJobs();
+    const onFocus = () => { void refreshStatus(); void refreshDocuments(); void refreshStudy(); void refreshJobs(); };
     window.addEventListener("focus", onFocus);
     return () => window.removeEventListener("focus", onFocus);
-  }, [refreshConversations, refreshDocuments, refreshStatus]);
+  }, [refreshConversations, refreshDocuments, refreshStatus, refreshStudy, refreshJobs]);
+
+  // Collected and unsent evidence follows the library: what a removed document left behind is dropped.
+  useEffect(() => {
+    if (!documentsLoaded) return;
+    const library = new Set(documents.map((doc) => doc.id));
+    documentsPresent(library);
+    void reconcileEvidence(library, (count) => {
+      if (count) notify(`Removed ${count} collected ${count === 1 ? "selection" : "selections"}: the document is no longer in the library.`);
+    });
+  }, [documents, documentsLoaded, notify]);
+
+  // Asked only while a table is being filled; an idle application stays quiet.
+  const filling = jobs.length > 0;
+  useEffect(() => {
+    if (!filling) return undefined;
+    const timer = window.setInterval(() => { if (!document.hidden) void refreshJobs(); }, 2000);
+    return () => window.clearInterval(timer);
+  }, [filling, refreshJobs]);
+
+  // A conversation named after its first answer: show the title at once, without another request.
+  useEffect(() => onTitle((id, title) => {
+    setConversations((current) => current.map((item) => (item.id === id ? { ...item, title, title_source: "model" } : item)));
+  }), []);
 
   // Poll documents only while one is being prepared.
   const polling = active(documents) || uploads.length > 0;
@@ -149,9 +210,10 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<AppDataValue>(() => ({
     status, statusError, refreshStatus, documents, documentsLoaded, refreshDocuments,
-    conversations, conversationsLoaded, refreshConversations, uploads, uploadFiles, toasts, notify, dismiss,
+    conversations, conversationsLoaded, refreshConversations, uploads, uploadFiles, toasts, notify, dismiss, studyDue, refreshStudy,
+    jobs, refreshJobs,
   }), [status, statusError, refreshStatus, documents, documentsLoaded, refreshDocuments, conversations,
-    conversationsLoaded, refreshConversations, uploads, uploadFiles, toasts, notify, dismiss]);
+    conversationsLoaded, refreshConversations, uploads, uploadFiles, toasts, notify, dismiss, studyDue, refreshStudy, jobs, refreshJobs]);
 
   return <AppDataContext.Provider value={value}>{children}</AppDataContext.Provider>;
 }

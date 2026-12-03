@@ -6,12 +6,15 @@ import { selectPlaywrightBrowser } from "./e2e/browser-selection";
 // stand-in (tests/support/fake_ollama.py). Real-model acceptance is separate:
 // scripts/product_acceptance.py.
 const root = fileURLToPath(new URL("..", import.meta.url));
-const python = process.env.PYTHON ?? (process.platform === "win32" ? `${root}.venv\\Scripts\\python.exe` : `${root}.venv/bin/python`);
+const python = process.env.PYTHON ?? (process.platform === "win32" ? `${root}rag-env\\Scripts\\python.exe` : `${root}rag-env/bin/python`);
 const run = `${root}.local-temp/e2e-product-${process.pid}`;
 const browser = selectPlaywrightBrowser(process.env.E2E_BROWSER, process.platform, process.env.E2E_BROWSER_EXECUTABLE_PATH);
 
 export default defineConfig({
   testDir: "./e2e/product",
+  // docs/product/BUG-HUNT.md's diagnostic: kept as evidence, written to pass while the defects exist.
+  // Run it deliberately with BUG_HUNT_PROBE=1; the regressions are in workspace-regressions.spec.ts.
+  testIgnore: process.env.BUG_HUNT_PROBE ? [] : ["**/bug-hunt-probe.spec.ts"],
   fullyParallel: false,
   workers: 1,
   retries: 0,
@@ -29,7 +32,7 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: `"${python}" -m tests.support.fake_ollama --port 11595 --token-delay 0.02`,
+      command: `"${python}" -m tests.support.fake_ollama --port 11595 --token-delay 0.02 --vision --thinking`,
       cwd: root,
       url: "http://127.0.0.1:11595/api/version",
       reuseExistingServer: false,
@@ -46,6 +49,8 @@ export default defineConfig({
         RAG_PDF_LIBRARY_DIR: `${run}/library`,
         RAG_PDF_STATE_DIR: `${run}/state`,
         RAG_PDF_TEMP_DIR: `${run}/tmp`,
+        // The optional research embedders depend on this machine's environment: the journeys use the fake Ollama only.
+        RAG_PDF_RESEARCH_PYTHON: "off",
       },
     },
   ],

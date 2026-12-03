@@ -12,6 +12,8 @@ import threading
 import time
 from typing import Any
 
+from backend.config.paths import resolve_stable
+
 
 MAX_EVENTS_PER_THREAD = 64
 MAX_THREADS = 8
@@ -85,7 +87,7 @@ class ArtifactPublishTrace:
     @staticmethod
     def _is_within(path: Path, root: Path) -> bool:
         try:
-            path.resolve(strict=False).relative_to(root.resolve(strict=False))
+            resolve_stable(path).relative_to(resolve_stable(root))
             return True
         except (OSError, ValueError):
             return False
@@ -227,8 +229,8 @@ class ArtifactPublishTrace:
         if not self._is_within(root, test_root):
             return {"status": "not_inspected_root_outside_test_temp"}
         try:
-            resolved_root = root.resolve(strict=False)
-            resolved_test_root = test_root.resolve(strict=False)
+            resolved_root = resolve_stable(root)
+            resolved_test_root = resolve_stable(test_root)
             relative_root = resolved_root.relative_to(resolved_test_root)
         except (OSError, ValueError):
             return {"status": "not_inspected_root_containment_unverified"}

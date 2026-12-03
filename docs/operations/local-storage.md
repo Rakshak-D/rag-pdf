@@ -31,9 +31,9 @@ The application never reads or writes the research locations, and the research w
 
 ```powershell
 . .\scripts\project-env.ps1      # optional: project-local caches in the current shell
-python -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt
-.venv\Scripts\python scripts\start_local_app.py
+python -m venv rag-env
+rag-env\Scripts\python -m pip install -r requirements.txt
+rag-env\Scripts\python scripts\start_local_app.py
 ```
 
 `.local-recovery/` holds owner-requested recovery checkpoints. It is git-ignored and must never be modified by the application or committed.
