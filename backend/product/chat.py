@@ -55,6 +55,21 @@ GENERAL_SYSTEM = (
     "If the user asks about a specific document, tell them they can attach a PDF to the conversation."
 )
 
+RECAP_SYSTEM = (
+    "Summarize only what the user and assistant actually discussed in the preceding conversation. "
+    "Identify prior conclusions and open questions if present. Use no outside knowledge, add no new facts, "
+    "and do not copy old citation markers. Keep the recap brief."
+)
+_RECAP_REQUEST = re.compile(
+    r"\b(?:recap|brief|summari[sz]e|summary|remind)\b.*\b(?:our (?:chat|conversation|discussion)|"
+    r"(?:this|the) (?:chat|conversation|discussion)|what (?:we|you and I) (?:spoke|talked|discussed|covered|said))\b"
+    r"|\bwhat (?:did we|have we) (?:talk(?:ed)? about|speak about|discuss(?:ed)?|cover(?:ed)?)\b", re.IGNORECASE,
+)
+_EVIDENCE_FOLLOWUP = re.compile(
+    r"\b(?:that|the previous|the earlier|the above|the same)\s+"
+    r"(?P<kind>image|picture|figure|diagram|chart|plot|passage|excerpt|paragraph|quote)\b", re.IGNORECASE,
+)
+
 # Wording chosen by measurement with gemma4:e2b (docs/product/OVERHAUL-REPORT.md, "Answer faithfulness"):
 # inviting the model to "draw conclusions" made it attribute a fact to the wrong rock sample in 3 of 4
 # runs; this wording was faithful in 5 of 5 runs and cited both documents in each comparison tried.
@@ -98,15 +113,19 @@ SIMILAR_NEEDS_SEARCH = ("Finding similar pictures needs picture search, which is
 
 def _figure_entry(number: int, item: dict[str, Any], observation: str | None) -> str:
     lines = [f"[{number}] Figure on page {item['page']} of “{item['document_title']}”."]
-    lines.append(f"Caption: {item['caption']}" if item["caption"] else "It has no caption.")
+    if item["caption"] and (not item.get("shared_caption") or item.get("caption_scoped")):
+        lines.append(f"Caption: {item['caption']}")
     lines.append(f"Seen in the picture by a vision model: {observation}" if observation
-                 else "The picture was not examined; only its caption and place are known.")
+                 else "The picture was not examined; use only any supplied caption and page.")
     return "\n".join(lines)
 
 
 def _figure_source(number: int, item: dict[str, Any], observation: str | None) -> dict[str, Any]:
+    caption = item["caption"]
+    if item.get("shared_caption") and not item.get("caption_scoped"):
+        caption = observation or ""
     source = {"n": number, "kind": "figure", "auto": True, "viewed": observation is not None, "document_id": item["document_id"],
-              "document_title": item["document_title"], "page": item["page"], "text": item["caption"] or f"Figure on page {item['page']}",
+              "document_title": item["document_title"], "page": item["page"], "text": caption or f"Figure on page {item['page']}",
               "rects": [item["rect"]], "cited": False,
               # How it was found: from its pixels, or only from the words describing it.
               "found_by": "pixels" if item.get("pixels") is not None else "caption"}
@@ -813,6 +832,33 @@ class ChatService:
             history.pop(0)
         return history
 
+    def _previous_selection(self, conversation_id: str, before_seq: int, question: str,
+                            documents: list[dict[str, Any]]) -> dict[str, Any] | None:
+        match = _EVIDENCE_FOLLOWUP.search(question)
+        if not match or _RECAP_REQUEST.search(question) or re.match(r"\s*(?:no\.?\s*)?\d", question[match.end():], re.IGNORECASE):
+            return None
+        want_picture = match["kind"].lower() in {"image", "picture", "figure", "diagram", "chart", "plot"}
+        with self._db.connect() as conn:
+            previous = conn.execute(
+                "SELECT role, quote, sources FROM messages WHERE conversation_id=? AND seq<? "
+                "AND status='complete' ORDER BY seq DESC LIMIT 2", (conversation_id, before_seq)
+            ).fetchall()
+        allowed = {doc["id"] for doc in documents}
+        for row in reversed(previous):
+            if row["role"] == "user":
+                quote = loads(row["quote"], None)
+                items = quote.get("items", [quote]) if quote else []
+            else:
+                items = [source for source in loads(row["sources"], []) if not source.get("extra")
+                         and (source.get("cited") or want_picture and source.get("kind") == "figure")]
+            matching = [item for item in items if item["document_id"] in allowed and is_figure(item) == want_picture
+                        and item.get("rects")]
+            if len(matching) == 1:
+                return clean_selection(matching[0])
+            if matching:
+                return None
+        return None
+
     def _insert_message(self, conn: Any, conversation_id: str, role: str, content: str, status: str, **fields: Any) -> str:
         message_id = secrets.token_hex(10)
         seq = conn.execute("SELECT COALESCE(MAX(seq), 0) + 1 FROM messages WHERE conversation_id = ?", (conversation_id,)).fetchone()[0]
@@ -976,6 +1022,8 @@ class ChatService:
         selected = clean_quote(quote)
         settings = await run_in_threadpool(self._settings.get)
         documents = await run_in_threadpool(self.documents, conversation_id)
+        if selected is None:
+            selected = await run_in_threadpool(self._previous_selection, conversation_id, before, question, documents)
         missing = [value for value in selection_documents(selected) if value not in {doc["id"] for doc in documents}]
         attached = [doc["id"] for doc in documents] + missing
         if missing and len(attached) > MAX_ATTACHED_DOCUMENTS:
@@ -1247,11 +1295,16 @@ class ChatService:
                        views: list[dict[str, Any] | None] | None = None,
                        chosen_thinking: str = "off") -> AsyncIterator[dict[str, Any]]:
         mode = "documents" if documents else "general"
+        recap = quote is None and bool(_RECAP_REQUEST.search(question))
+        if recap:
+            mode = "general"
         collection = quote["items"] if quote is not None and quote.get("kind") == "set" else None
         pictures = view is not None or any(item is not None for item in views or [])
         reasoning, thought_ms = "", None
         thought_from: float | None = None
         notices: list[dict[str, Any]] = []
+        if recap:
+            notices.append({"code": "conversation_recap"})
         sources: list[dict[str, Any]] = []
         mixed_ids: list[str] | None = None
         content = ""
@@ -1259,6 +1312,26 @@ class ChatService:
         model: str | None = None
         supporting: list[dict[str, Any]] = []
         try:
+            if quote is None and documents and self._figures is not None and not recap and figures.wants_overview(question):
+                yield {"type": "status", "stage": "finding_figures"}
+                rows = await run_in_threadpool(self._figures.candidates, documents)
+                selected_figures = figures.overview(rows, documents)
+                sources = [_figure_source(n, item, None) for n, item in enumerate(selected_figures, 1)]
+                for source in sources:
+                    source.pop("found_by", None)
+                for doc in documents:
+                    scanned, pages = await run_in_threadpool(self._figures.coverage, doc["id"])
+                    if 0 < scanned < pages:
+                        notices.append({"code": "figures_partial_scan", "document_id": doc["id"],
+                                        "document_title": doc["title"], "count": scanned})
+                answer = ("Here are representative figures from the scanned pages. Open any figure to view it in context."
+                          if sources else "No figures were found on the scanned pages of the attached documents.")
+                message = await run_in_threadpool(lambda: self._finish(
+                    assistant_id, conversation_id, content=answer, status="complete", mode=mode,
+                    model=None, sources=sources, notices=notices))
+                finished = True
+                yield {"type": "done", "message": message}
+                return
             if view is not None and quote is not None and self._pictures is not None and figures.wants_similar(question):
                 message = await run_in_threadpool(self._similar_answer, assistant_id, conversation_id, quote, view, documents)
                 finished = True
@@ -1291,6 +1364,39 @@ class ChatService:
                 # Only what the user collected, numbered in the order chosen: no library search is added.
                 titles = {doc["id"]: doc["title"] for doc in documents}
                 kinds = [item is not None for item in views or []]
+                if any(kinds) and not all(kinds) and evidence.wants_separate_summary(question):
+                    sources, _, _ = evidence.build(question, collection, views or [], titles)
+                    yield {"type": "start", "message_id": assistant_id, "mode": mode, "model": model, "sources": sources,
+                           "notices": notices, "thinking": False}
+                    answer = []
+                    for number, (source, supplied) in enumerate(zip(sources, views or []), 1):
+                        if supplied is None:
+                            text_excerpt = normalize_citations(source["text"], 0)[0]
+                            excerpt = text_excerpt[:500] + ("…" if len(text_excerpt) > 500 else "")
+                            source["cited"] = True
+                            answer.append(f"**Selected passage** [{number}]: “{excerpt}”")
+                            continue
+                        yield {"type": "status", "stage": "examining_figures", "model": model,
+                               "step": sum(kinds[:number]), "steps": sum(kinds)}
+                        reply = await self.complete_json(
+                            model, [{"role": "system", "content": figures.EXAMINE_SYSTEM},
+                                    {"role": "user", "content": figures.examine_prompt(question, "", supplied["text"]),
+                                     "images": [supplied["image"]]}],
+                            None, settings=settings, max_tokens=160, timeout=120, temperature=0.1)
+                        observation = normalize_citations(" ".join(reply.split()), 0)[0]
+                        source.update(viewed=bool(observation), cited=bool(observation),
+                                      text=observation or "Selected region")
+                        if observation:
+                            source["observation"] = observation
+                            answer.append(f"**Picture {sum(kinds[:number])}**: {observation} [{number}]")
+                        else:
+                            answer.append(f"**Picture {sum(kinds[:number])}**: No description was returned.")
+                    message = await run_in_threadpool(lambda: self._finish(
+                        assistant_id, conversation_id, content="\n\n".join(answer), status="complete",
+                        mode=mode, model=model, sources=sources, notices=notices))
+                    finished = True
+                    yield {"type": "done", "message": message}
+                    return
                 if any(kinds) and not all(kinds):
                     mixed_ids = evidence.citation_ids(kinds)
                     notices.append({"code": "mixed_citation_review"})
@@ -1356,6 +1462,14 @@ class ChatService:
                     async for event in self._find_figures(question, searchable, embedder, hits, installed, settings,
                                                           chosen, observations, notices, visual):
                         yield event
+                    if chosen and figures.wants_subject_gallery(question):
+                        sources = [_figure_source(n, item, None) for n, item in enumerate(chosen, 1)]
+                        message = await run_in_threadpool(lambda: self._finish(
+                            assistant_id, conversation_id, content="Open a matching figure to see it in the PDF.",
+                            status="complete", mode=mode, model=None, sources=sources, notices=notices))
+                        finished = True
+                        yield {"type": "done", "message": message}
+                        return
                 elif quote is None and visual is not None and not figures.declines_figures(question):
                     supporting = await run_in_threadpool(self._related_figures, question, searchable, embedder, hits, visual)
                 figure_chars = sum(len(_figure_entry(0, item, observations.get(index))) + 80 for index, item in enumerate(chosen))
@@ -1372,8 +1486,15 @@ class ChatService:
                 messages = [{"role": "system", "content": GROUNDED_SYSTEM + (FIGURE_NOTE if entries else "")}, *history,
                             {"role": "user", "content": prompt}]
             else:
-                system = GENERAL_SYSTEM
-                if settings.memory_enabled and self._memory is not None:
+                system = RECAP_SYSTEM if recap else GENERAL_SYSTEM
+                if recap and not history:
+                    message = await run_in_threadpool(lambda: self._finish(
+                        assistant_id, conversation_id, content="There is no earlier conversation to recap.",
+                        status="complete", mode=mode, model=None, sources=[], notices=notices))
+                    finished = True
+                    yield {"type": "done", "message": message}
+                    return
+                if not recap and settings.memory_enabled and self._memory is not None:
                     # Memory is only ever given to answers that are not grounded in documents.
                     remembered = await run_in_threadpool(self._memory.for_prompt)
                     if remembered:
@@ -1605,6 +1726,8 @@ class ChatService:
         if not chosen:
             notices.append({"code": "no_matching_figure" if ranked else "no_figures_found"})
             return
+        if figures.wants_subject_gallery(question):
+            return
         vision: str | None = None
         try:
             async for found in self.vision_model(installed, settings):
@@ -1625,7 +1748,8 @@ class ChatService:
                                                evidence.IMAGE_SIDE, False, item.get("shape"))
                 reply = await self.complete_json(
                     vision, [{"role": "system", "content": figures.EXAMINE_SYSTEM},
-                             {"role": "user", "content": figures.examine_prompt(question, view["caption"] or item["caption"], view["text"]),
+                             {"role": "user", "content": figures.examine_prompt(
+                                 question, "" if item.get("shared_caption") else view["caption"] or item["caption"], view["text"]),
                               "images": [view["image"]]}],
                     None, settings=settings, max_tokens=220, timeout=150, temperature=0.1)
             except LibraryError:

@@ -418,6 +418,27 @@ def test_a_picture_asked_for_that_does_not_exist_is_said_to_be_missing(harness, 
     assert "No picture in the attached documents matches" in harness.fake.answer_requests[-1]["messages"][-1]["content"]
 
 
+@pytest.mark.parametrize("question", ["Give me important images in this PDF",
+                                     "Look through the whole document and find the key illustrations"])
+def test_document_figure_overview_lists_real_regions_without_model_calls(harness, question):
+    document = ready(harness, picture_pdf(*COLOURS))
+    message = last_answer(harness.ask(conversation(harness, document), question))
+    shown = figures_in(message)
+    assert len({source["page"] for source in shown}) >= 2
+    assert all(source["rects"] and not source["viewed"] for source in shown)
+    assert harness.fake.chat_requests == []
+
+
+def test_composite_caption_is_split_only_when_regions_match_the_layout():
+    caption = "Figure 8: Sensor housing (left) and its calibration graph (right)."
+    left = {"document_id": "d", "page": 2, "rect": [0, 0, 80, 80], "caption": caption, "text": caption}
+    right = {**left, "rect": [100, 0, 180, 80]}
+    split = figures.region_captions([right, left])
+    assert split[0]["caption"] == "Its calibration graph"
+    assert split[1]["caption"] == "Sensor housing"
+    assert split[0]["text"] != split[1]["text"]
+
+
 def test_a_requested_picture_is_found_by_pixels_and_examined(harness, calibrated):
     harness.fake.add_multimodal_model(MULTI, DIGEST)
     harness.fake.add_vision_model()
@@ -490,6 +511,17 @@ def test_named_figure_ignores_secondary_matches_with_no_subject_support():
     duplicate = {**primary, "pixels": .69, "score": 1.0}
     assert figures.select([primary, distractor, duplicate], "Show thermal cycling.", asked=True,
                           calibration=calibration) == [primary]
+
+
+def test_subject_gallery_requires_independent_support_for_extra_figures():
+    primary = _candidate(pixels=.83, named=.5, score=1.3, caption="Thermal cycling")
+    distractor = _candidate(page=2, pixels=.79, named=.5, score=1.2, caption="Team meeting")
+    supported = _candidate(page=3, pixels=.78, named=.5, score=1.1, caption_subject=True)
+    question = "Find pictures depicting thermal cycling"
+    assert figures.wants_subject_gallery(question)
+    assert not figures.wants_subject_gallery(question + " and explain each")
+    assert figures.select([primary, distractor, supported], question, asked=True,
+                          calibration=Calibration(.75, .66, .66, .86)) == [primary, supported]
 
 
 def test_different_charts_laid_out_alike_are_kept_but_a_repeated_picture_is_furniture():
