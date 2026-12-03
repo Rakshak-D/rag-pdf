@@ -1,0 +1,29 @@
+{
+  "purpose": "Second held-out set. The first one was seen when the single-audit method failed in the real pipeline; this one was written before the replacement was chosen and run only after it was fixed.",
+  "cases": [
+    {"id": "i01", "title": "Type Certification of the Kestrel K40 Regional Aircraft", "field": "Maximum take-off weight", "value": "23,000 kg", "stated": true, "passage": "The aircraft is certified to leave the ground weighing no more than 23,000 kg."},
+    {"id": "i02", "title": "Type Certification of the Kestrel K40 Regional Aircraft", "field": "Maximum take-off weight", "value": "1,150 kg", "stated": false, "passage": "Each of the two engines weighs 1,150 kg without its nacelle."},
+    {"id": "i03", "title": "Type Certification of the Kestrel K40 Regional Aircraft", "field": "Cruising speed", "value": "510 km/h", "stated": true, "passage": "In normal service it cruises at 510 km/h."},
+    {"id": "i04", "title": "Type Certification of the Kestrel K40 Regional Aircraft", "field": "Fuel", "value": "kerosene prices", "stated": false, "passage": "Airlines told the authority that high kerosene prices had delayed several orders."},
+    {"id": "i05", "title": "Type Certification of the Kestrel K40 Regional Aircraft", "field": "Passenger capacity", "value": "72 seats", "stated": true, "passage": "The cabin is laid out with 72 seats in a two-by-two arrangement."},
+    {"id": "i06", "title": "Type Certification of the Kestrel K40 Regional Aircraft", "field": "Certification date", "value": "9 June 2021", "stated": false, "passage": "The manufacturer had hoped to receive the certificate by 9 June 2021."},
+    {"id": "i07", "title": "The Redstone Copper Mine: Closure Plan Audit", "field": "Ore processed", "value": "38 million tonnes", "stated": true, "passage": "Over its working life the mine put 38 million tonnes of ore through the mill."},
+    {"id": "i08", "title": "The Redstone Copper Mine: Closure Plan Audit", "field": "Depth", "value": "620 metres", "stated": true, "passage": "At closure the open pit reached 620 metres below the original ground level."},
+    {"id": "i09", "title": "The Redstone Copper Mine: Closure Plan Audit", "field": "Depth", "value": "45 metres", "stated": false, "passage": "The tailings pond beside the site is 45 metres deep."},
+    {"id": "i10", "title": "The Redstone Copper Mine: Closure Plan Audit", "field": "Operator", "value": "Calloway Minerals", "stated": true, "passage": "Calloway Minerals ran the mine from the first blast until the final shift."},
+    {"id": "i11", "title": "The Redstone Copper Mine: Closure Plan Audit", "field": "Operator", "value": "Weston Environmental", "stated": false, "passage": "Weston Environmental was hired to sample groundwater around the boundary."},
+    {"id": "i12", "title": "The Redstone Copper Mine: Closure Plan Audit", "field": "Cause of closure", "value": "falling ore grades", "stated": true, "passage": "The board closed the mine because falling ore grades had made it uneconomic."},
+    {"id": "i13", "title": "Evaluation of the Lumen Reading App in Primary Schools", "field": "Number of pupils", "value": "1,926 pupils", "stated": true, "passage": "The evaluation followed 1,926 pupils through the school year."},
+    {"id": "i14", "title": "Evaluation of the Lumen Reading App in Primary Schools", "field": "Number of pupils", "value": "88 pupils", "stated": false, "passage": "Interviews were held with a smaller group of 88 pupils."},
+    {"id": "i15", "title": "Evaluation of the Lumen Reading App in Primary Schools", "field": "Effect on reading scores", "value": "a gain of 3.1 points", "stated": true, "passage": "Pupils who used the app scored 3.1 points higher on the reading test than those who did not, a gain of 3.1 points."},
+    {"id": "i16", "title": "Evaluation of the Lumen Reading App in Primary Schools", "field": "Developer", "value": "the Department for Schools", "stated": false, "passage": "The evaluation was commissioned and paid for by the Department for Schools."},
+    {"id": "i17", "title": "Evaluation of the Lumen Reading App in Primary Schools", "field": "Price per licence", "value": "14 pounds", "stated": true, "passage": "Schools paid 14 pounds for each pupil licence."},
+    {"id": "i18", "title": "Evaluation of the Lumen Reading App in Primary Schools", "field": "Energy use", "value": "the energy of the children", "stated": false, "passage": "Teachers remarked on the energy of the children during the sessions."},
+    {"id": "i19", "title": "Restoration of the 1911 Marlow Theatre Organ", "field": "Number of pipes", "value": "1,404", "stated": true, "passage": "The instrument has 1,404 pipes, all of which were cleaned."},
+    {"id": "i20", "title": "Restoration of the 1911 Marlow Theatre Organ", "field": "Builder", "value": "Pearce and Sons", "stated": true, "passage": "It left the workshop of Pearce and Sons in the spring of 1911."},
+    {"id": "i21", "title": "Restoration of the 1911 Marlow Theatre Organ", "field": "Weight", "value": "2.5 tonnes", "stated": false, "passage": "A crane rated for 2.5 tonnes lifted the larger sections out through the roof."},
+    {"id": "i22", "title": "Restoration of the 1911 Marlow Theatre Organ", "field": "Restoration cost", "value": "240,000 pounds", "stated": false, "passage": "A similar organ in the next county was recently valued at 240,000 pounds."},
+    {"id": "i23", "title": "Restoration of the 1911 Marlow Theatre Organ", "field": "Duration of the work", "value": "fourteen months", "stated": true, "passage": "From removal to the first recital, the work took fourteen months."},
+    {"id": "i24", "title": "Restoration of the 1911 Marlow Theatre Organ", "field": "Wind supply", "value": "an electric blower", "stated": true, "passage": "Wind is now supplied by an electric blower in the basement."}
+  ]
+}

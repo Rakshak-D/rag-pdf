@@ -1,56 +1,101 @@
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Link, Route, Routes, useLocation } from "react-router-dom";
 import { AppDataProvider, useAppData } from "./AppData";
-import { ChatScreen } from "./chat/ChatScreen";
+import { ChatRoute } from "./chat/ChatScreen";
+import { CompareScreen, ComparisonScreen, TableDraft } from "./compare/CompareScreen";
 import { LibraryScreen } from "./library/LibraryScreen";
+import { NotebookScreen } from "./notebook/NotebookScreen";
+import { CommandPalette } from "./search/CommandPalette";
+import { openPalette } from "./search/palette";
+import { SearchScreen } from "./search/SearchScreen";
 import { SettingsScreen } from "./settings/SettingsScreen";
 import { Sidebar } from "./Sidebar";
+import { DeckScreen, StudyScreen } from "./study/StudyScreen";
 import { Icon } from "./ui/Icon";
+import { Brand } from "./ui/Logo";
 import { Toasts } from "./ui/Toasts";
-import { DocumentScreen } from "./viewer/DocumentScreen";
+import { ReaderScreen } from "./viewer/ReaderScreen";
+
+const SIDEBAR_KEY = "rag-pdf.sidebar";
 
 function ServerBanner() {
   const { statusError, status } = useAppData();
-  if (statusError) return <div className="banner banner--error" role="alert">{statusError}</div>;
+  if (statusError) return <div className="banner banner--error" role="alert"><Icon name="alert" size={15} />{statusError}</div>;
   if (status && !status.ollama.reachable) {
-    return <div className="banner" role="status">Ollama is not running, so answers and document indexing are paused. <Link to="/settings">Details</Link></div>;
+    return <div className="banner" role="status"><Icon name="alert" size={15} />Ollama isn’t running. Answers and indexing resume when it starts. <Link to="/settings">Details</Link></div>;
   }
   return null;
 }
 
+function storedCollapsed(): boolean {
+  try { return window.localStorage.getItem(SIDEBAR_KEY) === "collapsed"; } catch { return false; }
+}
+
 function Shell() {
   const [navOpen, setNavOpen] = useState(false);
+  const [collapsed, setCollapsed] = useState(storedCollapsed);
   const location = useLocation();
   useEffect(() => { setNavOpen(false); }, [location.pathname]);
-  const viewer = location.pathname.startsWith("/documents/");
+  const toggle = useCallback(() => setCollapsed((value) => {
+    try { window.localStorage.setItem(SIDEBAR_KEY, value ? "expanded" : "collapsed"); } catch { /* a preference only */ }
+    return !value;
+  }), []);
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if ((event.ctrlKey || event.metaKey) && event.key === "\\") { event.preventDefault(); toggle(); }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [toggle]);
+  const section = location.pathname.split("/")[1] || "chat";
   return (
-    <div className={`shell${navOpen ? " shell--nav-open" : ""}${viewer ? " shell--viewer" : ""}`}>
+    <div className={`app${navOpen ? " app--nav-open" : ""}${collapsed ? " app--collapsed" : ""}`} data-section={section}>
       <a className="skip-link" href="#main">Skip to content</a>
-      <Sidebar onNavigate={() => setNavOpen(false)} />
-      <button type="button" className="shell__scrim" aria-label="Close menu" tabIndex={navOpen ? 0 : -1} onClick={() => setNavOpen(false)} />
-      <div className="shell__main">
+      <Sidebar onNavigate={() => setNavOpen(false)} collapsed={collapsed} onToggle={toggle} />
+      <button type="button" className="app__scrim" aria-label="Close menu" tabIndex={navOpen ? 0 : -1} onClick={() => setNavOpen(false)} />
+      <div className="sheet">
         <div className="mobile-bar">
           <button type="button" className="icon-button" aria-label="Open menu" aria-expanded={navOpen} onClick={() => setNavOpen(true)}><Icon name="menu" /></button>
-          <span className="brand"><span className="brand__mark" aria-hidden="true">R</span>RAG-PDF</span>
-          <Link className="icon-button" to="/" aria-label="New chat"><Icon name="plus" /></Link>
+          <Link to="/" state={{ fresh: Date.now() }} className="mobile-bar__brand"><Brand /></Link>
+          <span className="mobile-bar__actions">
+            <button type="button" className="icon-button" aria-label="Search everything" onClick={() => openPalette()}><Icon name="search" /></button>
+            <Link className="icon-button" to="/" state={{ fresh: Date.now() }} aria-label="New chat"><Icon name="plus" /></Link>
+          </span>
         </div>
         <ServerBanner />
-        <main id="main" className="shell__content">
-          <Routes>
-            <Route path="/" element={<ChatScreen />} />
-            <Route path="/c/:conversationId" element={<ChatScreen />} />
-            <Route path="/library" element={<LibraryScreen />} />
-            <Route path="/documents/:documentId" element={<DocumentScreen />} />
-            <Route path="/settings" element={<SettingsScreen />} />
-            <Route path="*" element={
-              <div className="not-found"><h1>Page not found</h1><p>This page doesn’t exist.</p><Link className="button" to="/">Go to chat</Link></div>
-            } />
-          </Routes>
+        <main id="main" className="sheet__main">
+          <div className="route" key={location.pathname}>
+            <Routes>
+              <Route path="/" element={<ChatRoute />} />
+              <Route path="/c/:conversationId" element={<ChatRoute />} />
+              <Route path="/library" element={<LibraryScreen />} />
+              <Route path="/documents/:documentId" element={<ReaderRoute />} />
+              <Route path="/notebook" element={<NotebookScreen />} />
+              <Route path="/study" element={<StudyScreen />} />
+              <Route path="/study/:deckId" element={<DeckScreen />} />
+              <Route path="/compare" element={<CompareScreen />} />
+              <Route path="/compare/new" element={<TableDraft />} />
+              <Route path="/compare/:comparisonId" element={<ComparisonScreen />} />
+              <Route path="/search" element={<SearchScreen />} />
+              <Route path="/settings" element={<SettingsScreen />} />
+              <Route path="*" element={
+                <div className="not-found"><Icon name="file" size={28} /><h1>Nothing here</h1><p>This address doesn’t match a page.</p><Link className="button" to="/">Back to chat</Link></div>
+              } />
+            </Routes>
+          </div>
         </main>
       </div>
       <Toasts />
+      <CommandPalette />
     </div>
   );
+}
+
+/** Each document gets a fresh reader. */
+function ReaderRoute() {
+  const location = useLocation();
+  const id = location.pathname.split("/")[2] ?? "";
+  return <ReaderScreen key={id} />;
 }
 
 export function App() {

@@ -10,7 +10,7 @@ import re
 import tempfile
 from typing import Literal
 
-from backend.config.paths import PathContainmentError, resolve_owned_path
+from backend.config.paths import PathContainmentError, resolve_owned_path, resolve_stable
 
 from .ablation_plans import AblationPlan
 from .ablation_runner import AblationRunResult
@@ -78,7 +78,7 @@ class ExperimentArtifactStore:
         raw_root = Path(store_root).expanduser()
         if raw_root.exists() and raw_root.is_symlink():
             raise ArtifactStoreError("store root symlinks are not supported")
-        self._root = raw_root.resolve(strict=False)
+        self._root = resolve_stable(raw_root)
         self._max_size = max_artifact_size
 
     @staticmethod
@@ -114,7 +114,7 @@ class ExperimentArtifactStore:
             resolved = resolve_owned_path(self._root, candidate)
         except PathContainmentError as exc:
             raise ArtifactIntegrityError("artifact path escapes the store") from exc
-        if resolved != candidate.resolve(strict=False):
+        if resolved != resolve_stable(candidate):
             raise ArtifactIntegrityError("artifact path is redirected")
         self._check_component(candidate)
         return candidate

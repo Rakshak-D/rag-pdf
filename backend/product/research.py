@@ -1,11 +1,12 @@
-"""Optional in-process research workbench (``--research``).
+"""Optional in-process research APIs (``--research``).
 
-The original evaluation workbench — RunPlans, fingerprinted Chroma indexes,
+The original evaluation pipeline — RunPlans, fingerprinted Chroma indexes,
 evaluation and ablation jobs, artifacts — is preserved unchanged for research
-reproducibility. Instead of the former four-process launcher and credential
-gateway, its two APIs run inside this server behind the same loopback
-boundary. Each receives a per-run bearer token injected server-side, so the
-browser still never holds a credential and the research code's own
+reproducibility, and is used from the notebooks and these HTTP APIs. (Its old
+browser workbench was retired with the 2026-11-30 redesign: the application
+has one interface.) The two APIs run inside this server behind the same
+loopback boundary. Each receives a per-run bearer token injected server-side,
+so a client never holds a credential and the research code's own
 authentication remains in force.
 
 Research state keeps its historical locations (``.local-state/`` root and

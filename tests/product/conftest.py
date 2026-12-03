@@ -44,9 +44,17 @@ class Harness:
         return self.client.post(path, json=body or {}, headers=HEADERS)
 
     def ask(self, conversation_id: str, question: str) -> list[dict[str, Any]]:
+        """The answer's events. A title event, sent after the answer when a title is written, is kept in ``titles``."""
         with self.client.stream("POST", f"/api/conversations/{conversation_id}/messages", json={"content": question}, headers=HEADERS) as response:
             assert response.status_code == 200, response.read()
-            return [json.loads(line) for line in response.iter_lines() if line]
+            events = [json.loads(line) for line in response.iter_lines() if line]
+        self.titles = [event for event in events if event["type"] == "title"]
+        return answer_events(events)
+
+
+def answer_events(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The events up to and including the answer's end (titles follow it)."""
+    return [event for event in events if event["type"] != "title"]
 
 
 def pdf_bytes(*pages: str) -> bytes:

@@ -1,207 +1,231 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../api/client";
-import type { ModelInfo, Settings } from "../api/types";
+import type { ModelInfo, Settings, ThinkingChoice, VisionStatus } from "../api/types";
+import { MemorySection } from "./MemorySection";
+import { SearchSection } from "./SearchSection";
 import { useAppData } from "../AppData";
 import { errorText, formatBytes } from "../format";
-import { Confirm } from "../ui/Dialog";
+import { Header } from "../ui/Header";
+import { Icon } from "../ui/Icon";
+import { Select, type SelectOption } from "../ui/Select";
 import { useTheme, type ThemeChoice } from "../theme";
 import { PullProgress } from "./SetupChecklist";
 import { useModelPull } from "./useModelPull";
 
-function modelLabel(model: ModelInfo): string {
-  // ":latest" is Ollama's implied default tag; dropping it keeps the label inside the field.
-  const name = model.name.replace(/:latest$/, "");
-  const size = formatBytes(model.size_bytes);
-  return size ? `${name} · ${size}` : name;
+const STYLES = [
+  { value: 0.1, label: "Precise", help: "Close to the sources" },
+  { value: 0.3, label: "Balanced", help: "Recommended" },
+  { value: 0.7, label: "Creative", help: "Varied wording in general chat" },
+];
+const SECTIONS = [["models", "Models"], ["search", "Search"], ["answers", "Answers"], ["memory", "Memory"], ["appearance", "Appearance"], ["storage", "Storage"]] as const;
+const THINKING: Record<ThinkingChoice, string> = { off: "Off", on: "On", low: "Low", medium: "Medium", high: "High", max: "Maximum" };
+
+function modelOptions(models: ModelInfo[], configured: string | null, automatic: string | null): Array<SelectOption<string>> {
+  const options: Array<SelectOption<string>> = [{ value: "", label: automatic ? `Automatic (${automatic.replace(/:latest$/, "")})` : "Automatic" }];
+  for (const model of models) options.push({ value: model.name, label: model.name.replace(/:latest$/, ""), hint: model.parameter_size || formatBytes(model.size_bytes) });
+  if (configured && !models.some((model) => model.name === configured)) options.push({ value: configured, label: `${configured} (not installed)` });
+  return options;
 }
 
-const STYLES = [
-  { value: 0.1, label: "Precise", help: "Sticks closely to the sources" },
-  { value: 0.3, label: "Balanced", help: "Recommended" },
-  { value: 0.7, label: "Creative", help: "More varied wording in general chat" },
-];
+function Row({ label, help, htmlFor, children, id }: { label: string; help?: string; htmlFor?: string; children: ReactNode; id?: string }) {
+  return (
+    <div className="setting">
+      <div className="setting__text">
+        {htmlFor ? <label className="setting__label" htmlFor={htmlFor} id={id}>{label}</label> : <span className="setting__label" id={id}>{label}</span>}
+        {help ? <span className="setting__help">{help}</span> : null}
+      </div>
+      <div className="setting__control">{children}</div>
+    </div>
+  );
+}
+
+function visionOptions(vision: VisionStatus | null, configured: string | null): Array<SelectOption<string>> {
+  const short = (name: string) => name.replace(/:latest$/, "");
+  const automatic = !configured && vision?.model ? `Automatic (${short(vision.model)})` : "Automatic";
+  const options: Array<SelectOption<string>> = [{ value: "", label: automatic }];
+  for (const model of vision?.models ?? []) {
+    options.push({ value: model.name, label: short(model.name),
+      hint: model.reads_images === true ? "Reads images" : model.reads_images === false ? "Failed the image test" : "Not tested yet" });
+  }
+  if (configured && !vision?.models.some((model) => model.name === configured)) options.push({ value: configured, label: `${configured} (cannot take images)` });
+  return options;
+}
 
 export function SettingsScreen() {
   const { status, refreshStatus, documents, notify } = useAppData();
   const [settings, setSettings] = useState<Settings | null>(null);
   const [modelName, setModelName] = useState("");
-  const [pendingEmbedding, setPendingEmbedding] = useState<string | null>(null);
+  const [showPaths, setShowPaths] = useState(false);
   const [theme, setTheme] = useTheme();
+  const [vision, setVision] = useState<VisionStatus | null>(null);
+  const refreshVision = useCallback(() => { api.vision().then(setVision).catch(() => setVision(null)); }, []);
   const { pull, start, cancel } = useModelPull(useCallback(() => { void refreshStatus(); }, [refreshStatus]));
+
+  const refreshProgress = useCallback(() => { void refreshStatus(); }, [refreshStatus]);
 
   useEffect(() => {
     api.settings().then(setSettings).catch((error: unknown) => notify(errorText(error), "error"));
     void refreshStatus();
-  }, [notify, refreshStatus]);
+    refreshVision();
+  }, [notify, refreshStatus, refreshVision]);
 
   const save = async (changes: Partial<Settings>) => {
     try {
       setSettings(await api.updateSettings(changes));
       void refreshStatus();
-      notify("Settings saved.");
+      refreshVision();
+      notify("Saved.");
     } catch (error) {
       notify(errorText(error), "error");
     }
   };
+  const copy = async (text: string) => {
+    try { await navigator.clipboard.writeText(text); notify("Copied."); } catch { notify("Copying is blocked in this browser.", "error"); }
+  };
 
   const chatModels = status?.models.filter((model) => model.capabilities.includes("completion") && !model.capabilities.includes("embedding")) ?? [];
-  const embeddingModels = status?.models.filter((model) => model.capabilities.includes("embedding")) ?? [];
   const indexed = documents.filter((doc) => doc.chunk_count > 0).length;
+  const offline = !settings || !status?.ollama.reachable;
+  const thinkingOptions = chatModels.find((model) => model.name === status?.chat_model.name)?.thinking_options ?? [];
 
   return (
-    <div className="settings">
-      <header className="screen-header"><h1 className="screen-header__title">Settings</h1></header>
-      <div className="settings__body">
-        <section className="settings-section" aria-labelledby="models-heading">
-          <h2 id="models-heading">Models</h2>
-          <div className={status?.ollama.reachable ? "connection connection--ok" : "connection connection--error"} role="status">
-            <span className="connection__dot" aria-hidden="true" />
-            {status === null ? "Checking Ollama…"
-              : status.ollama.reachable ? `Connected to Ollama ${status.ollama.version ?? ""} at ${status.ollama.url}`
-                : `Ollama is not reachable at ${status.ollama.url}. Start Ollama, then this page updates automatically.`}
-            <button type="button" className="link-button" onClick={() => void refreshStatus()}>Check again</button>
-          </div>
+    <div className="screen settings">
+      <Header title="Settings" meta={status?.version ? `RAG-PDF ${status.version}` : null} />
+      <div className="screen__body">
+        <div className="settings__layout" style={{ "--content": "1000px" } as CSSProperties}>
+          <nav className="settings__index" aria-label="Settings sections">
+            {SECTIONS.map(([id, label]) => <a key={id} href={`#settings-${id}`} className="settings__index-link">{label}</a>)}
+          </nav>
+          <div className="settings__sections">
+            <section className="settings-section" id="settings-models" aria-labelledby="models-heading">
+              <h2 id="models-heading">Models</h2>
+              <div className={`connection connection--${status === null ? "unknown" : status.ollama.reachable ? "ok" : "error"}`} role="status">
+                <span className="connection__dot" aria-hidden="true" />
+                <span className="connection__text">{status === null ? "Checking Ollama…"
+                  : status.ollama.reachable ? `Ollama ${status.ollama.version ?? ""} is running`
+                    : "Ollama isn’t running. Start it and this page updates."}</span>
+                <button type="button" className="link-button" onClick={() => void refreshStatus()}>Check again</button>
+              </div>
+              <Row label="Chat model" help="Writes answers, titles, overviews, cards and table values." id="chat-model-label">
+                <Select label="Chat model" labelledBy="chat-model-label" value={settings?.chat_model ?? ""} disabled={offline}
+                  options={modelOptions(chatModels, settings?.chat_model ?? null, settings?.chat_model ? null : status?.chat_model.name ?? null)}
+                  onChange={(value) => void save({ chat_model: value || null })} />
+              </Row>
+              <Row label="Figure model" help="Looks at pictures you select in a PDF. Each model is first tested on a small image." id="vision-model-label">
+                <Select label="Figure model" labelledBy="vision-model-label" value={settings?.vision_model ?? ""} disabled={offline}
+                  options={visionOptions(vision, settings?.vision_model ?? null)}
+                  onChange={(value) => void save({ vision_model: value || null })} />
+              </Row>
+              {vision && !vision.models.length ? (
+                <p className="setting__note">No installed model can take images. Install a vision model, such as lfm3-vl, below.</p>
+              ) : null}
+              {vision?.models.some((model) => model.reads_images === false) ? (
+                <p className="setting__note">
+                  {vision.models.filter((model) => model.reads_images === false).map((model) => model.name.replace(/:latest$/, "")).join(", ")} lists
+                  image support but could not read the test image, so figures are not sent to it.{" "}
+                  <button type="button" className="link-button" onClick={() => void api.recheckVision().then(refreshVision)}>Test again next time</button>
+                </p>
+              ) : null}
+              <form onSubmit={(event) => { event.preventDefault(); if (modelName.trim()) void start(modelName.trim()); }}>
+                <Row label="Install a model" help={`From the Ollama library, for example ${status?.recommended.chat ?? "gemma3:4b"}.`} htmlFor="install-model">
+                  <span className="inline-form">
+                    <input id="install-model" value={modelName} placeholder="Model name" onChange={(event) => setModelName(event.target.value)}
+                      disabled={!status?.ollama.reachable} spellCheck={false} autoCapitalize="off" />
+                    <button type="submit" className="button" disabled={!modelName.trim() || !status?.ollama.reachable || (pull !== null && !pull.done && !pull.error)}>Install</button>
+                  </span>
+                </Row>
+              </form>
+              {pull ? <PullProgress pull={pull} onCancel={cancel} /> : null}
+            </section>
 
-          <div className="field-row">
-            <label className="field" htmlFor="chat-model">
-              <span className="field__label">Chat model</span>
-              <span className="field__help">Writes the answers. Larger models answer better but need more memory.</span>
-            </label>
-            <select id="chat-model" value={settings?.chat_model ?? ""} disabled={!settings || !status?.ollama.reachable}
-              onChange={(event) => void save({ chat_model: event.target.value || null })}>
-              <option value="">Automatic{status?.chat_model.name && !settings?.chat_model ? ` (${status.chat_model.name})` : ""}</option>
-              {chatModels.map((model) => <option key={model.name} value={model.name}>{modelLabel(model)}</option>)}
-              {settings?.chat_model && !chatModels.some((model) => model.name === settings.chat_model)
-                ? <option value={settings.chat_model}>{settings.chat_model} (not installed)</option> : null}
-            </select>
-          </div>
+            <SearchSection status={status} settings={settings} indexed={indexed} disabled={offline}
+              onSave={(changes) => void save(changes)} onRefresh={refreshProgress} />
 
-          <div className="field-row">
-            <label className="field" htmlFor="embedding-model">
-              <span className="field__label">Search model</span>
-              <span className="field__help">Finds relevant passages in your documents. Changing it re-indexes every document in the background.</span>
-            </label>
-            <select id="embedding-model" value={settings?.embedding_model ?? ""} disabled={!settings || !status?.ollama.reachable}
-              onChange={(event) => {
-                const value = event.target.value || null;
-                if (value === settings?.embedding_model) return;
-                if (indexed > 0) setPendingEmbedding(value ?? "");
-                else void save({ embedding_model: value });
-              }}>
-              <option value="">Automatic{status?.embedding_model.name && !settings?.embedding_model ? ` (${status.embedding_model.name})` : ""}</option>
-              {embeddingModels.map((model) => <option key={model.name} value={model.name}>{modelLabel(model)}</option>)}
-              {settings?.embedding_model && !embeddingModels.some((model) => model.name === settings.embedding_model)
-                ? <option value={settings.embedding_model}>{settings.embedding_model} (not installed)</option> : null}
-            </select>
-          </div>
+            <section className="settings-section" id="settings-answers" aria-labelledby="answers-heading">
+              <h2 id="answers-heading">Answers</h2>
+              <Row label="Style" id="style-label">
+                <div className="segmented" role="radiogroup" aria-labelledby="style-label">
+                  {STYLES.map((style) => (
+                    <label key={style.value} className={settings?.temperature === style.value ? "segmented__option segmented__option--on" : "segmented__option"} data-tip={style.help}>
+                      <input type="radio" name="style" value={style.value} checked={settings?.temperature === style.value} disabled={!settings}
+                        onChange={() => void save({ temperature: style.value })} />
+                      <span>{style.label}</span>
+                    </label>
+                  ))}
+                </div>
+              </Row>
+              {thinkingOptions.length > 1 ? (
+                <Row label="Thinking" help="The model reasons before answering: slower, sometimes more accurate. Each chat can change it." id="thinking-label">
+                  <Select label="Thinking" labelledBy="thinking-label" value={settings?.thinking ?? "off"} disabled={!settings}
+                    options={thinkingOptions.map((value) => ({ value, label: THINKING[value] }))}
+                    onChange={(value) => void save({ thinking: value })} />
+                </Row>
+              ) : null}
+              <Row label="Length limit" id="length-label">
+                <Select label="Answer length limit" labelledBy="length-label" value={settings?.max_answer_tokens ?? 1024} disabled={!settings}
+                  options={[{ value: 512, label: "Short" }, { value: 1024, label: "Medium" }, { value: 2048, label: "Long" }, { value: 4096, label: "Very long" }]}
+                  onChange={(value) => void save({ max_answer_tokens: value })} />
+              </Row>
+              <Row label="Passages per answer" help="How many passages the model reads before answering." id="sources-label">
+                <Select label="Passages per answer" labelledBy="sources-label" value={settings?.sources_per_answer ?? 8} disabled={!settings}
+                  options={[4, 6, 8, 12, 16].map((value) => ({ value, label: String(value) }))} onChange={(value) => void save({ sources_per_answer: value })} />
+              </Row>
+              <Row label="Model memory" help="More lets the model read more at once, and uses more memory." id="context-label">
+                <Select label="Model memory (context)" labelledBy="context-label" value={settings?.context_window ?? 8192} disabled={!settings}
+                  options={[{ value: 4096, label: "4K", hint: "Least memory" }, { value: 8192, label: "8K", hint: "Recommended" },
+                    { value: 16384, label: "16K" }, { value: 32768, label: "32K", hint: "Needs a lot of memory" }]}
+                  onChange={(value) => void save({ context_window: value })} />
+              </Row>
+              <Row label="Keep model loaded" help="Loaded, the next answer starts faster." id="keep-label">
+                <Select label="Keep model loaded" labelledBy="keep-label" value={settings?.keep_alive ?? "5m"} disabled={!settings}
+                  options={[{ value: "0", label: "Unload after each answer" }, { value: "5m", label: "For 5 minutes" }, { value: "30m", label: "For 30 minutes" }]}
+                  onChange={(value) => void save({ keep_alive: value })} />
+              </Row>
+            </section>
 
-          <form className="field-row" onSubmit={(event) => { event.preventDefault(); if (modelName.trim()) void start(modelName.trim()); }}>
-            <label className="field" htmlFor="install-model">
-              <span className="field__label">Install a model</span>
-              <span className="field__help">Any model from the Ollama library, for example {status?.recommended.chat ?? "gemma3:4b"} or {status?.recommended.embedding ?? "nomic-embed-text"}.</span>
-            </label>
-            <div className="inline-form">
-              <input id="install-model" value={modelName} placeholder="Model name" onChange={(event) => setModelName(event.target.value)}
-                disabled={!status?.ollama.reachable} spellCheck={false} autoCapitalize="off" />
-              <button type="submit" className="button" disabled={!modelName.trim() || !status?.ollama.reachable || (pull !== null && !pull.done && !pull.error)}>Install</button>
-            </div>
-          </form>
-          {pull ? <PullProgress pull={pull} onCancel={cancel} /> : null}
-        </section>
+            <MemorySection enabled={settings?.memory_enabled ?? false} onEnabled={(value) => void save({ memory_enabled: value })} />
 
-        <section className="settings-section" aria-labelledby="answers-heading">
-          <h2 id="answers-heading">Answers</h2>
-          <fieldset className="field-row" disabled={!settings}>
-            <legend className="field"><span className="field__label">Response style</span></legend>
-            <div className="segmented">
-              {STYLES.map((style) => (
-                <label key={style.value} className={settings?.temperature === style.value ? "segmented__option segmented__option--on" : "segmented__option"}>
-                  <input type="radio" name="style" value={style.value} checked={settings?.temperature === style.value}
-                    onChange={() => void save({ temperature: style.value })} />
-                  <span>{style.label}</span><small>{style.help}</small>
-                </label>
-              ))}
-            </div>
-          </fieldset>
-          <div className="field-row">
-            <label className="field" htmlFor="answer-length"><span className="field__label">Answer length limit</span></label>
-            <select id="answer-length" value={settings?.max_answer_tokens ?? 1024} disabled={!settings}
-              onChange={(event) => void save({ max_answer_tokens: Number(event.target.value) })}>
-              <option value={512}>Short</option><option value={1024}>Medium</option><option value={2048}>Long</option><option value={4096}>Very long</option>
-            </select>
-          </div>
-          <div className="field-row">
-            <label className="field" htmlFor="sources-count">
-              <span className="field__label">Passages per answer</span>
-              <span className="field__help">How many passages from your documents the model reads before answering.</span>
-            </label>
-            <select id="sources-count" value={settings?.sources_per_answer ?? 8} disabled={!settings}
-              onChange={(event) => void save({ sources_per_answer: Number(event.target.value) })}>
-              {[4, 6, 8, 12, 16].map((value) => <option key={value} value={value}>{value}</option>)}
-            </select>
-          </div>
-          <div className="field-row">
-            <label className="field" htmlFor="context-window">
-              <span className="field__label">Model memory (context)</span>
-              <span className="field__help">Larger values let the model read more at once but use more memory.</span>
-            </label>
-            <select id="context-window" value={settings?.context_window ?? 8192} disabled={!settings}
-              onChange={(event) => void save({ context_window: Number(event.target.value) })}>
-              <option value={4096}>4K — lowest memory</option><option value={8192}>8K — recommended</option>
-              <option value={16384}>16K</option><option value={32768}>32K — needs a lot of memory</option>
-            </select>
-          </div>
-          <div className="field-row">
-            <label className="field" htmlFor="keep-alive">
-              <span className="field__label">Keep model loaded</span>
-              <span className="field__help">Keeping it loaded makes the next answer faster; unloading frees memory sooner.</span>
-            </label>
-            <select id="keep-alive" value={settings?.keep_alive ?? "5m"} disabled={!settings}
-              onChange={(event) => void save({ keep_alive: event.target.value })}>
-              <option value="0">Unload after each answer</option><option value="5m">For 5 minutes</option><option value="30m">For 30 minutes</option>
-            </select>
-          </div>
-        </section>
+            <section className="settings-section" id="settings-appearance" aria-labelledby="appearance-heading">
+              <h2 id="appearance-heading">Appearance</h2>
+              <Row label="Theme" id="theme-label">
+                <div className="theme-picker" role="radiogroup" aria-labelledby="theme-label">
+                  {([["system", "System"], ["light", "Light"], ["dark", "Dark"]] as Array<[ThemeChoice, string]>).map(([value, label]) => (
+                    <label key={value} className={`theme-option theme-option--${value}${theme === value ? " theme-option--on" : ""}`}>
+                      <input type="radio" name="theme" value={value} checked={theme === value} onChange={() => setTheme(value)} />
+                      <span className="theme-option__swatch" aria-hidden="true"><i /><i /></span>
+                      <span>{label}</span>
+                    </label>
+                  ))}
+                </div>
+              </Row>
+            </section>
 
-        <section className="settings-section" aria-labelledby="appearance-heading">
-          <h2 id="appearance-heading">Appearance</h2>
-          <div className="field-row">
-            <label className="field" htmlFor="theme"><span className="field__label">Theme</span></label>
-            <select id="theme" value={theme} onChange={(event) => setTheme(event.target.value as ThemeChoice)}>
-              <option value="system">Match system</option><option value="light">Light</option><option value="dark">Dark</option>
-            </select>
+            <section className="settings-section" id="settings-storage" aria-labelledby="storage-heading">
+              <h2 id="storage-heading">Storage</h2>
+              <Row label="On this computer" help="Documents, conversations, notes and indexes never leave it.">
+                <span className="setting__value">{documents.length} {documents.length === 1 ? "document" : "documents"}</span>
+              </Row>
+              <div className="setting setting--disclosure">
+                <button type="button" className="link-button" aria-expanded={showPaths} onClick={() => setShowPaths((value) => !value)}>
+                  <Icon name="folder" size={14} />{showPaths ? "Hide file locations" : "Show file locations"}
+                </button>
+                {showPaths ? (
+                  <dl className="paths">
+                    {[["PDF files", status?.storage.library], ["Conversations, notes and index", status?.storage.data]].map(([label, path]) => (
+                      <div key={label} className="paths__row">
+                        <dt>{label}</dt>
+                        <dd><code>{path ?? "…"}</code>{path ? <button type="button" className="icon-button icon-button--small" aria-label={`Copy the ${label} location`} data-tip="Copy" onClick={() => void copy(path)}><Icon name="copy" size={14} /></button> : null}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                ) : null}
+              </div>
+              {status?.research_enabled ? <p className="setting__note">Research APIs are on for this session (started with <code>--research</code>).</p> : null}
+            </section>
           </div>
-        </section>
-
-        <section className="settings-section" aria-labelledby="storage-heading">
-          <h2 id="storage-heading">Storage</h2>
-          <p className="settings-section__text">Everything stays on this computer.</p>
-          <dl className="facts">
-            <dt>Documents</dt><dd>{documents.length} in the library</dd>
-            <dt>PDF files</dt><dd><code>{status?.storage.library ?? "…"}</code></dd>
-            <dt>Conversations and search index</dt><dd><code>{status?.storage.data ?? "…"}</code></dd>
-            <dt>Version</dt><dd>RAG-PDF {status?.version ?? ""}</dd>
-          </dl>
-        </section>
-
-        <section className="settings-section" aria-labelledby="research-heading">
-          <h2 id="research-heading">Research workbench</h2>
-          {status?.research_enabled ? (
-            <p className="settings-section__text">The evaluation workbench for the original research experiments is available. <a href="/research/">Open the research workbench</a>.</p>
-          ) : (
-            <p className="settings-section__text">The evaluation workbench for the original research experiments is turned off. Start RAG-PDF with <code>--research</code> to use it.</p>
-          )}
-        </section>
+        </div>
       </div>
 
-      <Confirm
-        open={pendingEmbedding !== null}
-        title="Change the search model?"
-        body={<p className="dialog__text">All {indexed} indexed {indexed === 1 ? "document" : "documents"} will be re-indexed with the new model in the background. Until a document finishes, it can’t be searched.</p>}
-        confirmLabel="Change and re-index"
-        onCancel={() => setPendingEmbedding(null)}
-        onConfirm={() => { const value = pendingEmbedding; setPendingEmbedding(null); void save({ embedding_model: value || null }); }}
-      />
     </div>
   );
 }

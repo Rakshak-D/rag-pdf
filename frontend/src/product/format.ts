@@ -80,10 +80,6 @@ export function documentState(doc: LibraryDocument): DocumentState {
   return { tone: "working", label: doc.stage === "reading" ? "Reading pages" : `Indexing ${percent}%`, progress: doc.progress };
 }
 
-export function isSearchable(doc: LibraryDocument, embeddingModel: string | null): boolean {
-  return doc.status === "ready" && doc.chunk_count > 0 && embeddingModel !== null && doc.embedding_model === embeddingModel;
-}
-
 const API_ERRORS: Record<string, string> = {
   server_unreachable: "RAG-PDF is not responding. Check that it is still running.",
   file_too_large: "This file is larger than the upload limit.",

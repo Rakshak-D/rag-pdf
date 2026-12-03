@@ -21,11 +21,20 @@ from .chat import ChatService
 from .config import AppConfig, ConfigurationError
 from .db import Database
 from .indexer import Indexer
+from .figures import FigureIndex
+from .picture_search import PictureSearch
+from .providers import EmbeddingBackend
+from .research_embeddings import ResearchEmbeddings
+from .memory import Memory
 from .library import Library
+from .notes import NotesStore
 from .ollama import OllamaClient
 from .retrieval import Retriever
+from .search import Search
 from .security import CSP, BoundaryMiddleware
 from .settings import SettingsStore
+from .studio import Studio
+from .visuals import Visuals
 
 
 LOGGER = logging.getLogger("rag_pdf")
@@ -48,14 +57,24 @@ def build_services(config: AppConfig, *, ollama: OllamaClient | None = None) -> 
     db = Database(config.database_path)
     client = ollama or OllamaClient(config.ollama_url)
     settings = SettingsStore(db)
-    retriever = Retriever(db, client)
+    research = (ResearchEmbeddings(config.research_python, config.model_cache_dir, config.temp_dir)
+                if config.research_python and config.model_cache_dir else None)
+    embeddings = EmbeddingBackend(client, research)
+    retriever = Retriever(db, embeddings)
     library = Library(db, config)
-    indexer = Indexer(db, config, client, settings)
-    chat = ChatService(db, client, retriever, settings, answer_timeout=config.answer_timeout_seconds)
-    return Services(config, db, client, settings, library, indexer, retriever, chat)
+    visuals = Visuals(library, config)
+    memory = Memory(db)
+    figure_index = FigureIndex(db, embeddings, visuals)
+    pictures = PictureSearch(db, embeddings, settings, figure_index)
+    chat = ChatService(db, client, retriever, settings, answer_timeout=config.answer_timeout_seconds, visuals=visuals,
+                       memory=memory, figure_index=figure_index, pictures=pictures)
+    indexer = Indexer(db, config, embeddings, settings, pictures=pictures, foreground=lambda: chat.answering)
+    return Services(config, db, client, settings, library, indexer, retriever, chat, NotesStore(db),
+                    Search(db, embeddings, retriever, settings), Studio(db, client, retriever, settings, chat, visuals),
+                    visuals=visuals, memory=memory, embeddings=embeddings, pictures=pictures)
 
 
-def _static_handler(dist: Path, research_enabled: bool = False) -> Any:
+def _static_handler(dist: Path) -> Any:
     root = dist.resolve()
 
     async def serve(request: Request) -> Response:
@@ -75,14 +94,7 @@ def _static_handler(dist: Path, research_enabled: bool = False) -> Any:
             return FileResponse(candidate, headers={"Cache-Control": cache})
         if "." in relative.rsplit("/", 1)[-1]:
             return JSONResponse({"error": {"code": "not_found", "message": ""}}, status_code=404)
-        entry = index
-        if relative == "research" or relative.startswith("research/"):
-            # The research workbench is a separate single-page app under /research/.
-            research = root / "research.html"
-            if not research_enabled or not research.is_file():
-                return JSONResponse({"error": {"code": "research_disabled", "message": "Start RAG-PDF with --research to use the research workbench."}}, status_code=404)
-            entry = research
-        return FileResponse(entry, media_type="text/html", headers={"Cache-Control": "no-cache", "Content-Security-Policy": CSP})
+        return FileResponse(index, media_type="text/html", headers={"Cache-Control": "no-cache", "Content-Security-Policy": CSP})
 
     return serve
 
@@ -99,9 +111,11 @@ def create_app(config: AppConfig, *, services: Services | None = None, start_ind
             yield
         finally:
             services.indexer.stop()
+            if services.embeddings is not None and services.embeddings.research is not None:
+                services.embeddings.research.close()
 
     routes: list[Any] = build_routes(services)
-    routes.append(Route("/{path:path}", _static_handler(config.frontend_dist, config.research_enabled), methods=["GET", "HEAD"]))
+    routes.append(Route("/{path:path}", _static_handler(config.frontend_dist), methods=["GET", "HEAD"]))
     app = Starlette(routes=routes, lifespan=lifespan)
     app.state.services = services
     inner: Any = app
@@ -119,7 +133,7 @@ def create_app(config: AppConfig, *, services: Services | None = None, start_ind
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the RAG-PDF server")
     parser.add_argument("--port", type=int, default=None)
-    parser.add_argument("--research", action="store_true", help="Also serve the research workbench")
+    parser.add_argument("--research", action="store_true", help="Also serve the research APIs (/api/v1, /bootstrap-api)")
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(name)s: %(message)s")
     for noisy in ("httpx", "httpcore"):  # one line per Ollama status poll otherwise
@@ -132,11 +146,13 @@ def main(argv: list[str] | None = None) -> int:
         return 2
     import uvicorn
 
-    chat = app.app_state.services.chat  # type: ignore[attr-defined]
+    services = app.app_state.services  # type: ignore[attr-defined]
+    chat = services.chat
 
     class Server(uvicorn.Server):
         def handle_exit(self, sig: int, frame: Any) -> None:
             chat.request_shutdown()  # answers being written end now and keep their text
+            services.studio.jobs.request_shutdown()  # a table being filled is recorded as interrupted
             super().handle_exit(sig, frame)
             # uvicorn re-raises the signal after a clean shutdown, which Windows
             # reports as a crash (exit code 3 for Ctrl+Break); exit normally instead.

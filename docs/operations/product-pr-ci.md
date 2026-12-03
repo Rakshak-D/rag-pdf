@@ -1,8 +1,8 @@
 # Product pull request CI
 
 `.github/workflows/product-pr-ci.yml` runs on every pull request targeting
-`feat/product-rebuild-06-user-first-simplification` and on pushes to that
-branch. It has no path filters, uses read-only repository permissions, and does
+`main` or `feat/product-rebuild-06-user-first-simplification` and on pushes to
+either branch. It has no path filters, uses read-only repository permissions, and does
 not require Ollama, models, a GPU, credentials, or deployment services.
 
 The Ubuntu jobs use Python 3.10.22 and Node.js 22.23.4. Frontend dependencies
@@ -10,11 +10,9 @@ are installed from the committed lockfile with `npm ci`. The backend installs
 the pinned lightweight set in `scripts/requirements-browser-ci.txt` and the
 exact Ruff pin in `scripts/requirements-product-ci.txt`.
 
-The required backend pytest selection is fixed at these 16 modules (15 unit
-modules and one integration module):
+The backend contract job runs these modules:
 
 - `tests/unit/test_api_schemas.py`
-- `tests/unit/test_local_gateway.py`
 - `tests/unit/test_bm25.py`
 - `tests/unit/test_context_contracts.py`
 - `tests/unit/test_fusion_engine.py`
@@ -28,9 +26,13 @@ modules and one integration module):
 - `tests/unit/test_run_plans.py`
 - `tests/unit/test_general_chat.py`
 - `tests/unit/test_generation_contracts.py`
+- `tests/unit/test_mode_aware_retrieval.py`
+- `tests/unit/test_remediation_phase2.py`
+- `tests/integration/test_chroma_store.py`
+- `tests/integration/test_ask_api.py`
 - `tests/integration/test_general_chat_api.py`
 
-This deterministic baseline covers API and local-gateway contracts, lexical
+This deterministic baseline covers API contracts, lexical
 retrieval, fusion, ingestion/chunking, source and index contracts, manifests,
 fingerprints, leases, run plans, resource/model lifecycle decisions, and
 authenticated General Chat request/failure contracts. Its fixtures use
@@ -41,10 +43,7 @@ request and failure contracts. They do not verify genuine Ollama inference or
 real Document Chat generation. The selection does not load models or call
 Ollama.
 
-The repository currently contains 64 unit test modules and 30 integration test
-modules. With 15 unit modules and one integration module selected above, the
-remaining 49 unit modules and 29 integration modules are outside this required
-gate. They include broader application/pipeline integration,
+Research suite coverage outside this selection includes broader pipeline integration,
 research and evaluation scenarios, model/embedding/reranking implementations,
 image and database workflows, process and platform-specific behavior, and
 other specialized contracts. This exclusion is a scope statement, not a claim
@@ -53,31 +52,30 @@ appropriate dedicated environments and workflows.
 
 The **Frontend tests, typecheck and production build** job runs the complete
 deterministic Vitest suite, `npm run typecheck`, and `npm run build` using the
-committed lockfile. Together with the backend job and the two browser jobs
-below, this is the four-job product PR gate:
+committed lockfile. Together with the application job (which runs the browser
+journeys) and the backend job, this is the three-job product PR gate:
 
-- **Backend tests and Python static analysis** runs the 16 selected pytest
+- **RAG-PDF application** runs the application backend tests, the dependency
+  audit, the production build and the Playwright browser journeys
+  (`playwright.product.config.ts`) against the real server and a deterministic
+  model stand-in: upload, cited answers and the original page with its
+  highlight, reading and highlighting, the notebook, search, flashcards, a
+  comparison table, automatic conversation titles, phone layout and idle
+  behaviour.
+- **Backend tests and Python static analysis** runs the selected pytest
   modules, Ruff comparator tests, and the pinned Ruff baseline check described
   above.
 - **Frontend tests, typecheck and production build** runs the frontend checks
   described above.
-- **NASA PDF.js highlight accuracy** and **Real local PDF document viewer**
-  run the focused browser checks described below.
 
-The two focused browser jobs are:
-
-- **NASA PDF.js highlight accuracy** runs the pinned Playwright suite against
-  the tracked NASA PDF and deterministic layout fixtures. It covers source
-  identity, highlight geometry and fallback, citation interactions, and the
-  supported rotated and multi-column cases. Runtime browser requests are
-  restricted to loopback.
-- **Real local PDF document viewer** starts an isolated temporary bootstrap
-  API, gateway, and Vite stack with a temporary copy of the tracked NASA PDF.
-  It checks document inventory and identity, manifest-change failures, actual
-  PDF bytes and viewer rendering. It does not build an index or call a model.
-
-These focused browser jobs do not expand the 16-module backend pytest
-selection above.
+The current browser suite covers local PDF upload and rendering, keyboard
+citation navigation and dismissal, zoom and rotated pages, and persisted chat
+and PDF access while model status is pending. It checks that the local
+Library API serves the app and rejects a foreign origin. The former hosted
+launcher, authentication UI and workbench routes were retired. The research
+API remains covered by `tests/product/test_research_mode.py` and the research
+test suites. The application CI job obtains any missing NASA test fixtures
+from their publishers and checks the pinned hashes before running tests.
 
 Before backend pytest, CI sets `TIKTOKEN_CACHE_DIR` to a temporary job-local
 cache and prepares the `cl100k_base` tokenizer data using pinned
@@ -98,18 +96,7 @@ static-analysis gate; this milestone does not add a separate lint framework.
 ## Ruff baseline debt
 
 The unchanged product base `c1cba315e8df4130f281fd95ba5794663eb30c9f`, scanned
-with Ruff 0.17.5 and the full CI scope, contains 177 pre-existing findings in
-30 files:
-
-| Rule | Findings |
-| --- | ---: |
-| E402 | 26 |
-| E701 | 26 |
-| E702 | 94 |
-| E731 | 3 |
-| F401 | 19 |
-| F841 | 9 |
-| **Total** | **177** |
+with Ruff 0.17.5, is the provenance for the reviewed baseline.
 
 The auditable per-finding inventory is [`scripts/ruff-baseline.json`](../../scripts/ruff-baseline.json).
 It records each repository-relative path, rule, diagnostic message, source
@@ -132,17 +119,14 @@ pinned Ruff version, inspect the exact reduction, and update the provenance and
 inventory in the same review. Do not manually edit diagnostic records or
 weaken the configured scope/rules.
 
-A green lint check means **no new Ruff findings relative to the recorded
-baseline**; the 177 existing findings remain visible debt until they are
-intentionally fixed and reconciled. The remaining 49 unit modules and 29
-integration modules are outside backend pytest and are not covered by its green
-check. Broader authenticated browser workflows remain outside the two focused
-browser jobs above. The M9-A proof checker that depends on a Windows-specific
-Playwright path is also excluded.
+A green lint check means the reviewed baseline still accounts for the Ruff
+findings. The recorded findings remain visible debt until fixed and reconciled.
+The current browser job runs the local product interface. The hosted workbench
+workflow is retired. Live Ollama qualification is separate from the CI gate.
 
 To reproduce the backend checks from the repository root in an isolated Python
 environment, install both requirement files, prepare `cl100k_base` in a
-temporary `TIKTOKEN_CACHE_DIR`, and run the 16 pytest modules above followed by
+temporary `TIKTOKEN_CACHE_DIR`, and run the pytest modules above followed by
 the comparator tests and baseline check. Setup may access the network; after the
 tokenizer cache is prepared, the M9-C1 qualification ran pytest with networking
 disabled. The GitHub Actions backend pytest step itself is not network-isolated.

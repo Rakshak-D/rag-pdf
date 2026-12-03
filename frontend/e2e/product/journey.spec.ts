@@ -14,6 +14,19 @@ function trackApi(page: Page): string[] {
 
 test.describe.configure({ mode: "serial" });
 
+test("the local Library API is available to the app and rejects a foreign origin", async ({ page }) => {
+  const library = page.waitForResponse(response =>
+    new URL(response.url()).pathname === "/api/documents" && response.request().method() === "GET",
+  );
+  await page.goto("/library");
+  const local = await library;
+  expect(local.status()).toBe(200);
+  expect(new URL(local.url()).origin).toBe(new URL(page.url()).origin);
+  const rejected = await page.request.get(local.url(), { headers: { Origin: "https://foreign.example" } });
+  expect(rejected.status()).toBe(403);
+  expect(await rejected.json()).toMatchObject({ error: { code: "origin_rejected" } });
+});
+
 test("fresh library: upload, ask with citations, inspect the original page", async ({ page }) => {
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
@@ -22,8 +35,8 @@ test("fresh library: upload, ask with citations, inspect the original page", asy
   await page.goto("/library");
   await expect(page.getByRole("button", { name: /Add your first PDF/ })).toBeVisible();
   await page.locator("input[type=file]").setInputFiles(orbit);
-  const row = page.locator(".doc-row", { hasText: "Orbit Field Notes" });
-  await expect(row.locator(".status--ready")).toBeVisible({ timeout: 60_000 });
+  const row = page.locator(".doc-card", { hasText: "Orbit Field Notes" });
+  await expect(row).toHaveAttribute("data-state", "ready", { timeout: 60_000 });
 
   await row.getByRole("button", { name: /Options for/ }).click();
   await page.getByRole("menuitem", { name: "Ask about this document" }).click();
@@ -33,14 +46,75 @@ test("fresh library: upload, ask with citations, inspect the original page", asy
 
   const answer = page.locator(".message--assistant").last();
   await expect(answer.getByText("From your documents")).toBeVisible();
-  await expect(answer.locator(".citation").first()).toBeVisible({ timeout: 30_000 });
-  await answer.locator(".citation").first().click();
+  const citation = answer.getByRole("button", { name: /^Source \d+: Orbit Field Notes, page \d+$/ }).first();
+  await expect(citation).toBeVisible({ timeout: 30_000 });
+  await citation.focus();
+  await expect(citation).toBeFocused();
+  await page.keyboard.press("Enter");
   const panel = page.getByRole("complementary");
   await expect(panel.locator(".pdf-page__highlight").first()).toBeVisible({ timeout: 20_000 });
   await expect(panel.locator(".textLayer span").first()).toBeAttached();
 
-  await page.reload();
+  // The conversation is named by the model after its first answer, in the sidebar and the header.
+  await expect(page.locator(".conversation-row--active")).toContainText("Much Power Measured", { timeout: 15_000 });
+  await expect(page.locator(".chat-head__title")).toContainText("Much Power Measured");
+
+  let releaseStatus!: () => void;
+  const statusGate = new Promise<void>(resolve => { releaseStatus = resolve; });
+  await page.route("**/api/status", async route => {
+    await statusGate;
+    await route.continue();
+  });
+  await page.reload({ waitUntil: "domcontentloaded" });
   await expect(page.locator(".message--assistant").last().locator(".citation").first()).toBeVisible(); // persisted
+  await expect(page.locator(".conversation-row--active")).toContainText("Much Power Measured"); // the title persisted too
+  await page.locator(".message--assistant").last().locator(".citation").first().click();
+  await expect(page.getByRole("complementary").locator(".textLayer span").first()).toBeAttached();
+  releaseStatus();
+  expect(errors).toEqual([]);
+});
+
+test("reading workspace: highlight, notebook, search, overview, flashcards and a comparison table", async ({ page }) => {
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.goto("/library");
+  await page.locator(".doc-card", { hasText: "Orbit Field Notes" }).getByRole("link", { name: /Orbit Field Notes/ }).click();
+  const spans = page.locator('.pdf-page[data-page="1"] .textLayer span');
+  await expect(spans.nth(2)).toBeAttached({ timeout: 20_000 });
+  const start = await spans.nth(1).boundingBox();
+  const end = await spans.nth(2).boundingBox();
+  if (!start || !end) throw new Error("text layer not laid out");
+  await page.mouse.move(start.x + 1, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(end.x + end.width - 1, end.y + end.height / 2, { steps: 6 });
+  await page.mouse.up();
+  await page.getByRole("button", { name: "Highlight yellow" }).click();
+  await expect(page.locator(".pdf-mark--yellow").first()).toBeVisible();
+
+  await page.getByRole("button", { name: "Overview", exact: true }).click();
+  await page.getByRole("button", { name: "Write overview" }).click();
+  await expect(page.locator(".key-points li").first()).toBeVisible({ timeout: 30_000 });
+
+  await page.goto("/notebook");
+  await expect(page.locator(".note-card").first()).toContainText("Highlight");
+
+  await page.keyboard.press("Control+k");
+  await page.getByRole("combobox").fill("solar panel watts");
+  await page.getByRole("option", { name: /Orbit Field Notes · p\. 1/ }).first().click();
+  await expect(page.locator(".reader")).toBeVisible();
+
+  await page.goto("/study");
+  await page.getByRole("checkbox", { name: /Orbit Field Notes/ }).check();
+  await page.getByRole("button", { name: /Make \d+ cards/ }).click();
+  await expect(page.getByRole("button", { name: /Review \d+ due/ })).toBeVisible({ timeout: 30_000 });
+
+  // A new table is built in place: documents become columns, facts become rows.
+  await page.goto("/compare");
+  await page.getByRole("button", { name: /Orbit Field Notes/ }).click();
+  await page.getByRole("textbox", { name: "Add a fact to find" }).fill("electrical output");
+  await page.keyboard.press("Enter");
+  await page.getByRole("button", { name: "Fill 1 cell" }).click();
+  await expect(page.locator(".grid-cell--found").first()).toContainText("184 watts", { timeout: 30_000 });
   expect(errors).toEqual([]);
 });
 
@@ -49,7 +123,8 @@ test("general chat is labelled, and stopping keeps the partial answer", async ({
   await page.getByRole("textbox", { name: "Message" }).fill("Tell me something general");
   await page.keyboard.press("Enter");
   const answer = page.locator(".message--assistant").last();
-  await expect(answer.getByText(/General answer/)).toBeVisible({ timeout: 20_000 });
+  await expect(answer.getByRole("img", { name: /General answer, not from your documents/ })).toBeVisible({ timeout: 20_000 });
+  await expect(answer.getByText("From your documents")).toHaveCount(0);
   await expect(answer.locator(".prose")).toContainText("general answer");
 
   await page.getByRole("textbox", { name: "Message" }).fill("Another question");
@@ -61,7 +136,7 @@ test("general chat is labelled, and stopping keeps the partial answer", async ({
 test("an idle interface stops talking to the server", async ({ page }) => {
   const requests = trackApi(page);
   await page.goto("/library");
-  await expect(page.locator(".doc-row .status--ready").first()).toBeVisible();
+  await expect(page.locator(".doc-card[data-state=ready]").first()).toBeVisible();
   await page.waitForTimeout(1500);
   const settled = requests.length;
   await page.waitForTimeout(4000);
@@ -85,14 +160,14 @@ test("phone layout has no horizontal scrolling and a working menu", async ({ pag
 
 test("removing a document cleans up and conversations keep their text", async ({ page }) => {
   await page.goto("/library");
-  const row = page.locator(".doc-row", { hasText: "Orbit Field Notes" });
+  const row = page.locator(".doc-card", { hasText: "Orbit Field Notes" });
   await row.getByRole("button", { name: /Options for/ }).click();
   await page.getByRole("menuitem", { name: "Remove from library" }).click();
   await page.getByRole("button", { name: "Remove" }).click();
   await expect(page.getByRole("button", { name: /Add your first PDF/ })).toBeVisible();
-  await page.getByRole("link", { name: /How much power was measured/ }).click();
+  await page.getByRole("link", { name: /Much Power Measured/ }).click();
   const answer = page.locator(".message--assistant").last();
   await expect(answer.locator(".prose")).toBeVisible();
-  await answer.locator(".source").first().click();
+  await answer.locator(".source-chip").first().click();
   await expect(page.getByText(/removed from the library/)).toBeVisible();
 });

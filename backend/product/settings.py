@@ -5,14 +5,22 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, fields
 import math
 import re
-from typing import Any
+from typing import Any, Callable
 
 from .db import Database, dumps, loads
 from .ollama import ModelInfo, valid_model_name
+from .providers import embeds_images, is_multimodal, is_research
+from .thinking import CHOICES as THINKING_CHOICES
 
 
 RECOMMENDED_EMBEDDING_MODEL = "nomic-embed-text"
 RECOMMENDED_CHAT_MODEL = "gemma3:4b"
+RECOMMENDED_VISUAL_MODEL = "embeddinggemma-2:740m"
+#: How search works. "unified": one multimodal model embeds passages and pictures into one space.
+#: "specialized": separate passage and picture models. "text": passages only; pictures are found by
+#: their captions. None: not chosen, so passages keep their model and pictures use an installed,
+#: measured multimodal model when there is one.
+RETRIEVAL_MODES = ("unified", "specialized", "text")
 _KEEP_ALIVE = re.compile(r"^(?:0|-1|[1-9][0-9]{0,3}[smh])$")
 
 
@@ -31,9 +39,18 @@ class Settings:
     max_answer_tokens: int = 1024
     sources_per_answer: int = 8
     keep_alive: str = "5m"
+    #: The model that looks at figures; ``None`` picks one that can read images.
+    vision_model: str | None = None
+    #: Whether answers think first, for models that can: "off", "on" or a level the model offers.
+    thinking: str = "off"
+    #: Whether saved memories are given to answers that are not from documents.
+    memory_enabled: bool = False
+    retrieval_mode: str | None = None
+    #: The picture model in specialized mode.
+    visual_model: str | None = None
 
     def validate(self) -> "Settings":
-        for name in ("chat_model", "embedding_model"):
+        for name in ("chat_model", "embedding_model", "vision_model", "visual_model"):
             value = getattr(self, name)
             if value is not None and not valid_model_name(value):
                 raise SettingsError(name)
@@ -44,6 +61,12 @@ class Settings:
             value = getattr(self, name)
             if isinstance(value, bool) or not isinstance(value, int) or not low <= value <= high:
                 raise SettingsError(name)
+        if self.retrieval_mode is not None and self.retrieval_mode not in RETRIEVAL_MODES:
+            raise SettingsError("retrieval_mode")
+        if self.thinking not in THINKING_CHOICES:
+            raise SettingsError("thinking")
+        if not isinstance(self.memory_enabled, bool):
+            raise SettingsError("memory_enabled")
         if not isinstance(self.keep_alive, str) or not _KEEP_ALIVE.fullmatch(self.keep_alive):
             raise SettingsError("keep_alive")
         return self
@@ -111,7 +134,46 @@ def pick_embedding_model(models: list[ModelInfo], preferred: str | None) -> str 
     names = {model.name for model in embedders}
     if preferred:
         return preferred if preferred in names else None
+    # Research models are only ever chosen by hand.
+    embedders = [model for model in embedders if not is_research(model.name)]
     for model in embedders:
         if model.name.split(":")[0] == RECOMMENDED_EMBEDDING_MODEL:
             return model.name
     return embedders[0].name if embedders else None
+
+
+@dataclass(frozen=True)
+class VisualChoice:
+    """What the settings ask picture search to use."""
+
+    mode: str                       # the effective configuration: "unified", "specialized" or "text"
+    model: str | None = None        # the picture model; None: no picture search
+    problem: str | None = None      # why the chosen configuration cannot be built
+
+
+def pick_visual_model(models: list[ModelInfo], settings: Settings, text_model: str | None,
+                      calibrated: Callable[[str], bool] = lambda _name: True) -> VisualChoice:
+    """The picture model for the chosen configuration. A chosen model is never silently replaced.
+
+    ``calibrated`` limits the automatic choice to models whose display thresholds were measured.
+    """
+    by_name = {model.name: model for model in models}
+    text = by_name.get(text_model or "")
+    mode = settings.retrieval_mode
+    if mode == "text":
+        return VisualChoice("text")
+    if mode == "unified":
+        if text is None:
+            return VisualChoice("unified", problem="text_model_missing")
+        return VisualChoice("unified", text.name) if is_multimodal(text) else VisualChoice("unified", problem="model_not_multimodal")
+    if mode == "specialized":
+        chosen = by_name.get(settings.visual_model or "")
+        if chosen is None:
+            return VisualChoice("specialized", problem="visual_model_missing" if settings.visual_model else "visual_model_unset")
+        return VisualChoice("specialized", chosen.name) if embeds_images(chosen) else VisualChoice("specialized", problem="model_cannot_see")
+    if text is not None and is_multimodal(text) and calibrated(text.name):
+        return VisualChoice("unified", text.name)
+    for model in models:
+        if not is_research(model.name) and embeds_images(model) and calibrated(model.name):
+            return VisualChoice("specialized", model.name)
+    return VisualChoice("text")

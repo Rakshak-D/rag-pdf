@@ -15,14 +15,14 @@
       "scripts"
     ]
   },
-  "finding_count": 175,
+  "finding_count": 164,
   "rule_counts": {
-    "E402": 26,
+    "E402": 22,
     "E701": 24,
-    "E702": 94,
+    "E702": 93,
     "E731": 3,
-    "F401": 19,
-    "F841": 9
+    "F401": 18,
+    "F841": 4
   },
   "file_counts": {
     "backend/api/bootstrap.py": 1,
@@ -38,7 +38,6 @@
     "backend/experiments/ablation_runner.py": 1,
     "backend/experiments/evaluation_runner.py": 8,
     "backend/experiments/run_plan.py": 1,
-    "backend/local_gateway.py": 1,
     "backend/model_lifecycle.py": 2,
     "backend/services/ask_service.py": 1,
     "backend/services/bootstrap_jobs.py": 1,
@@ -46,10 +45,7 @@
     "backend/services/index_selection.py": 3,
     "backend/services/job_manager.py": 2,
     "backend/vectorstore/chroma_store.py": 8,
-    "scripts/authenticated_browser_e2e.py": 4,
-    "scripts/authenticated_browser_e2e_linux.py": 1,
     "scripts/bootstrap_http_smoke.py": 7,
-    "scripts/bootstrap_vite_smoke.py": 5,
     "scripts/index_bootstrap.py": 5,
     "scripts/local_runtime_smoke.py": 16,
     "scripts/manual_report_evaluation_smoke.py": 4,
@@ -1318,21 +1314,6 @@
       ]
     },
     {
-      "path": "backend/local_gateway.py",
-      "code": "F401",
-      "message": "`typing.Any` imported but unused",
-      "fingerprint": "sha256:063e3d97fbe5c7382df417aae2453be61a01861561f37741b5ce484cfd6551d0",
-      "occurrences": 1,
-      "locations": [
-        {
-          "row": 14,
-          "column": 20,
-          "end_row": 14,
-          "end_column": 23
-        }
-      ]
-    },
-    {
       "path": "backend/model_lifecycle.py",
       "code": "F401",
       "message": "`gc` imported but unused",
@@ -1558,81 +1539,6 @@
       ]
     },
     {
-      "path": "scripts/authenticated_browser_e2e.py",
-      "code": "F841",
-      "message": "Local variable `bootstrap_root` is assigned to but never used",
-      "fingerprint": "sha256:ce3ff4deaed67ec8ce2d0bf51517e99d3a275aebf968b852a3d827641f1df038",
-      "occurrences": 1,
-      "locations": [
-        {
-          "row": 1167,
-          "column": 9,
-          "end_row": 1167,
-          "end_column": 23
-        }
-      ]
-    },
-    {
-      "path": "scripts/authenticated_browser_e2e.py",
-      "code": "F841",
-      "message": "Local variable `ordinary_report` is assigned to but never used",
-      "fingerprint": "sha256:4030114d6ea27b145163992e7e9ab2cf35f183e67ee5a1313e4bc9976a71e44c",
-      "occurrences": 1,
-      "locations": [
-        {
-          "row": 1378,
-          "column": 5,
-          "end_row": 1378,
-          "end_column": 20
-        }
-      ]
-    },
-    {
-      "path": "scripts/authenticated_browser_e2e.py",
-      "code": "F841",
-      "message": "Local variable `ordinary_root` is assigned to but never used",
-      "fingerprint": "sha256:43915c2ceebda0a6aa7df9ae4aadc4d67953dcc7725ed43965780e6802284f9a",
-      "occurrences": 1,
-      "locations": [
-        {
-          "row": 1162,
-          "column": 9,
-          "end_row": 1162,
-          "end_column": 22
-        }
-      ]
-    },
-    {
-      "path": "scripts/authenticated_browser_e2e.py",
-      "code": "F841",
-      "message": "Local variable `ordinary_source` is assigned to but never used",
-      "fingerprint": "sha256:ab737bacacab29a0fa66c17ed9f18deafb86e19c6c7298685b36f45edab8901c",
-      "occurrences": 1,
-      "locations": [
-        {
-          "row": 1368,
-          "column": 5,
-          "end_row": 1368,
-          "end_column": 20
-        }
-      ]
-    },
-    {
-      "path": "scripts/authenticated_browser_e2e_linux.py",
-      "code": "F841",
-      "message": "Local variable `exc` is assigned to but never used",
-      "fingerprint": "sha256:dbb887a174b077e165b7085741031335537c54b87cbb05e16ea04fd0f580827a",
-      "occurrences": 1,
-      "locations": [
-        {
-          "row": 2128,
-          "column": 30,
-          "end_row": 2128,
-          "end_column": 33
-        }
-      ]
-    },
-    {
       "path": "scripts/bootstrap_http_smoke.py",
       "code": "E402",
       "message": "Module level import not at top of file",
@@ -1734,81 +1640,6 @@
           "column": 1,
           "end_row": 27,
           "end_column": 56
-        }
-      ]
-    },
-    {
-      "path": "scripts/bootstrap_vite_smoke.py",
-      "code": "E402",
-      "message": "Module level import not at top of file",
-      "fingerprint": "sha256:03a93c8b109a7ea42a2b83136f0c3228486b1341930fafebcda915b08320de5c",
-      "occurrences": 1,
-      "locations": [
-        {
-          "row": 22,
-          "column": 1,
-          "end_row": 22,
-          "end_column": 60
-        }
-      ]
-    },
-    {
-      "path": "scripts/bootstrap_vite_smoke.py",
-      "code": "E402",
-      "message": "Module level import not at top of file",
-      "fingerprint": "sha256:4ccc365cda3db169d211aa11c1cf681b5d574555989005b0834d66c85d7e7ed9",
-      "occurrences": 1,
-      "locations": [
-        {
-          "row": 24,
-          "column": 1,
-          "end_row": 24,
-          "end_column": 36
-        }
-      ]
-    },
-    {
-      "path": "scripts/bootstrap_vite_smoke.py",
-      "code": "E402",
-      "message": "Module level import not at top of file",
-      "fingerprint": "sha256:9678d8cb2ec4830386c5dcae6dde31e40b2f3685dbad6abc38b9585b3790d00a",
-      "occurrences": 1,
-      "locations": [
-        {
-          "row": 21,
-          "column": 1,
-          "end_row": 21,
-          "end_column": 45
-        }
-      ]
-    },
-    {
-      "path": "scripts/bootstrap_vite_smoke.py",
-      "code": "E402",
-      "message": "Module level import not at top of file",
-      "fingerprint": "sha256:c179724e941e7e36086356e2e5326018c079c6331f4a88b191fbb70dc514e404",
-      "occurrences": 1,
-      "locations": [
-        {
-          "row": 23,
-          "column": 1,
-          "end_row": 23,
-          "end_column": 56
-        }
-      ]
-    },
-    {
-      "path": "scripts/bootstrap_vite_smoke.py",
-      "code": "E702",
-      "message": "Multiple statements on one line (semicolon)",
-      "fingerprint": "sha256:5d229407ad3fa7bd7e533af5ff0190e856e5ab1983bb047daf69dd73189f9f35",
-      "occurrences": 1,
-      "locations": [
-        {
-          "row": 127,
-          "column": 23,
-          "end_row": 127,
-          "end_column": 24
         }
       ]
     },

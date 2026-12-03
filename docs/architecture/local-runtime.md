@@ -1,5 +1,7 @@
 # Local experiment API runtime
 
+This guide records the historical research API and its former workbench workflow. For the current SQLite-based application and launcher, see the [project README](../../README.md) and [local storage guide](../operations/local-storage.md). The former browser workbench is retired.
+
 The API remains dependency-injected: [`create_app()`](../../backend/app/main.py) still accepts an already configured `ExperimentService`. The separate [`backend.app.runtime`](../../backend/app/runtime.py) composition root loads local settings, validates paths, creates the artifact store, SQLite catalog and job manager, and assembles the existing service and Starlette app. It does not create a global app at import time.
 
 ## Configuration

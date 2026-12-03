@@ -32,7 +32,7 @@ export function SetupChecklist() {
     items.push({
       key: "ollama",
       title: "Start Ollama",
-      text: `RAG-PDF uses Ollama to run models on this computer. Install it from ollama.com, start it, and this message will clear. (Looking at ${status.ollama.url})`,
+      text: `RAG-PDF runs its models with Ollama on this computer. Install it from ollama.com and start it; this clears by itself. (Looking at ${status.ollama.url})`,
     });
   } else {
     if (!status.chat_model.name) {
@@ -55,7 +55,7 @@ export function SetupChecklist() {
   if (!items.length) return null;
   return (
     <section className="setup" aria-label="Finish setting up">
-      <Icon name="sparkle" size={18} />
+      <Icon name="alert" size={18} />
       <div className="setup__body">
         <h3>Finish setting up</h3>
         <ul>

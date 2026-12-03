@@ -12,7 +12,7 @@ import pytest
 
 from backend.product.chat import normalize_citations
 from backend.product.retrieval import lexical_query
-from tests.product.conftest import HEADERS, pdf_bytes
+from tests.product.conftest import HEADERS, answer_events, pdf_bytes
 
 
 MARS = ("The Curiosity rover landed in Gale Crater in August 2012. Its radioisotope power system supplied about 110 watts. "
@@ -94,11 +94,13 @@ def test_general_answer_is_labelled_and_persisted(harness):
     assert [event["type"] for event in events][:2] == ["accepted", "start"]
     done = events[-1]
     assert done["type"] == "done" and done["message"]["mode"] == "general" and done["message"]["sources"] == []
-    system = harness.fake.chat_requests[-1]["messages"][0]["content"]
+    system = harness.fake.answer_requests[-1]["messages"][0]["content"]
     assert "No documents are attached" in system
     stored = harness.client.get(f"/api/conversations/{conversation['id']}").json()
     assert [m["role"] for m in stored["messages"]] == ["user", "assistant"]
-    assert stored["title"] == "What is six times seven?"
+    # The model names the conversation after the answer; the title is stored and sent on the same stream.
+    assert harness.titles == [{"type": "title", "conversation_id": conversation["id"], "title": "Six Times Seven"}]
+    assert stored["title"] == "Six Times Seven" and stored["title_source"] == "model"
 
 
 def test_grounded_answer_cites_only_attached_documents(harness):
@@ -113,7 +115,7 @@ def test_grounded_answer_cites_only_attached_documents(harness):
     assert message["mode"] == "documents" and "[1]" in message["content"]
     assert message["sources"][0]["cited"] is True and message["sources"][0]["page"] == 1
     assert message["sources"][0]["rects"]
-    prompt = harness.fake.chat_requests[-1]["messages"][-1]["content"]
+    prompt = harness.fake.answer_requests[-1]["messages"][-1]["content"]
     assert "Hubble" not in prompt and "4.2 billion" in prompt
 
 
@@ -231,10 +233,22 @@ def test_documents_wait_for_the_embedding_model_then_resume(harness):
 
 
 def test_changing_the_embedding_model_reindexes(harness):
-    harness.fake.models.append({"name": "other-embed:latest", "model": "other-embed:latest", "size": 1, "details": {}, "capabilities": ["embedding"]})
+    harness.fake.models.append({"name": "other-embed:latest", "model": "other-embed:latest", "size": 1, "details": {},
+                                "digest": "b" * 64, "capabilities": ["embedding"]})
     document = harness.wait_document(harness.upload(pdf_bytes(MARS))["id"])
     assert document["embedding_model"] == "nomic-embed-text:latest"
+    harness.fake.fail_embed_models.add("other-embed:latest")
+    before = harness.fake.embed_calls
     harness.client.put("/api/settings", json={"embedding_model": "other-embed:latest"}, headers=HEADERS)
+    deadline = time.monotonic() + 10
+    while harness.fake.embed_calls == before and time.monotonic() < deadline:
+        time.sleep(0.05)
+    assert harness.fake.embed_calls > before
+    preserved = harness.client.get(f"/api/documents/{document['id']}").json()
+    assert preserved["status"] == "ready" and preserved["embedding_model"] == "nomic-embed-text:latest"
+    assert harness.client.get("/api/search", params={"q": "Curiosity"}).json()["semantic"]
+    harness.fake.fail_embed_models.clear()
+    harness.app.app.state.services.indexer.invalidate_models()
     deadline = time.monotonic() + 20
     while time.monotonic() < deadline:
         document = harness.client.get(f"/api/documents/{document['id']}").json()
@@ -242,6 +256,74 @@ def test_changing_the_embedding_model_reindexes(harness):
             break
         time.sleep(0.05)
     assert document["embedding_model"] == "other-embed:latest"
+
+
+def test_retagged_embedder_does_not_search_old_same_dimension_vectors(harness):
+    document = harness.wait_document(harness.upload(pdf_bytes(MARS))["id"])
+    services = harness.app.app.state.services
+    services.indexer.stop()
+    model = document["embedding_model"]
+    retriever = services.retriever
+    assert any(hit.dense is not None for hit in retriever.search(["Curiosity"], [document], model, 8))
+    entry = next(item for item in harness.fake.models if item["name"] == model)
+    entry["digest"] = "c" * 64
+    hits = retriever.search(["Curiosity"], [document], model, 8)
+    assert hits and all(hit.dense is None for hit in hits)
+
+
+def test_staged_rebuild_survives_worker_restart_without_partial_cutover(harness):
+    import threading
+
+    from backend.product.indexer import Indexer
+
+    first = harness.wait_document(harness.upload(pdf_bytes(MARS), "mars.pdf")["id"])
+    second = harness.wait_document(harness.upload(pdf_bytes(HUBBLE), "hubble.pdf")["id"])
+    services = harness.app.app.state.services
+    services.indexer.stop()
+    backup_model = first["embedding_model"]
+    target = "embeddinggemma-2:740m"
+    harness.fake.models.append({"name": target, "digest": "e" * 64, "capabilities": ["embedding"], "test_dimension": 16})
+    services.settings.update({"embedding_model": target})
+
+    def worker():
+        return Indexer(services.db, harness.config, services.ollama, services.settings)
+
+    before_restart = worker()
+    before_restart._embed(first["id"], threading.Event(), rebuild=True)
+    with services.db.connect() as conn:
+        assert conn.execute("SELECT count(*) FROM staged_embeddings").fetchone()[0] == first["chunk_count"]
+        assert {row[0] for row in conn.execute("SELECT embedding_model FROM documents")} == {backup_model}
+    stopped = threading.Event()
+    stopped.set()
+    before_restart._embed(second["id"], stopped, rebuild=True)
+    assert harness.client.get("/api/search", params={"q": "Curiosity"}).json()["semantic"]
+
+    after_restart = worker()
+    assert after_restart._embedder() == target
+    assert after_restart._next() == (second["id"], "reembed")
+    after_restart._embed(second["id"], threading.Event(), rebuild=True)
+    with services.db.connect() as conn:
+        assert conn.execute("SELECT count(*) FROM staged_embeddings").fetchone()[0] == 0
+        installed = conn.execute("SELECT DISTINCT embedding_model, embedding_key FROM documents").fetchall()
+        assert len(installed) == 1 and installed[0]["embedding_model"] == target
+        assert installed[0]["embedding_key"].endswith(":16")
+        assert {row[0] for row in conn.execute("SELECT DISTINCT length(embedding) FROM chunks")} == {16 * 4}
+    assert harness.client.get("/api/search", params={"q": "Curiosity"}).json()["semantic"]
+
+
+def test_reinstalling_an_old_model_does_not_steal_an_empty_library_cutover(harness):
+    first = harness.wait_document(harness.upload(pdf_bytes(MARS), "mars.pdf")["id"])
+    assert harness.client.delete(f"/api/documents/{first['id']}", headers=HEADERS).status_code == 204
+    old = next(model for model in harness.fake.models if model["name"] == first["embedding_model"])
+    harness.fake.models.remove(old)
+    target = "other-embed:latest"
+    harness.fake.models.append({"name": target, "digest": "b" * 64, "capabilities": ["embedding"]})
+    harness.client.put("/api/settings", json={"embedding_model": target}, headers=HEADERS).raise_for_status()
+    second = harness.wait_document(harness.upload(pdf_bytes(HUBBLE), "hubble.pdf")["id"])
+    assert second["embedding_model"] == target
+    harness.fake.models.append(old)
+    result = harness.client.get("/api/search", params={"q": "Hubble"}).json()
+    assert result["semantic"] and result["passages"][0]["document_id"] == second["id"]
 
 
 def test_model_install_streams_progress(harness):
@@ -359,7 +441,7 @@ def test_answer_deadline_stops_generation_keeps_partial_text_and_frees_the_slot(
             fake.answer = "Short answer."
             with client.stream("POST", f"/api/conversations/{conversation['id']}/messages",
                                json={"content": "Again"}, headers=HEADERS) as response:
-                again = [json.loads(line) for line in response.iter_lines() if line]
+                again = answer_events([json.loads(line) for line in response.iter_lines() if line])
             assert again[-1]["type"] == "done"  # both generation slots were released
 
 
@@ -381,11 +463,12 @@ def test_retrieval_never_returns_passages_outside_the_attached_documents(harness
     retriever = services.retriever
     with services.db.connect() as conn:
         hubble_ids = [row["id"] for row in conn.execute("SELECT id FROM chunks WHERE document_id = ?", (hubble["id"],))]
+        identity = conn.execute("SELECT embedding_key FROM documents WHERE id=?", (mars["id"],)).fetchone()[0]
     model = mars["embedding_model"]
     # Poison the Mars cache entry with Hubble's passage ids.
     from tests.support.fake_ollama import DIM as dimension
     poisoned = (np.asarray(hubble_ids, dtype=np.int64), np.ones((len(hubble_ids), dimension), dtype=np.float32))
-    retriever._cache[(mars["id"], model, float(mars["indexed_at"]))] = poisoned
+    retriever._cache[(mars["id"], identity, float(mars["indexed_at"]))] = poisoned
     hits = retriever.search(["How was the telescope serviced, and how much power did the rover have?"], [mars], model, 8)
     assert hits and {hit.document_id for hit in hits} == {mars["id"]}
 
@@ -518,3 +601,12 @@ def test_titles_from_file_names_read_naturally():
     assert title_from_filename("Orbit_Field_Notes.pdf") == "Orbit Field Notes"
     assert title_from_filename("COVID-19 report.pdf") == "COVID-19 report"
     assert title_from_filename("iPhone-guide.pdf") == "iPhone guide"
+
+def test_balanced_retrieval_keeps_identical_passages_from_distinct_sources():
+    from backend.product.retrieval import Hit, balance
+
+    def hit(chunk, doc, page):
+        return Hit(chunk, doc, doc, page, "The sample was stored at 4 C.", [], 1.0)
+
+    shown = balance([hit(1, "a", 1), hit(2, "a", 2), hit(3, "b", 3)], 3, 2)
+    assert [(item.document_id, item.page) for item in shown] == [("a", 1), ("b", 3)]

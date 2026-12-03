@@ -35,7 +35,7 @@ export function Dialog({ open, title, onClose, children, actions, size = "small"
         <div className="dialog__body">
           <h2 id="dialog-title" className="dialog__title">{title}</h2>
           <div className="dialog__content">{children}</div>
-          <div className="dialog__actions">{actions}</div>
+          {actions ? <div className="dialog__actions">{actions}</div> : null}
         </div>
       ) : null}
     </dialog>

@@ -20,7 +20,8 @@ from typing import Any
 import numpy as np
 
 from .db import Database, loads
-from .ollama import OllamaClient, embedding_prefixes
+from .embedding import build_key, checked_vectors
+from .ollama import OllamaClient, OllamaError, embedding_prefixes
 
 
 _RRF_K = 60
@@ -71,8 +72,8 @@ class Retriever:
         self._cache: OrderedDict[tuple[str, str, float], tuple[np.ndarray, np.ndarray]] = OrderedDict()
         self._cache_bytes = 0
 
-    def _vectors(self, document_id: str, model: str, indexed_at: float) -> tuple[np.ndarray, np.ndarray]:
-        key = (document_id, model, indexed_at)
+    def _vectors(self, document_id: str, identity: str, indexed_at: float) -> tuple[np.ndarray, np.ndarray]:
+        key = (document_id, identity, indexed_at)
         with self._lock:
             cached = self._cache.get(key)
             if cached is not None:
@@ -80,8 +81,10 @@ class Retriever:
                 return cached
         with self._db.connect() as conn:
             rows = conn.execute(
-                "SELECT id, embedding FROM chunks WHERE document_id = ? AND embedding IS NOT NULL ORDER BY ordinal",
-                (document_id,),
+                "SELECT c.id, c.embedding FROM chunks c JOIN documents d ON d.id = c.document_id "
+                "WHERE c.document_id = ? AND d.status = 'ready' AND d.embedding_key = ? "
+                "AND d.indexed_at = ? AND length(c.embedding) = ? ORDER BY c.ordinal",
+                (document_id, identity, indexed_at, int(identity.rsplit(":", 1)[1]) * 4),
             ).fetchall()
         if not rows:
             return np.zeros(0, dtype=np.int64), np.zeros((0, 0), dtype=np.float32)
@@ -98,13 +101,18 @@ class Retriever:
                 self._cache_bytes -= old_ids.nbytes + old_matrix.nbytes
         return ids, matrix
 
+    def models(self) -> list[Any]:
+        """Every embedding model that could be searched with."""
+        return self._ollama.list_models()
+
     def forget(self, document_id: str) -> None:
         with self._lock:
             for key in [k for k in self._cache if k[0] == document_id]:
                 ids, matrix = self._cache.pop(key)
                 self._cache_bytes -= ids.nbytes + matrix.nbytes
 
-    def search(self, queries: list[str], documents: list[dict[str, Any]], model: str, limit: int) -> list[Hit]:
+    def search(self, queries: list[str], documents: list[dict[str, Any]], model: str, limit: int,
+               balanced: bool = True, *, subject_queries: bool = False) -> list[Hit]:
         """Return up to ``limit`` passages from ``documents`` (ready, embedded with ``model``)."""
         if not documents or not queries:
             return []
@@ -114,16 +122,30 @@ class Retriever:
         dense_score: dict[int, float] = {}
         lexical_rank: dict[int, int] = {}
 
+        # Scope title-conditioned queries to their own document. Otherwise a title can
+        # promote passages from the other document that merely mention the subject.
+        scoped = documents if subject_queries and balanced and len(documents) > 1 else []
+        scoped_ranks: list[list[int]] = []
         # Dense: one embedding call for all query variants.
         _, query_prefix = embedding_prefixes(model)
-        query_vectors = self._ollama.embed(model, [query_prefix + query for query in queries], keep_alive="5m")
+        inputs = [query_prefix + query for query in queries]
+        inputs.extend(f"{query_prefix}{doc['title']}: {queries[0]}" for doc in scoped)
+        identity = ""
+        try:
+            digest = self._ollama.embedding_digest(model)
+            query_vectors = checked_vectors(self._ollama, model, digest, inputs, keep_alive="5m")
+            identity = f"{build_key(model, digest, 'passage-title-v1')}:{query_vectors.shape[1]}"
+        except OllamaError as exc:
+            if exc.code not in {"embedding_model_unavailable", "embedding_model_changed", "invalid_embeddings"}:
+                raise
+            query_vectors = []
         for weight, raw in zip([1.0] + [0.6] * (len(queries) - 1), query_vectors):
             vector = np.asarray(raw, dtype=np.float32)
             norm = float(np.linalg.norm(vector)) or 1.0
             vector = vector / norm
             id_parts, score_parts = [], []
             for doc in documents:
-                ids, matrix = self._vectors(doc["id"], model, float(doc["indexed_at"] or 0))
+                ids, matrix = self._vectors(doc["id"], identity, float(doc["indexed_at"] or 0))
                 if matrix.size and matrix.shape[1] == vector.shape[0]:
                     id_parts.append(ids)
                     score_parts.append(matrix @ vector)
@@ -136,6 +158,21 @@ class Retriever:
                 chunk_id = int(all_ids[position])
                 fused[chunk_id] = fused.get(chunk_id, 0.0) + weight / (_RRF_K + rank + 1)
                 dense_score[chunk_id] = max(dense_score.get(chunk_id, -1.0), float(all_scores[position]))
+
+        for doc, raw in zip(scoped, query_vectors[len(queries):]):
+            ids, matrix = self._vectors(doc["id"], identity, float(doc["indexed_at"] or 0))
+            if not matrix.size or matrix.shape[1] != len(raw):
+                continue
+            vector = np.asarray(raw, dtype=np.float32)
+            scores = matrix @ (vector / (float(np.linalg.norm(vector)) or 1.0))
+            count = min(2, max(1, limit // len(scoped)))
+            ranking = []
+            for position in np.argsort(-scores, kind="stable")[:count]:
+                chunk_id = int(ids[position])
+                ranking.append(chunk_id)
+                dense_score.setdefault(chunk_id, float(scores[position]))
+                fused.setdefault(chunk_id, 0.0)
+            scoped_ranks.append(ranking)
 
         # Lexical: BM25 over the same documents.
         expression = lexical_query(queries[0])
@@ -155,7 +192,8 @@ class Retriever:
 
         if not fused:
             return []
-        ranked = sorted(fused, key=lambda chunk_id: -fused[chunk_id])[: _CANDIDATES * 2]
+        anchors = [ranking[level] for level in range(2) for ranking in scoped_ranks if level < len(ranking)]
+        ranked = list(dict.fromkeys([*anchors, *sorted(fused, key=lambda chunk_id: -fused[chunk_id])]))[: _CANDIDATES * 2]
         placeholders = ",".join("?" for _ in ranked)
         scope = ",".join("?" for _ in doc_ids)
         with self._db.connect() as conn:
@@ -170,7 +208,7 @@ class Retriever:
                 dense_score.get(chunk_id), lexical_rank.get(chunk_id))
             for chunk_id in ranked if chunk_id in rows
         ]
-        return balance(hits, limit, len(documents))
+        return balance(hits, limit, len(documents) if balanced else 1)
 
 
 def balance(hits: list[Hit], limit: int, document_count: int) -> list[Hit]:
@@ -196,10 +234,10 @@ def balance(hits: list[Hit], limit: int, document_count: int) -> list[Hit]:
 
 
 def _dedupe(hits: list[Hit]) -> list[Hit]:
-    seen: set[str] = set()
+    seen: set[tuple[str, str]] = set()
     result: list[Hit] = []
     for hit in hits:
-        key = " ".join(hit.text.split()).casefold()
+        key = hit.document_id, " ".join(hit.text.split()).casefold()
         if key in seen:
             continue
         seen.add(key)

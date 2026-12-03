@@ -1,4 +1,4 @@
-# Research workbench and research test suite (in addition to requirements-dev.txt).
+# Optional research APIs, pipeline and test suite (includes requirements-dev.txt).
 # The research pipeline needs PyTorch. For CPU-only synthetic tests install it from
 # the official CPU index first, for example:
 #   python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.5.1+cpu torchvision==0.20.1+cpu

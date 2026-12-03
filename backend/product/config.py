@@ -81,6 +81,23 @@ def _positive_int(raw: str, code: str, maximum: int) -> int:
     return value
 
 
+def _research_python(values: Mapping[str, str], *, real_start: bool) -> Path | None:
+    """The research interpreter: ``RAG_PDF_RESEARCH_PYTHON`` (``off`` disables), or for a normal
+    start the checkout's own ``rag-env`` when it exists. Tests pass an environment and get neither."""
+    raw = values.get("RAG_PDF_RESEARCH_PYTHON", "").strip()
+    if raw.casefold() == "off":
+        return None
+    if raw:
+        candidate = Path(raw).expanduser()
+        if not candidate.is_absolute():
+            raise ConfigurationError("research_python_must_be_absolute")
+        return candidate
+    if not real_start:
+        return None
+    default = PROJECT_ROOT / "rag-env" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+    return default if default.is_file() else None
+
+
 @dataclass(frozen=True)
 class AppConfig:
     """Paths and limits for one running product server."""
@@ -99,6 +116,9 @@ class AppConfig:
     answer_timeout_seconds: int = 600
     research_enabled: bool = False
     dev_origin: str | None = None
+    #: Interpreter for the optional research embedding providers; None leaves them unavailable.
+    research_python: Path | None = None
+    model_cache_dir: Path | None = None
 
     @property
     def database_path(self) -> Path:
@@ -153,6 +173,9 @@ class AppConfig:
                 values.get("RAG_PDF_ANSWER_TIMEOUT", "600").strip(), "answer_timeout_invalid", 24 * 3600),
             "research_enabled": values.get("RAG_PDF_ENABLE_RESEARCH", "").strip() in {"1", "true", "yes"},
             "dev_origin": _dev_origin(values.get("RAG_PDF_DEV_ORIGIN", "").strip()),
+            "research_python": _research_python(values, real_start=environ is None),
+            "model_cache_dir": path("HF_HUB_CACHE", Path(values.get("HF_HOME", "").strip() or Path.home() / ".cache" / "huggingface") / "hub")
+            if environ is None or values.get("HF_HUB_CACHE") else None,
         }
         settings.update({key: value for key, value in overrides.items() if value is not None})
         if "host" in overrides and overrides["host"] is not None:

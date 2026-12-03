@@ -1,4 +1,5 @@
-import { Fragment, type ReactNode } from "react";
+import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Popover } from "../ui/Popover";
 
 interface MarkdownProps {
   text: string;
@@ -6,6 +7,56 @@ interface MarkdownProps {
   sourceCount: number;
   onCitation?: (n: number) => void;
   citedLabel?: (n: number) => string;
+  /** The passage behind a citation, shown when the pointer rests on it. */
+  preview?: (n: number) => { title: string; page: number; text: string } | null;
+  /** Shown under the first block that cites any of these numbers (a figure beside the words about it). */
+  attach?: { numbers: number[]; anchors?: Record<number, number[]>; render: (numbers: number[]) => ReactNode };
+}
+
+function textOf(block: Block): string {
+  if (block.kind === "list") return block.items.join("\n");
+  if (block.kind === "table") return [block.header, ...block.rows].map((row) => row.join(" ")).join("\n");
+  return block.text;
+}
+
+/** For each block, which of the numbers belong after it: cited there for the first time, or (with
+ *  ``anchors``) the first block citing one of the passages a picture shares its page with. */
+export function placeAfter(text: string, numbers: number[], anchors: Record<number, number[]> = {}): number[][] {
+  const left = new Set(numbers);
+  return parseBlocks(text).map((block) => {
+    if (block.kind === "code" || block.kind === "heading") return [];
+    const found: number[] = [];
+    for (const match of textOf(block).matchAll(/\[(\d{1,2})\]/g)) {
+      const cited = Number(match[1]);
+      if (left.delete(cited)) found.push(cited);
+      for (const waiting of [...left]) {
+        if (anchors[waiting]?.includes(cited)) { left.delete(waiting); found.push(waiting); }
+      }
+    }
+    return found;
+  });
+}
+
+/** A citation: opens its passage on click, and previews it when the pointer rests on it. */
+function Citation({ n, label, preview, onOpen }: { n: number; label: string; preview: { title: string; page: number; text: string } | null; onOpen: () => void }) {
+  const ref = useRef<HTMLButtonElement>(null);
+  const [open, setOpen] = useState(false);
+  const timer = useRef(0);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+  const show = () => { window.clearTimeout(timer.current); timer.current = window.setTimeout(() => setOpen(true), 260); };
+  const hide = () => { window.clearTimeout(timer.current); setOpen(false); };
+  return (
+    <>
+      <button ref={ref} type="button" className="citation" onClick={() => { hide(); onOpen(); }} aria-label={label}
+        onMouseEnter={preview ? show : undefined} onMouseLeave={preview ? hide : undefined}>{n}</button>
+      {preview ? (
+        <Popover anchor={ref} open={open} onClose={hide} placement="above" align="center" className="cite-card" surface={{ "aria-hidden": true }}>
+          <span className="cite-card__meta"><span className="cite-card__n">{n}</span>{preview.title} · p. {preview.page}</span>
+          <span className="cite-card__text">{preview.text.length > 320 ? `${preview.text.slice(0, 320).trimEnd()}…` : preview.text}</span>
+        </Popover>
+      ) : null}
+    </>
+  );
 }
 
 type Block =
@@ -99,8 +150,8 @@ function inline(text: string, props: MarkdownProps, keyPrefix: string): ReactNod
       const n = Number(token.slice(1, -1));
       if (n >= 1 && n <= props.sourceCount && props.onCitation) {
         nodes.push(
-          <button key={key} type="button" className="citation" onClick={() => props.onCitation?.(n)}
-            aria-label={props.citedLabel ? props.citedLabel(n) : `Source ${n}`}>{n}</button>,
+          <Citation key={key} n={n} label={props.citedLabel ? props.citedLabel(n) : `Source ${n}`} preview={props.preview?.(n) ?? null}
+            onOpen={() => props.onCitation?.(n)} />,
         );
       } else if (n >= 1 && n <= props.sourceCount) {
         nodes.push(<span key={key} className="citation citation--static">{n}</span>);
@@ -128,9 +179,8 @@ function withBreaks(text: string, props: MarkdownProps, key: string): ReactNode[
 
 export function Markdown(props: MarkdownProps) {
   const blocks = parseBlocks(props.text);
-  return (
-    <div className="prose">
-      {blocks.map((block, index) => {
+  const placed = props.attach ? placeAfter(props.text, props.attach.numbers, props.attach.anchors) : [];
+  const draw = (block: Block, index: number): ReactNode => {
         const key = `b${index}`;
         switch (block.kind) {
           case "heading": {
@@ -159,7 +209,15 @@ export function Markdown(props: MarkdownProps) {
           default:
             return <p key={key}>{withBreaks(block.text, props, key)}</p>;
         }
-      })}
+  };
+  return (
+    <div className="prose">
+      {blocks.map((block, index) => (
+        <Fragment key={`f${index}`}>
+          {draw(block, index)}
+          {placed[index]?.length ? props.attach?.render(placed[index] ?? []) : null}
+        </Fragment>
+      ))}
     </div>
   );
 }

@@ -19,5 +19,6 @@
     "exactOptionalPropertyTypes": true,
     "types": ["vite/client", "vitest/globals", "node"]
   },
-  "include": ["src", "e2e", "vite.config.ts", "playwright.config.ts"]
+  "include": ["src", "e2e", "vite.config.ts", "playwright.product.config.ts"],
+  "exclude": ["e2e/product/bug-hunt-probe.spec.ts"]
 }

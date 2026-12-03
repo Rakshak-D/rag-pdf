@@ -1,114 +1,98 @@
 # RAG-PDF
 
-RAG-PDF is a private, local document assistant. Chat with a local model, attach PDFs to a conversation, and get answers grounded in those documents. Every claim is cited, and each citation opens the original page with the passage highlighted. Documents, conversations and models stay on your computer.
+RAG-PDF is an experimental local-first multimodal RAG application for PDFs. Ask questions about one paper or compare several, then open a citation on the original page. The Library, Notebook, conversations and search indexes stay on the machine. Ollama runs the models locally.
 
-- **One chat for everything.** Without attachments you get a general answer, clearly labelled as such. With PDFs attached, answers come only from those documents. If they don't cover the question, it says so instead of improvising.
-- **Add PDFs anywhere.** Upload from the chat box or the Library. Each PDF is read, indexed and ready in seconds, automatically. There are no index builds or settings to manage.
-- **Check the evidence.** Numbered citations open the source beside the conversation, with the cited passage highlighted on the original page. The full document view also has a reading-order text mode for screen readers.
-- **Compare documents.** Attach several PDFs and retrieval gathers evidence from each one.
+**Release status:** Experimental beta for local startup and retrieval. Cross-document answers can be incomplete or abstain even when retrieval found the relevant passages. The model can also attach a fact to the wrong subject. Read the cited passage before relying on an answer.
 
-## Requirements
+[Quick start](#quick-start) · [Reading and chat](#reading-and-chat) · [Architecture](#architecture) · [Development and research](#development-and-research)
 
-| | |
-|---|---|
-| Python | 3.10 – 3.13 |
-| Node.js | 22.13+ or 24 (used once, to build the interface) |
-| [Ollama](https://ollama.com) | running locally, with one chat model and one embedding model |
+![RAG-PDF showing a cited answer beside the highlighted passage in Orbit Field Notes](examples/demo/reader.png)
 
-RAG-PDF needs no PyTorch or CUDA install. Ollama runs the models and uses your GPU when one is available.
+*The running app with the synthetic Orbit Field Notes fixture and a deterministic test model.*
 
-## Install and start
+## Quick start
 
-Windows (PowerShell), from the checkout:
+You need Python 3.10–3.13 and Node.js 22.13+ or 24. Install [Ollama](https://ollama.com) for indexing and chat. The Library and saved material remain available without a running model. The core Python install does not require PyTorch or CUDA.
+
+**Windows (PowerShell)**
 
 ```powershell
-python -m venv .venv
-.venv\Scripts\python -m pip install -r requirements.txt
-.venv\Scripts\python scripts\start_local_app.py
+python -m venv rag-env
+.\rag-env\Scripts\python.exe -m pip install -r requirements.txt
+.\rag-env\Scripts\python.exe scripts\start_local_app.py
 ```
 
-macOS / Linux:
+**macOS or Linux**
 
 ```bash
-python3 -m venv .venv
-.venv/bin/python -m pip install -r requirements.txt
-.venv/bin/python scripts/start_local_app.py
+python3 -m venv rag-env
+./rag-env/bin/python -m pip install -r requirements.txt
+./rag-env/bin/python scripts/start_local_app.py
 ```
 
-The launcher builds the interface on first run (and whenever it changes), starts the server on <http://127.0.0.1:5173> and opens your browser. Stop it with **Ctrl+C**. Use `--port 5180` for another port, or `--no-browser` to skip opening the browser.
+The launcher builds the web interface and opens <http://127.0.0.1:5173>. Use `--no-browser` to keep it in the terminal, `--port 5180` if the default port is occupied, and Ctrl+C to stop it. Any virtual environment name works when you invoke its interpreter explicitly. Platform coverage varies by test suite. The recent interactive qualification used Windows, and product CI targets Linux.
 
-### First run
+Start Ollama and choose installed models in Settings. For the setup exercised in beta testing, use **Nomic Embed Text** for passages and **Automatic** search with **EmbeddingGemma 2** (`embeddinggemma-2:740m`) installed for pictures. **Text only** is a lower-resource choice. Gemma 4 E2B was used for document chat and LFM3-VL was tested for visual questions. Model capability and grounding vary with the installed Ollama runtime. The project does not download weights during installation.
 
-If something is missing, the chat screen shows a short checklist with a one-click install for each item:
+## Reading and chat
 
-- a **chat model** writes answers. Any installed Ollama chat model works; RAG-PDF picks the most capable one that fits a laptop. `gemma3:4b` is a good start.
-- a **search model** finds passages. `nomic-embed-text` (274 MB) is recommended.
+Open a PDF from the Library, select a passage or draw around a figure, and ask about the selection. Selections can be collected across pages for a single question. The reader supports zoom, outlines, and highlighting. A citation returns to its original document, page and region. Try the synthetic [Orbit Field Notes](examples/demo/Orbit_Field_Notes.pdf) and ask how much power the solar panel produced.
 
-You can also install them yourself with `ollama pull nomic-embed-text`. Everything is changeable later in **Settings**.
+Ordinary document chat can surface related original figures without an explicit image request. A **related, not examined** figure was retrieved for the reader. An examined figure was supplied to a vision model. Both retain source coordinates. A figure displayed beside an answer does not by itself support the answer's claims.
 
-## Using RAG-PDF
+Keep passages and figures in **Notebook**, practise source-linked cards in **Study**, and organise facts by document in **Compare**. Compare's **Extracted** and **Needs review** labels describe the evidence available for a cell. You can correct values manually. Personal memory is opt-in and can be edited or removed in Settings.
 
-1. **Ask anything** in a new chat, or click the paperclip to **upload a PDF** or **choose from your library**.
-2. Attached documents show their preparation status in the chat box. Ask as soon as they're ready; if you ask earlier, RAG-PDF tells you which documents it couldn't search yet.
-3. Click a citation number, or a passage under the answer, to see it highlighted on the original page. **Open full document** shows the whole PDF.
-4. The **Library** lists every document, with search, drag-and-drop upload, rename, retry and remove. Select several documents and choose **Ask about N documents** to start a conversation with them.
-5. Conversations are saved. Rename or delete them from the **…** menu.
+## Architecture
 
-Password-protected PDFs, unreadable files and scanned pages without a text layer are explained in plain language. Scanned documents can be viewed, but their text cannot be searched.
-
-## Where your data lives
-
-| What | Where |
-|---|---|
-| Your PDFs (stored by content hash) | `data/library/` |
-| Conversations, passages, search index, settings | `.local-state/app/rag-pdf.sqlite3` |
-| Temporary files (cleaned automatically) | `.local-temp/app/` |
-| Caches (pip, npm, browsers for tests) | `.local-cache/`, `frontend/.playwright/` |
-
-Set `RAG_PDF_LIBRARY_DIR`, `RAG_PDF_STATE_DIR` or `RAG_PDF_OLLAMA_URL` to change these. Files in the library folder that no longer belong to a document (for example after a removal while the PDF was open) are cleaned up at the next start; other files there are never touched. Ollama's own model store is managed by Ollama. See [docs/operations/local-storage.md](docs/operations/local-storage.md).
-
-## Hardware
-
-The server itself holds no model weights: measured after a full workload, it used 68 MB of working memory and 115 MB committed. Model memory is managed by Ollama, which loads a model when needed and unloads it after **Keep model loaded** (Settings). Measured on a laptop with 16 GB RAM and an RTX 3050 (6 GB):
-
-| Measurement | Result |
-|---|---|
-| Embedding a document | about 100 passages/s (`nomic-embed-text`) |
-| A 4-page PDF | ready in about 3 s |
-| `gemma4:e2b` answers | about 64 tokens/s, fully on the GPU |
-
-If a model doesn't fit in free memory, RAG-PDF says so and suggests a smaller model. Lowering **Model memory (context)** in Settings also reduces memory use. These measurements are examples from one configuration.
-
-## Security
-
-The server listens on `127.0.0.1` only. It rejects requests addressed to another host (DNS rebinding) and requests from other websites (Origin and `Sec-Fetch-Site` checks plus a required client header). PDFs are parsed in a separate process with a memory limit and deadline. On Windows the reader requires a restricted Low-integrity token and a Job Object that prevents child processes. Parsing is refused if those protections cannot be set up. The reader can still read files the account is allowed to read and make network connections. Each answer has a time limit (10 minutes, `RAG_PDF_ANSWER_TIMEOUT` in seconds); stopping an answer, or stopping the server with Ctrl+C, keeps what was written so far. Model output is rendered as text, never as HTML.
-
-## Research workbench
-
-The original research pipeline, notebooks, benchmark v3, historical results and the evaluation workbench (RunPlans, fingerprinted Chroma indexes, evaluation and ablation jobs) remain available. To use the workbench, install the research dependencies and start with `--research`:
-
-```powershell
-.venv\Scripts\python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.5.1+cpu torchvision==0.20.1+cpu
-.venv\Scripts\python -m pip install -r requirements-research.txt
-.venv\Scripts\python scripts\start_local_app.py --research
+```mermaid
+flowchart LR
+    PDF[Local PDF] --> Worker[Restricted PDF extraction and rendering]
+    Worker --> Passages[Page passages and captions]
+    Worker --> Pixels[Rendered figure regions]
+    Passages --> Text[Passage encoder]
+    Pixels --> Visual[Visual encoder and shared-space check]
+    Text --> SQLite[(Local SQLite)]
+    Visual --> SQLite
+    SQLite --> Search[Keyword and compatible vector retrieval]
+    Search --> Evidence[Evidence with document, page and region]
+    Evidence --> Ollama[Local Ollama generation]
+    Evidence --> Reader[Original PDF and related figures]
+    Ollama --> Reader
 ```
 
-For the exact environment the research tests were verified in, install `requirements-research-lock.txt` instead (see the instructions at the top of that file). It opens at <http://127.0.0.1:5173/research/>. Research indexes and reports keep their historical locations (`data/indexes/`, `.local-state/`). Research source PDFs go in `data/research-library/`, separate from your Library. See [notebooks/](notebooks/) and [docs/architecture/](docs/architecture/) for the research design.
+- **Automatic** keeps the passage model and selects a calibrated visual model when available. Passage indexing can complete while the picture provider qualifies.
+- **One model** uses a qualified shared visual and text space. **Two models** uses separate passage and visual encoders. **Text only** finds pictures through captions and nearby text.
+- Index identities include the model digest, dimensions and embedding recipe. Retrieval compares vectors within compatible spaces. An index replacement is built alongside the active index and switched transactionally.
 
-## Development
+The [local storage guide](docs/operations/local-storage.md) explains libraries, backups and override paths. Restricted PDF workers and loopback request checks limit exposure. The app is intended for use on a user's own machine.
 
-```powershell
-.venv\Scripts\python -m pip install -r requirements-dev.txt
-.venv\Scripts\python -m pytest tests\product           # application backend
-cd frontend; npm ci; npm test; npm run build             # interface unit tests and build
-npx playwright test --config playwright.product.config.ts  # browser journeys (uses installed Edge/Chromium)
-..\.venv\Scripts\python ..\scripts\product_acceptance.py   # real-model acceptance with your Ollama
-```
+See [Windows desktop readiness](docs/operations/desktop-readiness.md) for the standalone-window and packaging options.
 
-For live interface development, run the server (`python -m backend.product`) with `RAG_PDF_DEV_ORIGIN=http://127.0.0.1:5174`, then `npm run dev` in `frontend/`.
+## Development and research
 
-See the [local runtime architecture](docs/architecture/local-runtime.md), [historical demo](docs/DEMO.md), and [release qualification and integration evidence](https://github.com/Rakshak-D/rag-pdf/pull/15).
+Install `requirements-dev.txt` in the environment used for product tests. Run `python -m pytest tests/product` with that interpreter. In `frontend/`, run `npm ci`, `npm test`, `npm run typecheck`, and `npm run build`. The [CI guide](docs/operations/product-pr-ci.md) covers browser tests and the test matrix. For browser tests, set `PYTHON` to a different interpreter if your environment is elsewhere.
+
+The original research pipeline uses BGE, OpenCLIP and ChromaDB, with hybrid retrieval and reranking. Its dependencies and historical locks are separate from the product install. Research commands and notebooks belong in a qualified research environment. The product can optionally expose locally cached BGE and OpenCLIP encoders through an isolated worker. Set `RAG_PDF_RESEARCH_PYTHON=off` to disable that worker. See the [environment guide](docs/operations/python-environments.md) and [historical research architecture](docs/architecture/local-runtime.md).
+
+<details>
+<summary>Qualification limits and repeatable checks</summary>
+
+The real-model acceptance script is `scripts/product_acceptance.py`. It uses disposable storage and installed Ollama models. The scripted comparison check verifies that both documents were cited. Inspect the response itself for a meaningful comparison. Stable grounding has not qualified, and the optional research stack has unresolved Chroma cold-read failures and dependency advisories.
+
+The deterministic browser suite uses a local Ollama stand-in. It verifies the interface and the evidence lifecycle independently of model quality.
+
+</details>
+
+### PDF test fixtures
+
+Some backend and browser regressions and the real-model acceptance suite use the original NASA PDFs to preserve their page geometry and image content. For source distributions that supply these fixtures separately, obtain them from the original publisher and place them under `data/pdf/` with the filenames below. Verify the files with PowerShell's `Get-FileHash`. NASA's terms and any credits in the documents apply.
+
+| Local filename | Publisher source | SHA-256 |
+| --- | --- | --- |
+| `mars-science-laboratory.pdf` | [NASA Mars fact sheet](https://mars.nasa.gov/internal_resources/824/) | `2baee40744fc1c35b3ad015f8672a45710ac6bd9124a4041cfc0d7bfba4e10f6` |
+| `highlights_of_hubbles_exploration_of_the_universe.pdf` | [NASA Hubble highlights](https://www.nasa.gov/wp-content/uploads/2017/01/highlights_of_hubbles_exploration_of_the_universe_0.pdf?emrc=712e38) | `48c868ae611dd61a998f78b7b6da3762ccd74d490487a2538458ff176e3fa47b` |
+| `Voyager Grand Tour PDF.pdf` | [NASA Technical Reports Server record](https://ntrs.nasa.gov/citations/20170009181) | `b620fa483aafbf01104aaf0e433f1dd67d6de65fd881897cee9079e73de69c91` |
 
 ## License
 
-MIT. See [LICENSE](LICENSE).
+Project code is [MIT-licensed](LICENSE). Third-party document fixtures retain their own terms.

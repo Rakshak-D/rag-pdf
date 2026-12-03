@@ -1,7 +1,7 @@
 """Start RAG-PDF: one local server for the interface, your documents and conversations.
 
     python scripts/start_local_app.py            # open http://127.0.0.1:5173
-    python scripts/start_local_app.py --research # also serve the research workbench
+    python scripts/start_local_app.py --research # also serve the research APIs
 
 The launcher keeps caches and temporary files inside this checkout, builds the
 interface when it is missing or out of date, and stops cleanly on Ctrl+C.
@@ -62,8 +62,7 @@ def _newest(paths: list[Path]) -> float:
 
 def ensure_interface(force: bool = False) -> None:
     built = FRONTEND / "dist" / "index.html"
-    sources = [FRONTEND / "src", FRONTEND / "public", FRONTEND / "index.html", FRONTEND / "research.html",
-               FRONTEND / "package-lock.json", FRONTEND / "vite.config.ts"]
+    sources = [FRONTEND / "src", FRONTEND / "public", FRONTEND / "index.html", FRONTEND / "package-lock.json", FRONTEND / "vite.config.ts"]
     if not force and built.is_file() and built.stat().st_mtime >= _newest(sources):
         return
     npm = shutil.which("npm") or shutil.which("npm.cmd")
@@ -101,9 +100,9 @@ def check_dependencies() -> None:
         raise SystemExit(
             "Missing Python packages: " + ", ".join(missing) + ".\n"
             "Create the environment once:\n"
-            "  python -m venv .venv\n"
-            "  .venv\\Scripts\\python -m pip install -r requirements.txt   (Windows)\n"
-            "  .venv/bin/python -m pip install -r requirements.txt       (macOS/Linux)\n"
+            "  python -m venv rag-env\n"
+            "  rag-env\\Scripts\\python -m pip install -r requirements.txt   (Windows)\n"
+            "  rag-env/bin/python -m pip install -r requirements.txt       (macOS/Linux)\n"
             "then start RAG-PDF with that interpreter."
         )
 
@@ -121,7 +120,7 @@ def ollama_note(url: str) -> str:
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Start RAG-PDF")
     parser.add_argument("--port", type=int, default=int(os.environ.get("RAG_PDF_PORT", "5173")))
-    parser.add_argument("--research", action="store_true", help="also serve the research workbench at /research/")
+    parser.add_argument("--research", action="store_true", help="also serve the research APIs (/api/v1, /bootstrap-api)")
     parser.add_argument("--no-browser", action="store_true", help="do not open a browser window")
     parser.add_argument("--rebuild", action="store_true", help="rebuild the interface even if it looks current")
     args = parser.parse_args(argv)
@@ -151,7 +150,7 @@ def main(argv: list[str] | None = None) -> int:
     print(f"Library: {config.library_dir}")
     print(f"RAG-PDF is running at {url}  (press Ctrl+C to stop)")
     if args.research:
-        print(f"Research workbench: {url}research/")
+        print(f"Research APIs: {url}api/v1/ and {url}bootstrap-api/")
     if not args.no_browser:
         threading.Timer(1.2, lambda: webbrowser.open(url)).start()
     server = uvicorn.Server(uvicorn.Config(app, host=config.host, port=config.port, log_level="warning",
