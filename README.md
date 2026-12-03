@@ -72,7 +72,7 @@ See [Windows desktop readiness](docs/operations/desktop-readiness.md) for the st
 
 Install `requirements-dev.txt` in the environment used for product tests. Run `python -m pytest tests/product` with that interpreter. In `frontend/`, run `npm ci`, `npm test`, `npm run typecheck`, and `npm run build`. The [CI guide](docs/operations/product-pr-ci.md) covers browser tests and the test matrix. For browser tests, set `PYTHON` to a different interpreter if your environment is elsewhere.
 
-The original research pipeline uses BGE, OpenCLIP and ChromaDB, with hybrid retrieval and reranking. Its dependencies and historical locks are separate from the product install. Research commands and notebooks belong in a qualified research environment. The product can optionally expose locally cached BGE and OpenCLIP encoders through an isolated worker. Set `RAG_PDF_RESEARCH_PYTHON=off` to disable that worker. See the [environment guide](docs/operations/python-environments.md) and [historical research architecture](docs/architecture/local-runtime.md).
+The original research pipeline uses BGE, OpenCLIP and ChromaDB, with hybrid retrieval and reranking. Its dependencies and historical locks are separate from the product install. Research commands and notebooks belong in a qualified research environment. The product can optionally expose locally cached BGE and OpenCLIP encoders through an isolated worker. Set `RAG_PDF_RESEARCH_PYTHON=off` to disable that worker. See the [environment guide](docs/operations/local-storage.md#python-environments) and [historical research architecture](docs/architecture/local-runtime.md).
 
 <details>
 <summary>Qualification limits and repeatable checks</summary>

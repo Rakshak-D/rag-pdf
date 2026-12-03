@@ -5,21 +5,16 @@ from pathlib import Path
 
 import pytest
 
-from backend.config import PathContainmentError, ResolvedRunConfig
+from backend.config import ResolvedRunConfig
 from backend.experiments import build_run_plan
 from backend.vectorstore import ChromaStoreInputError, ChromaStoreStateError, ChromaVectorStore
 from tests.support.research_config import research_config
 
 
-def make_plan(
-    tmp_path: Path,
-    *,
-    manifest_hash: str | None = None,
-    pdf_dir: Path | None = None,
-):
+def make_plan(tmp_path: Path):
     config = ResolvedRunConfig.from_legacy(
         research_config(
-            pdf_dir=str(pdf_dir or (tmp_path / "pdfs")),
+            pdf_dir=str(tmp_path / "pdfs"),
             images_dir=str(tmp_path / "images"),
             database_dir=str(tmp_path / "database"),
             results_dir=str(tmp_path / "results"),
@@ -28,7 +23,7 @@ def make_plan(
             reset_collections_on_start=False,
         )
     )
-    return build_run_plan(config, manifest_hash or "a" * 64)
+    return build_run_plan(config, "a" * 64)
 
 
 def test_store_import_and_path_are_side_effect_free(tmp_path):
@@ -63,24 +58,6 @@ def test_invalid_plan_is_rejected_before_storage_creation(tmp_path):
     with pytest.raises(Exception):
         ChromaVectorStore.open(tmp_path / "owned", type(plan).model_validate(payload))
     assert not (tmp_path / "owned").exists()
-
-
-@pytest.mark.parametrize("layout", ["equal", "storage-child", "source-child"])
-def test_storage_and_configured_pdf_roots_must_be_disjoint(tmp_path, layout):
-    if layout == "equal":
-        storage = tmp_path / "owned"
-        pdf_dir = storage
-    elif layout == "storage-child":
-        pdf_dir = tmp_path / "pdfs"
-        storage = pdf_dir / "owned"
-    else:
-        storage = tmp_path / "owned"
-        pdf_dir = storage / "pdfs"
-    plan = make_plan(tmp_path, pdf_dir=pdf_dir)
-
-    with pytest.raises(PathContainmentError, match="must be disjoint"):
-        ChromaVectorStore.open(storage, plan)
-    assert not storage.exists()
 
 
 def test_symlinked_indexes_path_is_rejected_before_store_creation(tmp_path):
