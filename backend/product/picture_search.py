@@ -64,15 +64,17 @@ class PictureSearch:
         self._scan_failures: dict[str, int] = {}
 
     # -- what is wanted and what is in use -----------------------------------
-    def _calibrated(self, name: str) -> bool:
-        try:
-            return calibration_for(name, self._backend.embedding_digest(name)) is not None
-        except OllamaError:
-            return False
-
     def choice(self, models: list[ModelInfo]) -> VisualChoice:
         settings = self._settings.get()
-        return pick_visual_model(models, settings, pick_embedding_model(models, settings.embedding_model), self._calibrated)
+
+        def calibrated(name: str) -> bool:
+            try:
+                manifest = next((model.digest for model in models if model.name == name), None)
+                return calibration_for(name, manifest or self._backend.embedding_digest(name)) is not None
+            except OllamaError:
+                return False
+
+        return pick_visual_model(models, settings, pick_embedding_model(models, settings.embedding_model), calibrated)
 
     def target(self, models: list[ModelInfo], wake: Callable[[], None]) -> Target | None:
         """The picture model to build, once it has passed the shared-space test; None when there is
@@ -83,7 +85,8 @@ class PictureSearch:
                 self.clear_failure()
             return None
         try:
-            digest = self._backend.embedding_digest(choice.model)
+            manifest = next((model.digest for model in models if model.name == choice.model), None)
+            digest = manifest or self._backend.embedding_digest(choice.model)
             known = self.checks.known(choice.model, digest)
         except OllamaError as exc:
             self.fail(exc.code, exc.message)
@@ -176,7 +179,7 @@ class PictureSearch:
         if time.monotonic() < self._retry_at:
             return None
         wanted = [target] if target else []
-        usable = self.usable()
+        usable = None if target is not None and target == self.stored_active() else self.usable()
         if usable and (target is None or usable["model"] != target.model or usable["digest"] != target.digest):
             wanted.append(Target(usable["model"], usable["digest"]))
         for item in wanted:

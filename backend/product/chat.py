@@ -620,6 +620,10 @@ class ChatService:
         chat = pick_chat_model(installed, settings.chat_model)
         candidates = vision_candidates(installed, chat, settings.vision_model)
         if not candidates:
+            installed = await run_in_threadpool(self._ollama.list_models, fresh=True)
+            chat = pick_chat_model(installed, settings.chat_model)
+            candidates = vision_candidates(installed, chat, settings.vision_model)
+        if not candidates:
             message = (f"The figure model {settings.vision_model} is not installed or cannot take images. "
                        "Choose another in Settings." if settings.vision_model else
                        "No installed model can take images. Install a vision model, such as lfm3-vl, in Settings.")
@@ -627,7 +631,7 @@ class ChatService:
         by_name = {m.name: m for m in installed}
         # Thinking is turned off for these short replies, also for a model that has not answered yet.
         await self._learn_thinking(installed, candidates)
-        version = await run_in_threadpool(self._ollama.version)
+        version = await run_in_threadpool(self._ollama.version, fresh=True)
         failed: list[str] = []
         for name in candidates:
             info = by_name[name]
@@ -1328,11 +1332,11 @@ class ChatService:
                 previous = next((turn["content"] for turn in reversed(history) if turn["role"] == "user"), None)
                 if previous and len(question.split()) <= 14:
                     queries.append(f"{previous}\n{question}")
+                compare_documents = quote is None and len(searchable) > 1 and bool(re.search(
+                    r"(?i)\b(?:compare|contrast|each|both)\b", question))
                 try:
                     hits = await run_in_threadpool(self._retriever.search, queries, searchable, embedder,
-                                                   settings.sources_per_answer,
-                                                   subject_queries=quote is None and bool(re.search(
-                                                       r"(?i)\b(?:compare|contrast|each|both)\b", question)))
+                                                   settings.sources_per_answer, subject_queries=compare_documents)
                 except OllamaError as exc:
                     yield self._failure(assistant_id, conversation_id, exc.code, exc.message, notices, sources, mode, model)
                     finished = True
@@ -1363,7 +1367,8 @@ class ChatService:
                     entries.append(_figure_entry(len(hits) + index + 1, item, observations.get(index)))
                 nothing = (NO_MATCH_NOTE if any(n["code"] == "no_matching_figure" for n in notices) else NO_FIGURES_NOTE)
                 prompt = _grounded_prompt(question, searchable, hits, quote is not None,
-                                          "\n\n".join(entries) if entries else nothing if asked_for_figures else "")
+                                          "\n\n".join(entries) if entries else nothing if asked_for_figures else "",
+                                          group_documents=compare_documents)
                 messages = [{"role": "system", "content": GROUNDED_SYSTEM + (FIGURE_NOTE if entries else "")}, *history,
                             {"role": "user", "content": prompt}]
             else:
@@ -1684,13 +1689,20 @@ def _fit_budget(hits: list[Hit], settings: Settings, history: list[dict[str, str
 
 
 def _grounded_prompt(question: str, documents: list[dict[str, Any]], hits: list[Hit], quoted: bool = False,
-                     figure_entries: str = "") -> str:
+                     figure_entries: str = "", *, group_documents: bool = False) -> str:
     names = "; ".join(f"“{doc['title']}”" for doc in documents)
     lines = [f"Attached documents: {names}", "", "Excerpts:"]
-    for index, hit in enumerate(hits, start=1):
-        lines.append(f"[{index}] “{hit.document_title}”, page {hit.page}:")
-        lines.append(hit.text)
-        lines.append("")
+    if group_documents and hits:
+        groups: dict[str, list[str]] = {}
+        for index, hit in enumerate(hits, start=1):
+            if hit.document_id not in groups:
+                groups[hit.document_id] = [f"Document: “{hit.document_title}”"]
+            groups[hit.document_id].extend((f"[{index}] “{hit.document_title}”, page {hit.page}:", hit.text, ""))
+        for group in groups.values():
+            lines.extend(group)
+    else:
+        for index, hit in enumerate(hits, start=1):
+            lines.extend((f"[{index}] “{hit.document_title}”, page {hit.page}:", hit.text, ""))
     if not hits:
         lines.append("(No excerpts matched this question.)")
         lines.append("")
@@ -1706,5 +1718,7 @@ def _grounded_prompt(question: str, documents: list[dict[str, Any]], hits: list[
     if figure_entries and len(documents) > 1:
         # Restated beside the question: otherwise a small model asked which "two documents" were meant.
         lines.append(f"In the question, words such as “these documents” mean all {len(documents)} attached documents: {names}.")
+    elif group_documents:
+        lines.append(f"The question refers to these documents: {names}.")
     lines.append(f"Question: {question}")
     return "\n".join(lines)

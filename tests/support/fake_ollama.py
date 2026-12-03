@@ -100,6 +100,7 @@ class FakeOllama:
 
     def add_vision_model(self, name: str = "fake-vision:1b", size: int = 900_000_000, *, blind: bool = False) -> str:
         self.models.append({"name": name, "model": name, "size": size,
+                            "digest": hashlib.sha256(name.encode()).hexdigest(),
                             "details": {"family": "fake", "parameter_size": "1B", "quantization_level": "Q4"},
                             "capabilities": ["completion", "vision"]})
         if blind:

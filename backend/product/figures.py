@@ -569,6 +569,23 @@ def select(ranked: list[dict[str, Any]], question: str, *, asked: bool, calibrat
             return _per_document_first(ranked, limit)
         else:
             eligible = [item for item in ranked if _requested(item, calibration)]
+            # Preserve the leading pixel match and the best candidate from each document.
+            # A weaker figure from the same document needs corroboration when the leader
+            # already matches the named subject. Shared captions may describe several panels.
+            leading: dict[str, dict[str, Any]] = {}
+            distinct = []
+            compare = re.search(r"\b(?:compare|contrast|both|each|panels)\b", question, re.I)
+            for item in eligible:
+                first = leading.setdefault(item["document_id"], item)
+                if first is not item and first.get("named") and not item["numbered"]:
+                    if item.get("named") == 0 and (item["pixels"] is None or item["pixels"] < calibration.strong):
+                        continue
+                    if (not compare and item.get("page") == first.get("page") and item.get("caption")
+                            and item["caption"] == first.get("caption") and item["pixels"] is not None
+                            and item["pixels"] < calibration.strong):
+                        continue
+                distinct.append(item)
+            eligible = distinct
     else:
         if not visual or calibration is None or is_lookup(question):
             return []

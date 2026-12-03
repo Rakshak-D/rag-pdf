@@ -669,10 +669,14 @@ class Studio:
     @staticmethod
     def _cell(row: Any) -> dict[str, Any]:
         legacy = row["status"] == "found" and bool(row["verified"]) and row["reason"] != "manual"
-        return {"document_id": row["document_id"], "field": row["field"], "status": row["status"], "value": row["value"],
+        cell = {"document_id": row["document_id"], "field": row["field"], "status": row["status"], "value": row["value"],
                 "verified": False, "page": row["page"], "quote": row["quote"], "rects": loads(row["rects"], []),
                 "model": row["model"], "reason": "legacy_review" if legacy else row["reason"], "searched": row["searched"], "total": row["total"],
                 "alternatives": loads(row["alternatives"], [])}
+        if (cell["status"] == "found" and cell["reason"] != "manual" and verification.asks_power_source(cell["field"])
+                and (cell["reason"] != "extracted" or not verification.states_power_source(cell["value"], cell["quote"]))):
+            cell.update(status="not_found", value="", reason="not_stated", page=None, quote="", rects=[], alternatives=[])
+        return cell
 
     def create_comparison(self, document_ids: object, fields: object, title: object = None) -> dict[str, Any]:
         if not isinstance(document_ids, list) or not 1 <= len(document_ids) <= MAX_COMPARE_DOCUMENTS \
@@ -843,6 +847,9 @@ class Studio:
                         "rects": stating["rects"]}
             elif cell["status"] == "found" and cell.get("quote") and cell.get("reason") != "unsupported":
                 cell = await confirm(cell)
+            if (cell["status"] == "found" and verification.asks_power_source(field)
+                    and (not cell.get("verified") or not verification.states_power_source(cell["value"], cell["quote"]))):
+                return {"status": "not_found", "value": "", "reason": "not_stated"}
             if cell["status"] == "found" and cell.get("verified") and extraction.repeats_title(field, cell["value"], doc["title"]):
                 cell = {**cell, "verified": False, "reason": "title_only"}
             return cell
@@ -864,7 +871,7 @@ class Studio:
             if doubt is None and extraction.is_measure_field(field) and verification.several_values(cell["value"]):
                 doubt = "several_values"
             result = {**cell, "verified": doubt is None, "reason": doubt}
-            if doubt in ("only_planned", "relation_unconfirmed"):
+            if doubt in ("only_planned", "relation_unconfirmed") and not verification.asks_power_source(field):
                 review.append(result)
             return result
 

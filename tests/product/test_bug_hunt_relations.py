@@ -148,6 +148,29 @@ def test_bh02_a_value_the_audit_refuses_leaves_the_cell_empty(harness):
     assert "dark energy" not in harness.client.get(f"/api/comparisons/{comparison['id']}/export?format=csv").text
 
 
+def test_unconfirmed_power_source_is_empty_in_compare_and_exports(harness):
+    cell, _, comparison = one_cell(harness, ENERGY, "Power source", "dark energy",
+                                  audit_reply("none", "the cause of the acceleration"))
+    assert (cell["status"], cell["value"], cell["verified"]) == ("not_found", "", False)
+    assert "dark energy" not in harness.client.get(f"/api/comparisons/{comparison['id']}/export?format=csv").text
+
+
+@pytest.mark.parametrize("passage,audit,expected", [
+    ("The beacon is powered by a zinc battery.", audit_reply("none", "the power source of the beacon"), "zinc battery"),
+    ("The calibration cart is powered by a zinc battery. The beacon relays readings.",
+     audit_reply("belongs to something else", "the power source of the calibration cart"), ""),
+    ("The operator removed a zinc battery from storage. The beacon is powered by a solar panel.",
+     audit_reply("none", "the power source of the beacon"), ""),
+])
+def test_power_source_requires_the_relation_and_the_document_subject(harness, passage, audit, expected):
+    harness.fake.structured = Model("zinc battery", audit)
+    document = harness.wait_document(harness.upload(pdf_bytes(passage), "Beacon.pdf")["id"])
+    comparison = table(harness, [document], ["Power source"])
+    start(harness, comparison)
+    cell = wait(harness, comparison, finished)["cells"][0]
+    assert (cell["value"], cell["status"]) == (expected, "found" if expected else "not_found")
+
+
 def test_bh02_wrong_units_are_refused_even_if_the_model_would_agree(harness):
     cell, model, _ = one_cell(harness, SHARE, "Mass", "70 percent of the mass and energy in the universe", audit_reply("none"))
     assert (cell["status"], cell["value"], model.audits) == ("not_found", "", [])

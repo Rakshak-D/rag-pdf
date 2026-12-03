@@ -208,10 +208,10 @@ class Retriever:
                 dense_score.get(chunk_id), lexical_rank.get(chunk_id))
             for chunk_id in ranked if chunk_id in rows
         ]
-        return balance(hits, limit, len(documents) if balanced else 1)
+        return balance(hits, limit, len(documents) if balanced else 1, diverse_pages=bool(scoped))
 
 
-def balance(hits: list[Hit], limit: int, document_count: int) -> list[Hit]:
+def balance(hits: list[Hit], limit: int, document_count: int, *, diverse_pages: bool = False) -> list[Hit]:
     """Keep fused order, but give every document with evidence a fair share."""
     if document_count <= 1:
         return _dedupe(hits)[:limit]
@@ -219,7 +219,18 @@ def balance(hits: list[Hit], limit: int, document_count: int) -> list[Hit]:
     share = max(1, limit // document_count)
     chosen: list[Hit] = []
     per_document: dict[str, int] = {}
-    for hit in hits:  # first pass: each document's best passages up to its share
+    seen_pages: set[tuple[str, int]] = set()
+    deferred: list[Hit] = []
+    for hit in hits:
+        page = (hit.document_id, hit.page)
+        if diverse_pages and page in seen_pages:
+            deferred.append(hit)
+            continue
+        seen_pages.add(page)
+        if per_document.get(hit.document_id, 0) < share:
+            chosen.append(hit)
+            per_document[hit.document_id] = per_document.get(hit.document_id, 0) + 1
+    for hit in deferred:
         if per_document.get(hit.document_id, 0) < share:
             chosen.append(hit)
             per_document[hit.document_id] = per_document.get(hit.document_id, 0) + 1
