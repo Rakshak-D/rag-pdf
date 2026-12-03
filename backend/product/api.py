@@ -187,6 +187,9 @@ def build_routes(services: Services) -> list[Route]:
             try:
                 async for event in s.ollama.pull_stream(name):
                     yield {"type": "progress", **event}
+                await run_in_threadpool(s.ollama.invalidate_metadata)
+                if s.embeddings is not None:
+                    s.embeddings.forget_digests()
                 s.indexer.invalidate_models()
                 yield {"type": "done", "name": name}
             except OllamaError as exc:
@@ -201,6 +204,9 @@ def build_routes(services: Services) -> list[Route]:
         body = await read_json(request)
         before = await run_in_threadpool(s.settings.get)
         updated = await run_in_threadpool(s.settings.update, body)
+        if (updated.chat_model, updated.vision_model, updated.embedding_model) != (
+                before.chat_model, before.vision_model, before.embedding_model):
+            await run_in_threadpool(s.ollama.invalidate_metadata)
         if (updated.embedding_model, updated.retrieval_mode, updated.visual_model) != (
                 before.embedding_model, before.retrieval_mode, before.visual_model):
             s.indexer.invalidate_models()

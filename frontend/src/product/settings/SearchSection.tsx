@@ -115,7 +115,10 @@ export function SearchSection({ status, settings, indexed, disabled, onSave, onR
         <div className="setting__text">
           <span className="setting__label" id="method-label">Method</span>
           <span className="setting__help">{MODES.find((item) => item.value === mode)?.help}
-            {settings && !settings.retrieval_mode ? " Chosen automatically." : ""}</span>
+            {settings && (settings.retrieval_mode
+              ? <> <button type="button" className="link-button" disabled={disabled}
+                onClick={() => onSave({ retrieval_mode: null })}>Use Automatic</button></>
+              : " Chosen automatically.")}</span>
         </div>
         <div className="setting__control">
           <div className="segmented" role="radiogroup" aria-labelledby="method-label">

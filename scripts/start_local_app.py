@@ -107,16 +107,6 @@ def check_dependencies() -> None:
         )
 
 
-def ollama_note(url: str) -> str:
-    import httpx
-
-    try:
-        version = httpx.get(f"{url}/api/version", timeout=2, trust_env=False).json().get("version", "")
-        return f"Ollama {version} is running at {url}."
-    except Exception:
-        return f"Ollama is not running at {url}. Start Ollama to chat and index documents; RAG-PDF will connect automatically."
-
-
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Start RAG-PDF")
     parser.add_argument("--port", type=int, default=int(os.environ.get("RAG_PDF_PORT", "5173")))
@@ -136,8 +126,7 @@ def main(argv: list[str] | None = None) -> int:
     sys.path.insert(0, str(ROOT))
     os.environ["RAG_PDF_PORT"] = str(args.port)
     from backend.product.config import AppConfig, ConfigurationError
-    from backend.product.server import create_app
-    import uvicorn
+    from backend.product.server import create_app, run_server
 
     try:
         config = AppConfig.from_environment(research_enabled=True if args.research else None)
@@ -146,19 +135,19 @@ def main(argv: list[str] | None = None) -> int:
         print(f"RAG-PDF configuration error: {exc.code}", file=sys.stderr)
         return 2
     url = f"http://127.0.0.1:{config.port}/"
-    print(ollama_note(config.ollama_url))
-    print(f"Library: {config.library_dir}")
-    print(f"RAG-PDF is running at {url}  (press Ctrl+C to stop)")
-    if args.research:
-        print(f"Research APIs: {url}api/v1/ and {url}bootstrap-api/")
-    if not args.no_browser:
-        threading.Timer(1.2, lambda: webbrowser.open(url)).start()
-    server = uvicorn.Server(uvicorn.Config(app, host=config.host, port=config.port, log_level="warning",
-                                           access_log=False, timeout_graceful_shutdown=10))
+    def ready() -> None:
+        print(f"Library: {config.library_dir}", flush=True)
+        print(f"RAG-PDF is running at {url}  (press Ctrl+C to stop)", flush=True)
+        if args.research:
+            print(f"Research APIs: {url}api/v1/ and {url}bootstrap-api/", flush=True)
+        if not args.no_browser:
+            threading.Thread(target=webbrowser.open, args=(url,), daemon=True).start()
+
     started = time.monotonic()
-    server.run()
-    print(f"RAG-PDF stopped after {int(time.monotonic() - started)} s.")
-    return 0
+    result = run_server(app, config, on_ready=ready)
+    if result == 0:
+        print(f"RAG-PDF stopped after {int(time.monotonic() - started)} s.")
+    return result
 
 
 if __name__ == "__main__":

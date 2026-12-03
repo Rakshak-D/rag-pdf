@@ -6,7 +6,7 @@ application does. Jobs run one at a time, in the order asked for, so filling sev
 runs more than one comparison model call at once. Chat keeps its own slot.
 
 Every finished cell is stored as it completes, together with what is still to do. A job that was
-queued or running when the application stopped is marked **interrupted** at the next start; it is
+queued or running is marked **interrupted** during shutdown or at the next start after a crash; it is
 never shown as having carried on, and resuming it does only what is left.
 
 Every change to the queue is one transaction that reads and writes it, so two requests, or a request
@@ -181,7 +181,12 @@ class ComparisonJobs:
         wanted = [[document_id, field, int(bool(thorough and only is not None)), revision, secrets.token_hex(6)]
                   for document_id, field, revision in cells]
         self._loop = asyncio.get_running_loop()
-        if await run_in_threadpool(self._enqueue, comparison_id, wanted, refresh, only is not None):
+        created = await run_in_threadpool(self._enqueue, comparison_id, wanted, refresh, only is not None)
+        if self._closing:
+            # Shutdown can arrive while the transaction accepts a new queued job.
+            if await run_in_threadpool(self._end, comparison_id, "interrupted", ("queued",)):
+                self._publish(comparison_id, {"type": "end"})
+        elif created:
             if comparison_id not in self._order:
                 self._order.append(comparison_id)
             if self._worker is None or self._worker.done():
@@ -258,6 +263,10 @@ class ComparisonJobs:
             finally:
                 self._running = None
                 self._publish(comparison_id, {"type": "end"})
+        while self._order:
+            comparison_id = self._order.pop(0)
+            await run_in_threadpool(self._end, comparison_id, "interrupted", ("queued",))
+            self._publish(comparison_id, {"type": "end"})
 
     async def _run(self, comparison_id: str) -> None:
         if not await run_in_threadpool(self._begin, comparison_id):

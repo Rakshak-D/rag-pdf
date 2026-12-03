@@ -89,4 +89,12 @@ describe("what Settings says search can do", () => {
     await userEvent.click(screen.getByRole("button", { name: "Change and re-index" }));
     expect(save).toHaveBeenCalledWith({ retrieval_mode: "unified", embedding_model: "embeddinggemma-2:740m" });
   });
+
+  it("can restore Automatic after choosing a manual search method", async () => {
+    const save = vi.fn();
+    render(<SearchSection status={status({ search_models: [model(nomic)], retrieval: retrieval({ mode: "text" }) })}
+      settings={{ ...settings, retrieval_mode: "text" }} indexed={2} disabled={false} onSave={save} onRefresh={vi.fn()} />);
+    await userEvent.click(screen.getByRole("button", { name: "Use Automatic" }));
+    expect(save).toHaveBeenCalledWith({ retrieval_mode: null });
+  });
 });

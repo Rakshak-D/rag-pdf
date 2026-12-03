@@ -481,6 +481,17 @@ def test_a_removed_document_does_not_block_regenerating_an_answer_it_only_illust
 
 # ------------------------------------------------------------------ discovery
 
+def test_named_figure_ignores_secondary_matches_with_no_subject_support():
+    calibration = Calibration(0.75, 0.66, 0.66, 0.86)
+    primary = {"document_id": "doc", "page": 1, "caption": "Thermal cycling plot",
+               "named": 1.0, "pixels": .76, "score": 3.3, "numbered": False, "overlap": .4}
+    distractor = {**primary, "page": 4, "caption": "Laboratory group portrait",
+                  "named": 0.0, "pixels": .71, "score": 1.1}
+    duplicate = {**primary, "pixels": .69, "score": 1.0}
+    assert figures.select([primary, distractor, duplicate], "Show thermal cycling.", asked=True,
+                          calibration=calibration) == [primary]
+
+
 def test_different_charts_laid_out_alike_are_kept_but_a_repeated_picture_is_furniture():
     def at(page, content, area=0.18):
         return {"page": page, "rect": [110, 200, 485, 440], "caption": "", "kind": "image", "area": area, "content": content}

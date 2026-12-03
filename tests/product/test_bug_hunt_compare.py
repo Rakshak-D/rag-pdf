@@ -182,6 +182,25 @@ def test_bh09_adding_and_cancelling_leave_every_cell_accounted_for(harness, monk
     assert resumed["total"] == 4 and len(wait(harness, comparison, finished)["cells"]) == 4
 
 
+def test_shutdown_interrupts_running_and_queued_comparisons(harness, monkeypatch):
+    gate = Gate(monkeypatch)
+    document = report(harness)
+    running = table(harness, [document], ["Mass"])
+    queued = table(harness, [document], ["Authors"])
+    start(harness, running)
+    assert gate.entered.wait(20)
+    assert start(harness, queued)["status"] == "queued"
+
+    try:
+        harness.app.app_state.services.studio.jobs.request_shutdown()
+        for comparison, field in ((running, "Mass"), (queued, "Authors")):
+            job = wait(harness, comparison, finished, timeout=3)["job"]
+            assert job["status"] == "interrupted"
+            assert job["remaining"] == [{"document_id": document["id"], "field": field}]
+    finally:
+        gate.release.set()
+
+
 def test_bh09_a_restart_keeps_the_accepted_cells_listed_and_resume_reads_them(harness, monkeypatch):
     gate = Gate(monkeypatch)
     document = report(harness)

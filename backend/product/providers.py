@@ -67,8 +67,8 @@ class EmbeddingBackend:
     def version(self) -> str:
         return self.ollama.version()
 
-    def list_models(self) -> list[ModelInfo]:
-        models = self.ollama.list_models()
+    def list_models(self, *, fresh: bool = False) -> list[ModelInfo]:
+        models = self.ollama.list_models(fresh=fresh)
         if self.research is not None:
             # Listed after Ollama's, and never chosen automatically (see settings.pick_embedding_model).
             models = models + self.research.list_models()

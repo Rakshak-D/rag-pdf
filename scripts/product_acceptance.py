@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 from pathlib import Path
+import re
 import shutil
 import signal
 import socket
@@ -31,6 +32,24 @@ import pymupdf
 ROOT = Path(__file__).resolve().parents[1]
 REPORT_DIR = ROOT / "docs" / "product" / "acceptance"
 HEADERS = {"X-RAG-PDF": "1"}
+
+
+def comparison_claims(content: str, sources: list[dict[str, Any]], mars_id: str, hubble_id: str) -> set[str]:
+    """Credit each operating location only when its claim cites the matching document."""
+    citations = {str(source["n"]): source["document_id"] for source in sources if source["cited"]}
+    credited = set()
+    for claim in re.split(r"\n|(?<=[.!?;])\s+(?=[^\[])|\b(?:while|whereas)\b", content.casefold()):
+        cited = {citations.get(number) for number in re.findall(r"\[(\d+)\]", claim)}
+        mars = re.search(r"\b(?:curiosity|mars science laboratory)\b", claim)
+        hubble = re.search(r"\bhubble\b", claim)
+        crater = re.search(r"\bgale crater\b|\bmars(?:[’']s?)? surface\b|\bsurface of mars\b", claim)
+        orbit = re.search(r"\borbits?\b|\b340 miles\b", claim) and "earth" in claim
+        altitudes = re.findall(r"\b(\d[\d,]*)\s+miles?\b", claim)
+        if mars and crater and mars_id in cited and not orbit:
+            credited.add("curiosity")
+        if hubble and orbit and hubble_id in cited and not crater and all(value == "340" for value in altitudes):
+            credited.add("hubble")
+    return credited
 
 
 class Run:
@@ -245,16 +264,21 @@ def main() -> int:
     run.check("Hubble: orbit altitude answered from page 2 with citation",
               grounded("hubble", "How many miles above Earth's surface does Hubble orbit?", ["340"], 2))
 
-    def comparison():
+    def comparison(question: str):
         conversation = run.conversation([docs["mars"]["id"], docs["hubble"]["id"]])
-        message = run.ask(conversation, "Compare the two missions: where does each spacecraft operate?")
+        message = run.ask(conversation, question)
         documents = {s["document_id"] for s in message["sources"]}
         cited_documents = {s["document_id"] for s in message["sources"] if s["cited"]}
         _assert(documents == {docs["mars"]["id"], docs["hubble"]["id"]}, documents)
         # A real comparison cites evidence from both documents, not just retrieves it.
         _assert(cited_documents == documents, {"answer": message["content"], "cited_documents": len(cited_documents)})
+        claims = comparison_claims(message["content"], message["sources"], docs["mars"]["id"], docs["hubble"]["id"])
+        _assert(claims == {"curiosity", "hubble"}, {"answer": message["content"], "credited": sorted(claims)})
         return {"answer": message["content"], "documents_with_evidence": len(documents), "documents_cited": len(cited_documents)}
-    run.check("comparison answers from and cites both documents", comparison)
+    run.check("comparison attributes each operating location and cites both documents",
+              lambda: comparison("Compare the two missions: where does each spacecraft operate?"))
+    run.check("held-out comparison distinguishes planetary operations from Earth orbit",
+              lambda: comparison("Which mission takes measurements on a planet and which observes from an orbit? Name the location for each."))
 
     def abstention():
         conversation = run.conversation([docs["mars"]["id"]])

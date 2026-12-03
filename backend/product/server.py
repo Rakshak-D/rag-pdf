@@ -7,8 +7,9 @@ from contextlib import asynccontextmanager
 import logging
 import mimetypes
 from pathlib import Path
+import socket
 import sys
-from typing import Any
+from typing import Any, Callable
 
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
@@ -113,6 +114,7 @@ def create_app(config: AppConfig, *, services: Services | None = None, start_ind
             services.indexer.stop()
             if services.embeddings is not None and services.embeddings.research is not None:
                 services.embeddings.research.close()
+            services.ollama.close()
 
     routes: list[Any] = build_routes(services)
     routes.append(Route("/{path:path}", _static_handler(config.frontend_dist), methods=["GET", "HEAD"]))
@@ -130,6 +132,31 @@ def create_app(config: AppConfig, *, services: Services | None = None, start_ind
     return boundary  # type: ignore[return-value]
 
 
+def run_server(app: Starlette, config: AppConfig, *, on_ready: Callable[[], None] | None = None) -> int:
+    import uvicorn
+
+    services = app.app_state.services  # type: ignore[attr-defined]
+
+    class Server(uvicorn.Server):
+        async def startup(self, sockets: list[socket.socket] | None = None) -> None:
+            await super().startup(sockets=sockets)
+            if self.started and not self.should_exit and on_ready is not None:
+                on_ready()
+
+        def handle_exit(self, sig: int, frame: Any) -> None:
+            services.chat.request_shutdown()
+            services.studio.jobs.request_shutdown()
+            super().handle_exit(sig, frame)
+            # Uvicorn replays handled signals after graceful shutdown. The CLI
+            # owns the exit status, while actual startup exceptions still propagate.
+            self._captured_signals.clear()
+
+    server = Server(uvicorn.Config(app, host=config.host, port=config.port, log_level="warning", access_log=False,
+                                   lifespan="on", timeout_graceful_shutdown=10))
+    server.run()
+    return 0 if server.started else 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Run the RAG-PDF server")
     parser.add_argument("--port", type=int, default=None)
@@ -144,21 +171,4 @@ def main(argv: list[str] | None = None) -> int:
     except ConfigurationError as exc:
         print(f"RAG-PDF configuration error: {exc.code}", file=sys.stderr)
         return 2
-    import uvicorn
-
-    services = app.app_state.services  # type: ignore[attr-defined]
-    chat = services.chat
-
-    class Server(uvicorn.Server):
-        def handle_exit(self, sig: int, frame: Any) -> None:
-            chat.request_shutdown()  # answers being written end now and keep their text
-            services.studio.jobs.request_shutdown()  # a table being filled is recorded as interrupted
-            super().handle_exit(sig, frame)
-            # uvicorn re-raises the signal after a clean shutdown, which Windows
-            # reports as a crash (exit code 3 for Ctrl+Break); exit normally instead.
-            self._captured_signals.clear()
-
-    server = Server(uvicorn.Config(app, host=config.host, port=config.port, log_level="warning", access_log=False,
-                                   timeout_graceful_shutdown=10))
-    server.run()
-    return 0 if server.started else 1
+    return run_server(app, config)

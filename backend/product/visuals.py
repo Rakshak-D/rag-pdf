@@ -242,7 +242,7 @@ class VisionChecks:
 
     @staticmethod
     def _key(model: ModelInfo, version: str) -> str:
-        return f"{model.name}|{model.size_bytes}|{version}"
+        return f"{model.name}|{model.digest}|{version}"
 
     def _all(self) -> dict[str, bool]:
         with self._db.connect() as conn:
@@ -251,10 +251,14 @@ class VisionChecks:
         return value if isinstance(value, dict) else {}
 
     def known(self, model: ModelInfo, version: str) -> bool | None:
+        if model.digest is None:
+            return None
         value = self._all().get(self._key(model, version))
         return value if isinstance(value, bool) else None
 
     def record(self, model: ModelInfo, version: str, passed: bool) -> None:
+        if model.digest is None:
+            return
         with self._db.transaction() as conn:
             row = conn.execute("SELECT value FROM settings WHERE key = 'vision.checks'").fetchone()
             value = loads(row["value"], {}) if row else {}

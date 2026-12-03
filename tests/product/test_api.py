@@ -511,7 +511,11 @@ def test_startup_removes_only_unreferenced_library_files(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform != "win32", reason="Ctrl+Break delivery is Windows-specific")
-def test_shutdown_while_answering_exits_cleanly_and_keeps_the_partial_answer(tmp_path):
+@pytest.mark.parametrize("entrypoint", [
+    ["-m", "backend.product"],
+    ["scripts/start_local_app.py", "--no-browser"],
+])
+def test_shutdown_while_answering_exits_cleanly_and_keeps_the_partial_answer(tmp_path, entrypoint):
     import os
     import signal
     import socket
@@ -530,7 +534,7 @@ def test_shutdown_while_answering_exits_cleanly_and_keeps_the_partial_answer(tmp
         env = dict(os.environ, RAG_PDF_PORT=str(port), RAG_PDF_OLLAMA_URL=url, RAG_PDF_LIBRARY_DIR=str(tmp_path / "library"),
                    RAG_PDF_STATE_DIR=str(tmp_path / "state"), RAG_PDF_TEMP_DIR=str(tmp_path / "tmp"),
                    RAG_PDF_FRONTEND_DIST=str(tmp_path / "dist"))
-        server = subprocess.Popen([sys.executable, "-m", "backend.product"], env=env, stdout=subprocess.DEVNULL,
+        server = subprocess.Popen([sys.executable, *entrypoint], env=env, stdout=subprocess.DEVNULL,
                                   stderr=subprocess.PIPE, creationflags=subprocess.CREATE_NEW_PROCESS_GROUP)
         try:
             base = f"http://127.0.0.1:{port}"
@@ -564,6 +568,35 @@ def test_shutdown_while_answering_exits_cleanly_and_keeps_the_partial_answer(tmp
     with sqlite3.connect(tmp_path / "state" / "rag-pdf.sqlite3") as db:
         status, content = db.execute("SELECT status, content FROM messages WHERE role = 'assistant'").fetchone()
     assert status == "stopped" and content.startswith("word0") and len(content.split()) < 400
+
+
+def test_empty_library_worker_does_not_query_ollama(harness, monkeypatch):
+    from backend.product.server import build_services
+
+    services = build_services(harness.config)
+    calls = []
+    get = services.ollama._get
+
+    def record(path, *args, **kwargs):
+        calls.append(path)
+        return get(path, *args, **kwargs)
+
+    monkeypatch.setattr(services.ollama, "_get", record)
+    # Run exactly one worker iteration, exiting at the idle wait.
+    monkeypatch.setattr(services.indexer._wake, "wait", lambda **_: services.indexer.stop())
+    services.indexer._run()
+    assert calls == []
+
+
+def test_comparison_budget_prefers_another_page_from_the_same_document():
+    from backend.product.retrieval import Hit, balance
+
+    hits = [Hit(index, doc, doc, page, f"Passage {index}", [], 1.0) for index, (doc, page) in enumerate(
+        [("one", 4), ("two", 2), ("one", 4), ("two", 2), ("one", 1), ("two", 9)]
+    )]
+    assert [hit.chunk_id for hit in balance(hits, 4, 2, diverse_pages=True)] == [0, 1, 4, 5]
+    assert [hit.chunk_id for hit in balance(hits[:4], 4, 2, diverse_pages=True)] == [0, 1, 2, 3]
+    assert [hit.chunk_id for hit in balance(hits, 4, 2)] == [0, 1, 2, 3]
 
 
 def test_line_leading_excerpt_labels_are_removed_and_citations_recounted():

@@ -113,6 +113,26 @@ def prompt(title: str, field: str, value: str, passage: str) -> str:
 
 _PLAN_WORDS = re.compile(r"(?i)\b(planned|proposed|forecast|projected|intended|scheduled|expected|estimated|targeted?)\b")
 
+_POWER_SOURCE = re.compile(r"\b(?:power source|source of (?:electrical )?power|energy source|fuel source)\b", re.I)
+_POWER_RELATION = re.compile(
+    r"\b(?:power(?:ed|s|ing)\s+(?:by|the|its|a)|(?:suppl(?:y|ies)|provides?|generates?)\s+(?:\w+\s+){0,4}"
+    r"(?:power|electricity)|(?:power|electricity)\s+(?:comes|is supplied|is provided|is generated)\s+(?:by|from)|"
+    r"power source|source of (?:electrical )?power|energy source|fuel source)\b", re.I)
+
+
+def asks_power_source(field: str) -> bool:
+    return _POWER_SOURCE.search(field) is not None
+
+
+def states_power_source(value: str, passage: str) -> bool:
+    """Keep the claimed source and the power relationship in the same sentence."""
+    flat = " ".join(passage.split())
+    normalized = " ".join(value.casefold().split())
+    return bool(normalized) and any(
+        normalized in sentence.casefold() and _POWER_RELATION.search(sentence)
+        for sentence in re.split(r"(?<=[.!?;])\s+", flat)
+    )
+
 
 #: Fields answered by an account, not by a named property: a right description of the value says
 #: what happened or what was found, and need not repeat the field's own word.

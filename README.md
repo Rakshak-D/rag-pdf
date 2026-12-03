@@ -30,9 +30,9 @@ python3 -m venv rag-env
 ./rag-env/bin/python scripts/start_local_app.py
 ```
 
-The launcher builds the web interface and opens <http://127.0.0.1:5173>. Use `--no-browser` to keep it in the terminal, `--port 5180` if the default port is occupied, and Ctrl+C to stop it. Any virtual environment name works when you invoke its interpreter explicitly. Platform coverage varies by test suite. The recent interactive qualification used Windows, and product CI targets Linux.
+The launcher builds the web interface and opens <http://127.0.0.1:5173> once the server is listening. Use `--no-browser` to keep it in the terminal or `--port 5180` if the default port is occupied. Stop it with Ctrl+C or, on Windows, Ctrl+Break. A graceful stop saves partial answers and leaves Ollama running independently. Any virtual environment name works when you invoke its interpreter explicitly. Platform coverage varies by test suite. The recent interactive qualification used Windows, and product CI targets Linux.
 
-Start Ollama and choose installed models in Settings. For the setup exercised in beta testing, use **Nomic Embed Text** for passages and **Automatic** search with **EmbeddingGemma 2** (`embeddinggemma-2:740m`) installed for pictures. **Text only** is a lower-resource choice. Gemma 4 E2B was used for document chat and LFM3-VL was tested for visual questions. Model capability and grounding vary with the installed Ollama runtime. The project does not download weights during installation.
+Start Ollama and choose installed models in Settings. For the demonstration setup, use **Automatic** search with **Nomic Embed Text** for passages and **EmbeddingGemma 2** (`embeddinggemma-2:740m`) installed for pictures. **Text only** is a lower-resource fallback. To switch back, select **Use Automatic** in Settings under Search. Gemma 4 E2B was used for document chat and LFM3-VL was tested for visual questions. Model capability and grounding vary with the installed Ollama runtime. The project does not download weights during installation.
 
 ## Reading and chat
 
@@ -77,7 +77,9 @@ The original research pipeline uses BGE, OpenCLIP and ChromaDB, with hybrid retr
 <details>
 <summary>Qualification limits and repeatable checks</summary>
 
-The real-model acceptance script is `scripts/product_acceptance.py`. It uses disposable storage and installed Ollama models. The scripted comparison check verifies that both documents were cited. Inspect the response itself for a meaningful comparison. Stable grounding has not qualified, and the optional research stack has unresolved Chroma cold-read failures and dependency advisories.
+The real-model acceptance script is `scripts/product_acceptance.py`. It uses disposable storage and installed Ollama models. Its comparison checks require the answer to attribute Curiosity's operating location and Hubble's Earth orbit to the correct missions and cite the corresponding documents. Review the recorded answers for additional factual claims. Stable grounding has not qualified, and the optional research stack has unresolved Chroma cold-read failures and dependency advisories.
+
+The demonstration checks passed with the installed models and rehearsed questions. Compare can leave a supported power-source cell blank when the relation cannot be confirmed. Automatic picture search can miss a relevant figure below its relevance threshold, and a model can omit an inline citation even when the app returns the correct figure. Cold model loads also add latency to the first answer.
 
 The deterministic browser suite uses a local Ollama stand-in. It verifies the interface and the evidence lifecycle independently of model quality.
 

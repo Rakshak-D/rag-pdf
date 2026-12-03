@@ -13,6 +13,8 @@ from collections.abc import AsyncIterator, Iterable, Mapping
 from dataclasses import dataclass
 import json
 import re
+import threading
+import time
 from typing import Any
 
 import httpx
@@ -46,6 +48,7 @@ class ModelInfo:
     quantization: str
     capabilities: tuple[str, ...]
     context_length: int | None
+    digest: str | None = None
 
     @property
     def can_chat(self) -> bool:
@@ -101,6 +104,13 @@ def classify_error_text(text: str, status: int | None = None) -> OllamaError:
     return OllamaError("model_error", safe or "Ollama returned an error.", status)
 
 
+def _digest(entry: Mapping[str, Any]) -> str | None:
+    value = entry.get("digest")
+    if isinstance(value, str) and re.fullmatch(r"(?:sha256:)?[0-9a-fA-F]{64}", value):
+        return value.lower().removeprefix("sha256:")
+    return None
+
+
 def _model_from(entry: Mapping[str, Any], capabilities: Iterable[str] | None = None) -> ModelInfo | None:
     name = entry.get("model") or entry.get("name")
     if not valid_model_name(name):
@@ -117,6 +127,7 @@ def _model_from(entry: Mapping[str, Any], capabilities: Iterable[str] | None = N
         quantization=str(details.get("quantization_level") or ""),
         capabilities=caps_tuple,
         context_length=int(context) if isinstance(context, int) else None,
+        digest=_digest(entry),
     )
 
 
@@ -146,16 +157,37 @@ def _json(response: httpx.Response) -> Any:
 
 
 class OllamaClient:
+    CATALOG_SECONDS = 1.0
+    DETAILS_SECONDS = 30.0
+
     def __init__(self, base_url: str, *, transport: httpx.BaseTransport | None = None,
                  async_transport: httpx.AsyncBaseTransport | None = None) -> None:
         self.base_url = base_url.rstrip("/")
-        self._transport = transport
         self._async_transport = async_transport
-        self._thinking: dict[tuple[str, int], list] = {}
+        self._sync = httpx.Client(base_url=self.base_url, transport=transport, trust_env=False)
+        self._metadata = threading.Lock()
+        self._descriptions = threading.Lock()
+        self._catalog: tuple[float, list] = (0, [])
+        self._version: tuple[float, str] = (0, "")
+        self._details: dict[tuple[str, str], tuple[float, tuple[str, ...], list]] = {}
 
-    def _client(self, read: float) -> httpx.Client:
-        return httpx.Client(base_url=self.base_url, transport=self._transport, trust_env=False,
-                            timeout=httpx.Timeout(connect=4.0, read=read, write=30.0, pool=10.0))
+    def close(self) -> None:
+        self._sync.close()
+
+    def _forget_metadata(self) -> None:
+        self._catalog = (0, [])
+        self._version = (0, "")
+        # An in-flight description may finish against the old catalog. Its
+        # result stays in the detached cache and cannot repopulate the new one.
+        self._details = {}
+
+    def invalidate_metadata(self) -> None:
+        with self._metadata:
+            self._forget_metadata()
+
+    @staticmethod
+    def _timeout(read: float) -> httpx.Timeout:
+        return httpx.Timeout(connect=4.0, read=read, write=30.0, pool=10.0)
 
     def _async_client(self, read: float) -> httpx.AsyncClient:
         return httpx.AsyncClient(base_url=self.base_url, transport=self._async_transport, trust_env=False,
@@ -163,8 +195,7 @@ class OllamaClient:
 
     def _get(self, path: str, read: float = 10.0) -> Any:
         try:
-            with self._client(read) as client:
-                response = client.get(path)
+            response = self._sync.get(path, timeout=self._timeout(read))
         except httpx.TimeoutException as exc:
             raise OllamaError("ollama_timeout", "Ollama did not respond in time.") from exc
         except httpx.HTTPError as exc:
@@ -175,8 +206,7 @@ class OllamaClient:
 
     def _post(self, path: str, body: dict[str, Any], read: float) -> Any:
         try:
-            with self._client(read) as client:
-                response = client.post(path, json=body)
+            response = self._sync.post(path, json=body, timeout=self._timeout(read))
         except httpx.TimeoutException as exc:
             raise OllamaError("ollama_timeout", "Ollama did not respond in time.") from exc
         except httpx.HTTPError as exc:
@@ -185,31 +215,55 @@ class OllamaClient:
             raise _error_from_response(response)
         return _json(response)
 
-    def version(self) -> str:
-        payload = self._get("/api/version", read=4.0)
-        return str(payload.get("version", "")) if isinstance(payload, dict) else ""
+    def version(self, *, fresh: bool = False) -> str:
+        with self._metadata:
+            expires, version = self._version
+            if not fresh and time.monotonic() < expires:
+                return version
+            try:
+                payload = self._get("/api/version", read=4.0)
+            except OllamaError:
+                self._forget_metadata()
+                raise
+            current = str(payload.get("version", "")) if isinstance(payload, dict) else ""
+            if version and current != version:
+                self._forget_metadata()
+            self._version = (time.monotonic() + self.CATALOG_SECONDS, current)
+            return current
 
     def thinking_values(self, model: ModelInfo) -> list:
         """The ``think`` values this model accepts, as Ollama reports them; empty if it cannot think."""
         if "thinking" not in model.capabilities:
             return []
-        key = (model.name, model.size_bytes)
-        known = self._thinking.get(key)
-        if known is not None:
-            return known
-        try:
-            shown = self._post("/api/show", {"model": model.name}, read=15.0)
-        except OllamaError:
-            return [False, True]  # not remembered: asked again next time
-        thinking = shown.get("thinking") if isinstance(shown, dict) else None
-        raw = thinking.get("values") if isinstance(thinking, dict) else None
-        values = [v for v in raw if isinstance(v, (bool, str))][:8] if isinstance(raw, list) else []
-        self._thinking[key] = values or [False, True]
-        return self._thinking[key]
+        return list(self._model_details(model)[1]) or [False, True]
 
-    def list_models(self) -> list[ModelInfo]:
-        payload = self._get("/api/tags")
-        entries = payload.get("models", []) if isinstance(payload, dict) else []
+    def _model_details(self, model: ModelInfo) -> tuple[tuple[str, ...], list]:
+        key = (model.name, model.digest) if model.digest else None
+        with self._descriptions:
+            details = self._details
+            known = details.get(key) if key is not None else None
+            if known is not None and time.monotonic() < known[0]:
+                return known[1], known[2]
+            try:
+                shown = self._post("/api/show", {"model": model.name}, read=15.0)
+            except OllamaError:
+                return (), []
+            if not isinstance(shown, dict):
+                return (), []
+            caps = shown.get("capabilities")
+            capabilities = tuple(str(cap) for cap in caps) if isinstance(caps, list) else ()
+            thinking = shown.get("thinking")
+            raw = thinking.get("values") if isinstance(thinking, dict) else None
+            values = [v for v in raw if isinstance(v, (bool, str))][:8] if isinstance(raw, list) else []
+            if key is not None:
+                if len(details) >= 256:
+                    details.clear()
+                details[key] = (time.monotonic() + self.DETAILS_SECONDS, capabilities, values)
+            return capabilities, values
+
+    def list_models(self, *, fresh: bool = False) -> list[ModelInfo]:
+        with self._metadata:
+            entries = self._tags(fresh=fresh)
         models: list[ModelInfo] = []
         for entry in entries[:256]:
             if not isinstance(entry, Mapping):
@@ -218,24 +272,35 @@ class OllamaClient:
             if info is None:
                 continue
             if not info.capabilities:
-                # Older Ollama releases omit capabilities from /api/tags.
-                try:
-                    shown = self._post("/api/show", {"model": info.name}, read=15.0)
-                    caps = shown.get("capabilities") if isinstance(shown, dict) else None
-                    info = _model_from(entry, caps if isinstance(caps, list) else ()) or info
-                except OllamaError:
-                    pass
+                caps, _ = self._model_details(info)
+                info = _model_from(entry, caps) or info
             models.append(info)
         return models
 
+    def _tags(self, *, fresh: bool) -> list:
+        expires, entries = self._catalog
+        if not fresh and time.monotonic() < expires:
+            return entries
+        try:
+            payload = self._get("/api/tags")
+        except OllamaError:
+            self._forget_metadata()
+            raise
+        entries = payload.get("models") if isinstance(payload, dict) else None
+        if not isinstance(entries, list):
+            self._forget_metadata()
+            raise OllamaError("model_error", "Ollama returned an invalid model catalog.")
+        self._catalog = (time.monotonic() + self.CATALOG_SECONDS, entries)
+        return entries
+
     def embedding_digest(self, model: str) -> str:
-        payload = self._get("/api/tags")
-        entries = payload.get("models", []) if isinstance(payload, dict) else []
+        # A vector identity check must issue a request after the embedding operation.
+        with self._metadata:
+            entries = self._tags(fresh=True)
         for entry in entries:
             if isinstance(entry, dict) and (entry.get("model") or entry.get("name")) == model:
-                digest = entry.get("digest")
-                if isinstance(digest, str) and re.fullmatch(r"(?:sha256:)?[0-9a-fA-F]{64}", digest):
-                    return digest.lower().removeprefix("sha256:")
+                if digest := _digest(entry):
+                    return digest
         raise OllamaError("embedding_model_unavailable", "The embedding model has no usable manifest digest.")
 
     def embed(self, model: str, inputs: list[str], *, keep_alive: str = "2m") -> list[list[float]]:

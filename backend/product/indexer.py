@@ -136,7 +136,11 @@ class Indexer:
         try:
             self._models = self._ollama.list_models()
             chosen = pick_embedding_model(self._models, settings.embedding_model)
-            self._build = (chosen, self._ollama.embedding_digest(chosen)) if chosen else None
+            if chosen is None and settings.embedding_model:
+                self._models = self._ollama.list_models(fresh=True)
+                chosen = pick_embedding_model(self._models, settings.embedding_model)
+            manifest = next((model.digest for model in self._models if model.name == chosen), None)
+            self._build = (chosen, manifest or self._ollama.embedding_digest(chosen)) if chosen else None
         except OllamaError:
             chosen = None
             self._build = None
@@ -237,9 +241,13 @@ class Indexer:
 
     def _run(self) -> None:
         while not self._stop.is_set():
-            self._embedder()
-            self._plan_pictures()
-            item = self._next()
+            with self._db.connect() as conn:
+                has_documents = conn.execute("SELECT 1 FROM documents LIMIT 1").fetchone() is not None
+            item = None
+            if has_documents:
+                self._embedder()
+                self._plan_pictures()
+                item = self._next()
             if item is None:
                 self._idle.set()
                 self._wake.wait(timeout=_RETRY_WAIT_SECONDS / 3)
@@ -249,6 +257,8 @@ class Indexer:
             document_id, kind = item
             cancel = threading.Event()
             with self._lock:
+                if self._stop.is_set():
+                    break
                 self._current = _Current(document_id, cancel)
             try:
                 self._process(document_id, kind, cancel)

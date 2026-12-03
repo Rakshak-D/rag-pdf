@@ -409,7 +409,8 @@ def test_comparison_fills_each_cell_from_its_own_document(harness):
     assert cells[(mars["id"], "Launch date")]["value"] == "Nov. 26, 2011" and cells[(mars["id"], "Launch date")]["reason"] == "extracted"
     assert cells[(hubble["id"], "Launch date")]["status"] == "found" and cells[(hubble["id"], "Launch date")]["reason"] == "extracted"
     unsupported = cells[(mars["id"], "Power source")]
-    assert unsupported["status"] == "found" and unsupported["verified"] is False  # shown as "check this"
+    assert (unsupported["status"], unsupported["value"], unsupported["verified"]) == ("not_found", "", False)
+    assert cells[(hubble["id"], "Power source")]["value"] == "solar arrays"
     assert cells[(mars["id"], "Mass")]["status"] == "not_found" and cells[(mars["id"], "Mass")]["value"] == ""
     # A request for each cell names only that cell's document.
     for request in [r for r in harness.fake.chat_requests if "format" in r][-6:]:
@@ -418,6 +419,7 @@ def test_comparison_fills_each_cell_from_its_own_document(harness):
 
     csv_export = harness.client.get(f"/api/comparisons/{table['id']}/export?format=csv")
     assert csv_export.status_code == 200 and "Nov. 26, 2011 (p. 1, extracted; review source)" in csv_export.text and "Not found" in csv_export.text
+    assert "fusion reactor" not in csv_export.text and "solar arrays" in csv_export.text
     status, again = stream(harness, f"/api/comparisons/{table['id']}/run")
     assert again[0] == {"type": "start", "total": 0}  # nothing left to fill
 
