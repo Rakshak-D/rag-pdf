@@ -92,13 +92,16 @@ class Indexer:
         self.wake()
 
     def stop(self, timeout: float = 15.0) -> None:
+        deadline = time.monotonic() + timeout
         self._stop.set()
         with self._lock:
             if self._current is not None:
                 self._current.cancel.set()
         self._wake.set()
+        if self._pictures is not None:
+            self._pictures.stop(max(0.0, deadline - time.monotonic()))
         if self._thread is not None:
-            self._thread.join(timeout)
+            self._thread.join(max(0.0, deadline - time.monotonic()))
 
     def wake(self) -> None:
         self._wake.set()

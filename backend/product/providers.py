@@ -18,6 +18,7 @@ thresholds that decide whether an unrequested picture is worth showing are tied 
 from __future__ import annotations
 
 import base64
+from collections.abc import Callable
 from dataclasses import dataclass
 import struct
 import time
@@ -196,9 +197,14 @@ class SharedSpaceChecks:
 
     SETTING = "embedding.checks"
 
-    def __init__(self, db: Database, backend: EmbeddingBackend) -> None:
+    def __init__(self, db: Database, backend: EmbeddingBackend, cancelled: Callable[[], bool]) -> None:
         self._db = db
         self._backend = backend
+        self._cancelled = cancelled
+
+    def _check_running(self) -> None:
+        if self._cancelled():
+            raise OllamaError("cancelled")
 
     def _key(self, model: str, digest: str) -> str:
         if is_research(model):
@@ -222,14 +228,17 @@ class SharedSpaceChecks:
 
     def qualify(self, model: str, digest: str) -> bool:
         """Run the test once; raises OllamaError if the model cannot be asked at all."""
+        self._check_running()
         key = self._key(model, digest)
         known = self._all().get(key)
         if isinstance(known, bool):
             return known
         passed = self._run(model)
+        self._check_running()
         if self._backend.current_digest(model) != digest or self._key(model, digest) != key:
             raise OllamaError("embedding_model_changed", "The picture model or runtime changed during qualification.")
         with self._db.transaction() as conn:
+            self._check_running()
             row = conn.execute("SELECT value FROM settings WHERE key = ?", (self.SETTING,)).fetchone()
             value = loads(row["value"], {}) if row else {}
             value = dict(list((value if isinstance(value, dict) else {}).items())[-40:])
@@ -242,8 +251,11 @@ class SharedSpaceChecks:
         document_prefix, query_prefix = embedding_prefixes(model)
         count = len(_CHECK_TEXTS)
         try:
+            self._check_running()
             pictures = unit_rows(self._backend.embed_images(model, check_images(), keep_alive="2m"), count)
+            self._check_running()
             moved = unit_rows(self._backend.embed_images(model, check_images(shift=11), keep_alive="2m"), count)
+            self._check_running()
             queries = unit_rows(self._backend.embed(model, [query_prefix + text for text in _CHECK_TEXTS], keep_alive="2m"), count)
         except OllamaError as exc:
             # A model that refuses pictures ("does not support media embeddings") has simply failed.

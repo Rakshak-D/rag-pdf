@@ -55,11 +55,12 @@ class PictureSearch:
         self._backend = backend
         self._settings = settings
         self.figures = figures
-        self.checks = SharedSpaceChecks(db, backend)
+        self._qualification_stop = threading.Event()
+        self.checks = SharedSpaceChecks(db, backend, self._qualification_stop.is_set)
         self._lock = threading.Lock()
         self._failure: tuple[str, str] | None = None
         self._retry_at = 0.0
-        self._qualifying = False
+        self._qualification_thread: threading.Thread | None = None
         self._qualification_epoch = 0
         self._scan_failures: dict[str, int] = {}
 
@@ -79,6 +80,8 @@ class PictureSearch:
     def target(self, models: list[ModelInfo], wake: Callable[[], None]) -> Target | None:
         """The picture model to build, once it has passed the shared-space test; None when there is
         none or it cannot be used (see :meth:`status`)."""
+        if self._qualification_stop.is_set():
+            return None
         choice = self.choice(models)
         if choice.model is None:
             if choice.problem is None:
@@ -97,13 +100,22 @@ class PictureSearch:
             self.fail("visual_model_unqualified")
         elif self._searchable():
             with self._lock:
-                if not self._qualifying and time.monotonic() >= self._retry_at:
-                    self._qualifying = True
-                    threading.Thread(
+                if (self._qualification_thread is None and not self._qualification_stop.is_set()
+                        and time.monotonic() >= self._retry_at):
+                    self._qualification_thread = threading.Thread(
                         target=self._qualify, args=(choice.model, digest, self._qualification_epoch, wake),
                         name="picture-qualification", daemon=True,
-                    ).start()
+                    )
+                    self._qualification_thread.start()
         return None
+
+    def stop(self, timeout: float) -> None:
+        """Stop scheduling qualification and give the in-flight request time to unwind."""
+        with self._lock:
+            self._qualification_stop.set()
+            thread = self._qualification_thread
+        if thread is not None:
+            thread.join(timeout)
 
     def _qualify(self, model: str, digest: str, epoch: int, wake: Callable[[], None]) -> None:
         failure = None
@@ -112,15 +124,18 @@ class PictureSearch:
         except OllamaError as exc:
             failure = (exc.code, exc.message)
         except Exception:
-            LOGGER.exception("Picture qualification failed")
+            if not self._qualification_stop.is_set():
+                LOGGER.exception("Picture qualification failed")
             failure = ("visual_qualification_failed", "Picture qualification could not finish.")
         finally:
             self._db.close()
             with self._lock:
-                if failure is not None and epoch == self._qualification_epoch:
+                stopping = self._qualification_stop.is_set()
+                if failure is not None and epoch == self._qualification_epoch and not stopping:
                     self._record_failure(*failure)
-                self._qualifying = False
-            wake()
+                self._qualification_thread = None
+            if not stopping:
+                wake()
 
     def stored_active(self) -> Target | None:
         with self._db.connect() as conn:

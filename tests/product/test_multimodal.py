@@ -98,7 +98,7 @@ def settled(harness, model: str = MULTI):
         current = app.indexer._current
         raise AssertionError(f"{exc}; retrieval={state!r}; worker_alive={worker is not None and worker.is_alive()}; "
                              f"current_document={current.document_id if current else None}; "
-                             f"qualification_running={app.pictures._qualifying}; "
+                             f"qualification_running={app.pictures._qualification_thread is not None}; "
                              f"worker_error={app.pictures._failure!r}") from exc
 
 
@@ -179,6 +179,39 @@ def test_qualification_does_not_cache_a_result_across_runtime_change(harness, mo
     assert checks.known(MULTI, DIGEST) is None
     runtime = "first-runtime"
     assert checks.known(MULTI, DIGEST) is None
+
+
+def test_stopping_indexer_cancels_picture_qualification_between_requests(harness, calibrated, monkeypatch):
+    app = services(harness)
+    entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+    requests = []
+    embed_images = app.embeddings.embed_images
+    qualify = app.pictures.checks.qualify
+
+    def blocked(*args, **kwargs):
+        requests.append(args[0])
+        entered.set()
+        assert release.wait(10)
+        return embed_images(*args, **kwargs)
+
+    def tracked(*args, **kwargs):
+        try:
+            return qualify(*args, **kwargs)
+        finally:
+            finished.set()
+
+    monkeypatch.setattr(app.embeddings, "embed_images", blocked)
+    monkeypatch.setattr(app.pictures.checks, "qualify", tracked)
+    harness.fake.add_multimodal_model(MULTI, DIGEST)
+    try:
+        ready(harness, picture_pdf(*COLOURS))
+        assert entered.wait(8)
+        app.indexer.stop(timeout=0)
+    finally:
+        release.set()
+    assert finished.wait(8)
+    assert requests == [MULTI]
+    assert app.pictures.checks.known(MULTI, DIGEST) is None
 
 
 def test_late_embedding_timeout_does_not_requeue_a_cancelled_document(harness, monkeypatch):
