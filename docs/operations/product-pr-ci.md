@@ -1,8 +1,7 @@
 # Product pull request CI
 
 `.github/workflows/product-pr-ci.yml` runs on every pull request targeting
-`main` or `feat/product-rebuild-06-user-first-simplification` and on pushes to
-either branch. It has no path filters, uses read-only repository permissions, and does
+`main` and on pushes to `main`. It has no path filters, uses read-only repository permissions, and does
 not require Ollama, models, a GPU, credentials, or deployment services.
 
 The Ubuntu jobs use Python 3.10.22 and Node.js 22.23.4. Frontend dependencies
@@ -128,7 +127,7 @@ To reproduce the backend checks from the repository root in an isolated Python
 environment, install both requirement files, prepare `cl100k_base` in a
 temporary `TIKTOKEN_CACHE_DIR`, and run the pytest modules above followed by
 the comparator tests and baseline check. Setup may access the network; after the
-tokenizer cache is prepared, the M9-C1 qualification ran pytest with networking
+tokenizer cache is prepared, the original qualification ran pytest with networking
 disabled. The GitHub Actions backend pytest step itself is not network-isolated.
 
 ```sh

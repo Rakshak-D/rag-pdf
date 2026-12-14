@@ -3,11 +3,9 @@ name: Product pull request checks
 on:
   pull_request:
     branches:
-      - feat/product-rebuild-06-user-first-simplification
       - main
   push:
     branches:
-      - feat/product-rebuild-06-user-first-simplification
       - main
 
 permissions:

@@ -5,7 +5,8 @@ fresh index build. It can start before any build report exists. It supports
 bounded PDF import and source inventory, but does not expose experiment
 execution, ablation execution, index reset, retrieval, deletion, or automatic
 index activation. The ordinary runtime can start without a build report.
-Document Chat requires an explicitly selected, compatible index.
+The research Ask endpoint requires an explicitly selected, compatible index.
+The [PDF application](../../README.md) uses its own SQLite indexes.
 
 ## Trusted settings and startup
 
@@ -179,31 +180,22 @@ possible. Invalid roots, changed source manifests, or a scan that cannot be
 bounded fail closed. See the [index inventory contract](index-inventory.md)
 for the complete classification and read-only boundary.
 
-The React Index Builds workspace exposes this operation in its **Build report
-inventory** section. Connect to the bootstrap service, enter a complete
-resolved configuration, and preview it first. The viewer submits the preview's
-server-computed manifest identity with the configuration; the server
-recomputes the manifest and RunPlan. Inventory does not require
-`fresh_build_eligible`, so operators can inspect reports when an index already
-exists. Configuration edits, connection changes, a new preview, or a changed
-manifest clear the displayed inventory. Each scan and page is explicitly
-requested; there is no automatic scan loop.
+Submit the preview manifest identity with the resolved configuration. The
+server recomputes the manifest and RunPlan. Inventory does not require
+`fresh_build_eligible`, so existing reports can be inspected before a build.
 
 Complete empty results are distinct from incomplete scans. In particular,
 `inventory_limit_exceeded` means the inspection cap was reached and does not
 mean the storage contains no reports. Pagination is bounded to 100 candidates
 and offset 512, uses lexical order, and does not create a stable snapshot across
-concurrent publication. Candidate references are rendered as relative text;
-the UI does not turn them into filesystem links or use them to configure the
-ordinary runtime. The inventory viewer has no selection, activation, repair,
-deletion, retry, or experiment controls.
+concurrent publication.
 
 ## After a successful build
 
 A successful job exposes a relative reference such as
 `build-artifacts/<build-id>/build-report.json`. Start the ordinary runtime with
 its trusted `RAG_WORKBENCH_INDEX_STORAGE_ROOT`; a report path is no longer
-required for startup. In **Index Builds**, preview the same source/configuration,
+required for startup. Use the bootstrap API to preview the same source/configuration,
 inspect report candidates, connect separately to the ordinary runtime, and
 explicitly select a compatible build. The ordinary runtime persists that
 selection and revalidates its source and report identity after restart. Existing
@@ -222,16 +214,7 @@ Actual builds run the existing indexing engine and may load/download configured
 embedding models and consume substantial CPU, GPU, memory, and disk. Automated
 HTTP smoke uses temporary synthetic PDFs, a trusted injected test adapter, and
 real isolated Chroma persistence; it does not validate production model
-downloads or Ollama. The React Index Builds workspace uses a separate
-`/bootstrap-api/*` Vite proxy configured with
-`RAG_WORKBENCH_BOOTSTRAP_DEV_PROXY_TARGET`; it does not route bootstrap bearer
-tokens through the experiment proxy. See the [frontend operations guide](../../frontend/README.md).
-
-The bootstrap Vite smoke exercises loopback HTTP through the real Vite proxy
-and bootstrap application for health, authentication, preview, identity
-rejection, and read-only job history. It does not submit a build or automate a
-browser. The separate bootstrap HTTP smoke exercises the manager-driven real
-Chroma build with a trusted synthetic adapter.
+downloads or Ollama.
 
 The ownership protocol coordinates cooperating repository writers only. It
 cannot stop arbitrary external Chroma processes from ignoring the WriterLease.
