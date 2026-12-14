@@ -2,7 +2,7 @@ $RagPdfProjectRoot = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
 $RagPdfState = Join-Path $RagPdfProjectRoot '.local-state'
 $RagPdfCache = Join-Path $RagPdfProjectRoot '.local-cache'
 $RagPdfTemp = Join-Path $RagPdfProjectRoot '.local-temp'
-$RagPdfSource = Join-Path $RagPdfProjectRoot 'data\library'
+$RagPdfSource = Join-Path $RagPdfProjectRoot 'data\research-library'
 $RagPdfIndexes = Join-Path $RagPdfProjectRoot 'data\indexes'
 $RagPdfFrontend = Join-Path $RagPdfProjectRoot 'frontend'
 

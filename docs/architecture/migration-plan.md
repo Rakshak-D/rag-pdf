@@ -1,6 +1,6 @@
 # Migration plan and acceptance criteria
 
-The active branch is `production-evaluation-workbench`; `main` is the protected research baseline. The migration must be evidence-driven and reversible.
+This historical plan records acceptance criteria for the research workbench. The [current application](../../README.md) and the research code now share `main`.
 
 ## Phase 1 — reproducible baseline (first implementation phase)
 

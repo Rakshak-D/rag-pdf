@@ -6,12 +6,12 @@ The API remains dependency-injected: [`create_app()`](../../backend/app/main.py)
 
 ## Configuration
 
-For direct `backend.app.runtime` use, set the required environment variables below before launch. All filesystem paths must be absolute. Required path parents must already exist; the runtime will create only the artifact-store directory itself. It never creates the source-data root, index root, build-report tree, or arbitrary SQLite parent directories. `scripts/start_local_app.py` supplies project-local defaults and creates the source, index, and runtime directories before starting services.
+For direct `backend.app.runtime` use, set the required environment variables below before launch. All filesystem paths must be absolute. Required path parents must already exist; the runtime will create only the artifact-store directory itself. It never creates the source-data root, index root, build-report tree, or arbitrary SQLite parent directories. `scripts/start_local_app.py --research` supplies project-local defaults and creates the source, index, and runtime directories before starting services.
 
 | Variable | Required | Meaning/default |
 |---|---:|---|
 | `RAG_WORKBENCH_API_TOKEN` | Yes | Bearer token; no default. Must be non-empty, at most 4096 characters, and contain no whitespace. Keep it in a local secret manager or uncommitted shell environment. |
-| `RAG_WORKBENCH_DATA_DIR` | Yes for direct runtime | The launcher defaults to ignored project-local `data/library`. It must be separate from runtime stores. Runtime construction does not scan or modify it; the authenticated manifest inspection route hashes current PDF files when requested and does not extract or copy them. |
+| `RAG_WORKBENCH_DATA_DIR` | Yes for direct runtime | The launcher defaults to ignored project-local `data/research-library`. It must be separate from runtime stores. Runtime construction does not scan or modify it; the authenticated manifest inspection route hashes current PDF files when requested and does not extract or copy them. |
 | `RAG_WORKBENCH_ARTIFACT_STORE_DIR` | Yes for direct runtime | Content-addressed result artifacts. The launcher defaults to `.local-state/artifacts`. |
 | `RAG_WORKBENCH_CATALOG_DB_PATH` | Yes for direct runtime | Catalog SQLite file; the launcher defaults to `.local-state/catalog.sqlite3`. |
 | `RAG_WORKBENCH_JOBS_DB_PATH` | Yes for direct runtime | Job metadata SQLite file; the launcher defaults to `.local-state/jobs.sqlite3`. |
@@ -24,7 +24,7 @@ For direct `backend.app.runtime` use, set the required environment variables bel
 | `RAG_WORKBENCH_MAX_PENDING_JOBS` | No | `10`; integer from 1 through 1000. |
 | `RAG_WORKBENCH_MODEL_LIFECYCLE_POLICY` | No | `cached` (default) or `transient_serialized`; local server policy, never client-selectable. |
 
-The launcher defaults runtime state to `.local-state`, caches to `.local-cache`, temporary files to `.local-temp`, PDFs to `data/library`, and product indexes to `data/indexes`. These locations are ignored by Git and kept pairwise disjoint. `scripts/project-env.ps1` sets the same paths for local installs, tests, and browser tooling. The existing `data/database` research index is separate and is not selected automatically. Direct runtime setup still requires explicit paths. Never put private credentials or generated files in tracked project directories.
+The launcher defaults runtime state to `.local-state`, caches to `.local-cache`, temporary files to `.local-temp`, PDFs to `data/research-library`, and research indexes to `data/indexes`. These locations are ignored by Git and kept pairwise disjoint. `scripts/project-env.ps1` sets the same paths for local installs, tests, and browser tooling. The existing `data/database` research index is separate and is not selected automatically. Direct runtime setup still requires explicit paths. Never put private credentials or generated files in tracked project directories.
 
 The authenticated index readiness operation inspects the current explicit
 selection (or the optional legacy report) against the submitted plan and
@@ -33,13 +33,11 @@ matching report is a point-in-time compatibility observation; execution still
 validates its own resources. For an isolated real-server check using synthetic
 report metadata, see [local integration smoke](local-integration-smoke.md).
 
-Initialize the portable local paths in PowerShell (the script derives its root from its own location and contains no machine-specific path):
+From the project root, with research dependencies already installed in `rag-env`, start the optional APIs in PowerShell. The product interface remains the same.
 
 ```powershell
 . .\scripts\project-env.ps1
-python -m venv .venv
-. .\.venv\Scripts\Activate.ps1
-python -m pip install -r scripts\requirements-browser-ci.txt
+.\rag-env\Scripts\python.exe scripts\start_local_app.py --research
 ```
 
 The setup script does not install model libraries, download weights, build an index, or choose a report. Use the separate approved model-runtime dependency instructions before any model work. Keep all explicit local overrides beneath the checkout.
@@ -48,7 +46,7 @@ The setup script does not install model libraries, download weights, build an in
 
 Build the index and its successful build report using the [first-run bootstrap](index-bootstrap.md) or the existing indexing workflow. The ordinary runtime can start before selection so health, source-manifest inspection, artifacts, and job metadata remain available. An index is never chosen automatically.
 
-With a running bootstrap service, open **Index Builds**, enter the complete resolved configuration, preview it, and inspect compatible reports. Connect separately to the ordinary runtime and choose one compatible report. The authenticated ordinary API exposes `GET /api/v1/index/selection` and `POST /api/v1/index/selection`. The server recomputes the source manifest and RunPlan, derives the report path from the validated build ID under its trusted index root, checks the report and records its SHA-256, then atomically stores a compare-and-swap selection record at `JOBS_DB_PATH`'s parent as `active-index-selection.json`.
+Use the [bootstrap API](bootstrap-http-operations.md) to preview the resolved configuration and inspect compatible reports. The authenticated ordinary API exposes `GET /api/v1/index/selection` and `POST /api/v1/index/selection`. The server recomputes the source manifest and RunPlan, derives the report path from the validated build ID under its trusted index root, checks the report and records its SHA-256, then atomically stores a compare-and-swap selection record at `JOBS_DB_PATH`'s parent as `active-index-selection.json`.
 
 The selection record persists across a clean runtime restart. Its report reference, manifest, fingerprint, configuration/RunPlan identities, storage-root identity and revision are revalidated on read and before execution. A source or report change marks it stale; no other candidate is selected automatically. Preview the current source/configuration and explicitly select a currently compatible report to replace a stale selection. A malformed or unsafe state record is shown as invalid and blocks selection writes; preserve the record and use an operator-reviewed offline recovery, rather than deleting index data or allowing silent replacement.
 
@@ -64,7 +62,7 @@ question is limited to 4,000 characters and 512 configured tokenizer tokens;
 the existing `RAG_WORKBENCH_MAX_REQUEST_BODY_BYTES` limit also applies. Ask
 requires a valid durable selection. A legacy report environment variable by
 itself is not enough to construct a user-facing Ask plan: select a compatible
-report through Index Builds first. No index is selected automatically.
+report via `POST /api/v1/index/selection` first. No index is selected automatically.
 
 The server captures the selected RunPlan and report identity, revalidates the
 source manifest and report, and passes that pinned report to the existing
