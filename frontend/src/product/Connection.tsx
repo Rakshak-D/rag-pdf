@@ -21,7 +21,7 @@ export function Connection({ children }: { children: ReactNode }) {
   }, [connected]);
 
   if (connected || /^(127\.0\.0\.1|localhost|\[::1\])$/.test(location.hostname)) return children;
-  return <main className="connection">
+  return <main className="pairing">
     <section>
       <header><Brand /><span role="status">{busy ? "Connecting…" : "Disconnected"}</span></header>
       <h1>Connect your library</h1>
@@ -35,12 +35,12 @@ export function Connection({ children }: { children: ReactNode }) {
         setError("");
         try {
           if (await pair(code)) setConnected(true);
-          else setError("Code rejected. Check the terminal for a new code or restart the engine.");
+          else setError("Code expired or already used. Try the latest code in the terminal or restart the engine.");
         } catch {
           setError("Engine unreachable. Check that it’s running and allow local network access for this site.");
         } finally { setBusy(false); }
       }}>
-        <p>Run this from the project folder on Windows.</p>
+        <p>In PowerShell, run this from the project folder.</p>
         <code>.\start-hosted.cmd</code>
         <label htmlFor="code">Pairing code from the terminal</label>
         <div><input id="code" type="password" autoComplete="off" required maxLength={24} minLength={24}

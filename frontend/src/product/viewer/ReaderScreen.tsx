@@ -1,3 +1,4 @@
+import { hosted } from "../engine";
 import { CardMaker } from "../study/CardMaker";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from "react-router-dom";
@@ -398,7 +399,7 @@ export function ReaderScreen() {
   return (
     <div className={`reader${tab ? " reader--panel" : ""}${showOutline && outline.length ? " reader--outline" : ""}`}>
       <header className="reader__bar">
-        <button type="button" className="icon-button" aria-label="Back" onClick={() => (window.history.length > 1 ? navigate(-1) : navigate("/library"))}>
+        <button type="button" className="icon-button" aria-label="Back" onClick={() => (hosted || window.history.length > 1 ? navigate(-1) : navigate("/library"))}>
           <Icon name="left" />
         </button>
         {outline.length ? (
