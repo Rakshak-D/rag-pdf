@@ -182,8 +182,8 @@ export function ReaderScreen() {
     setEvidence(null);
     setActiveSource(null);
     // Also out of the history entry, so a reload or Back does not bring it back.
-    if (cited) navigate({ search: window.location.search }, { replace: true, state: null });
-  }, [cited, navigate]);
+    if (cited) navigate({ search: location.search }, { replace: true, state: null });
+  }, [cited, navigate, location.search]);
   const dismissRef = useRef(dismissCitation);
   dismissRef.current = dismissCitation;
   const focused = evidence !== null;

@@ -1,3 +1,4 @@
+import { EngineImage } from "../EngineImage";
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 import { api, isAbort } from "../api/client";
@@ -452,7 +453,7 @@ function CardPicture({ card, size }: { card: Card; size: number }) {
   const [failed, setFailed] = useState(false);
   const rect = card.rects[0];
   if (!card.document_id || !rect || failed) return <span className="card-picture card-picture--missing">The picture’s document is no longer in the library.</span>;
-  return <img className="card-picture" src={api.cropUrl(card.document_id, card.page ?? 1, rect, size, card.shape ?? undefined)}
+  return <EngineImage className="card-picture" src={api.cropUrl(card.document_id, card.page ?? 1, rect, size, card.shape ?? undefined)}
     alt={card.quote || `Figure on page ${card.page}`} onError={() => setFailed(true)} />;
 }
 

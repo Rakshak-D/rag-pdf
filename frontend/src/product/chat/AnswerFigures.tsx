@@ -1,3 +1,4 @@
+import { EngineImage } from "../EngineImage";
 import { api } from "../api/client";
 import type { Source } from "../api/types";
 import { useState } from "react";
@@ -18,7 +19,7 @@ function FigureCard({ source, onOpen, active }: { source: Source; onOpen: () => 
     <figure className={`answer-figure${active ? " answer-figure--active" : ""}${wide ? " answer-figure--wide" : ""}`}>
       <button type="button" className="answer-figure__open" onClick={onOpen}
         aria-label={`Open ${numbered ? `figure ${source.n}` : "related figure"}: ${source.document_title}, page ${source.page}`}>
-        {rect && !failed ? <img src={api.cropUrl(source.document_id, source.page, rect, 720, source.shape)} alt={captioned ? source.text : ""}
+        {rect && !failed ? <EngineImage src={api.cropUrl(source.document_id, source.page, rect, 720, source.shape)} alt={captioned ? source.text : ""}
           loading="lazy" onError={() => setFailed(true)}
           onLoad={(event) => { const image = event.currentTarget; setWide(image.naturalWidth > WIDE * image.naturalHeight); }} /> : <span className="answer-figure__missing">The picture can no longer be shown.</span>}
       </button>

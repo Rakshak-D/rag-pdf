@@ -11,6 +11,7 @@ import { AnimatedTitle } from "./ui/AnimatedTitle";
 import { Confirm } from "./ui/Dialog";
 import { download } from "./ui/download";
 import { Icon, type IconName } from "./ui/Icon";
+import { disconnect, hosted } from "./engine";
 import { Brand } from "./ui/Logo";
 import { Menu } from "./ui/Menu";
 
@@ -151,6 +152,11 @@ export function Sidebar({ onNavigate, collapsed, onToggle }: { onNavigate: () =>
       </div>
 
       <div className="sidebar__bottom">
+        {hosted && <button className="model-status" type="button" onClick={() => void disconnect()}
+          aria-label="Disconnect local engine" title="Disconnect local engine">
+          <Icon name="close" size={18} />
+          {!collapsed && <span className="model-status__text">Local engine · Disconnect</span>}
+        </button>}
         <NavLink to="/settings" onClick={onNavigate} className={({ isActive }) => `model-status model-status--${modelState}${isActive ? " model-status--active" : ""}`}
           data-tip={collapsed ? "Settings" : undefined} data-tip-side="right"
           aria-label={`Settings. ${modelState === "down" ? "Ollama is not running" : modelState === "missing" ? "No chat model" : model ? `Answers use ${model}` : ""}`}>

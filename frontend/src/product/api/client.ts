@@ -1,3 +1,4 @@
+import { engineFetch } from "../engine";
 import type {
   AnswerEvent,
   AppStatus,
@@ -58,7 +59,7 @@ async function failure(response: Response): Promise<ApiError> {
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(path, {
+    response = await engineFetch(path, {
       ...init,
       headers: { ...CLIENT_HEADER, ...(init.body && typeof init.body === "string" ? { "Content-Type": "application/json" } : {}), ...init.headers },
       credentials: "same-origin",
@@ -75,7 +76,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
 async function* ndjson<T>(path: string, body: unknown, signal: AbortSignal): AsyncGenerator<T> {
   let response: Response;
   try {
-    response = await fetch(path, {
+    response = await engineFetch(path, {
       method: "POST",
       headers: { ...CLIENT_HEADER, "Content-Type": "application/json" },
       body: JSON.stringify(body ?? {}),

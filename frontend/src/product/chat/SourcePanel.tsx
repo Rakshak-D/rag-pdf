@@ -1,3 +1,4 @@
+import { EngineImage } from "../EngineImage";
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { Link } from "react-router-dom";
 import type { LibraryDocument, Source } from "../api/types";
@@ -162,7 +163,7 @@ export function SourcePanel({ source, sources, documents, onSelect, onClose }: S
         </button>
         {isFigure && source.rects[0] ? (
           <figure className="source-panel__figure">
-            {exists && expanded ? <img src={api.cropUrl(source.document_id, source.page, source.rects[0], 960, source.shape)} alt={source.text} /> : null}
+            {exists && expanded ? <EngineImage src={api.cropUrl(source.document_id, source.page, source.rects[0], 960, source.shape)} alt={source.text} /> : null}
             <figcaption>{source.text}</figcaption>
             {source.observation && exists && expanded ? <p className="source-panel__seen"><span>Seen by the vision model</span>{source.observation}</p> : null}
           </figure>

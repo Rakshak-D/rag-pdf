@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useLocation } from "react-router-dom";
 import { api } from "./api/client";
 import type { AppStatus, ComparisonJob, ConversationSummary, LibraryDocument } from "./api/types";
 import { onTitle } from "./chat/streams";
@@ -49,6 +50,9 @@ function active(documents: LibraryDocument[]): boolean {
 }
 
 export function AppDataProvider({ children }: { children: ReactNode }) {
+  const location = useLocation();
+  const currentPath = useRef(location.pathname);
+  useEffect(() => { currentPath.current = location.pathname; }, [location.pathname]);
   const [status, setStatus] = useState<AppStatus | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [documents, setDocuments] = useState<LibraryDocument[]>([]);
@@ -121,7 +125,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     for (const [id, title] of watched.current) {
       if (ids.has(id)) continue;
       watched.current.delete(id);
-      if (window.location.pathname === `/compare/${id}`) continue;
+      if (currentPath.current === `/compare/${id}`) continue;
       api.comparison(id).then((table) => {
         if (table.job?.status === "completed") notify(`“${title}” is filled. It is in Compare.`);
         else if (table.job?.status === "failed") notify(`“${title}” stopped: ${table.job.error?.message ?? "it could not be filled."}`, "error");

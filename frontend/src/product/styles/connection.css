@@ -1,0 +1,33 @@
+.connection {
+  --unit: 4px;
+  --gap: calc(4 * var(--unit));
+  --body: calc(4 * var(--unit));
+  height: 100dvh;
+  display: grid;
+  overflow: auto;
+  padding: var(--gap);
+  background: var(--desk);
+  font: var(--body)/1.5 var(--font-ui);
+  color: var(--ink);
+}
+.connection section {
+  margin: auto;
+  width: min(100%, 34rem);
+  padding: clamp(var(--gap), 5vw, 3rem);
+  background: var(--sheet);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius);
+}
+.connection header, .connection form div { display: flex; gap: var(--gap); align-items: center; justify-content: space-between; }
+.connection h1 { margin: 2.5rem 0 0; font: 500 2.44em/1.1 var(--font-read); }
+.connection p { margin: var(--gap) 0; }
+.connection p, .connection small, .connection header > span:last-child { color: var(--muted); }
+.connection [role="alert"] { color: var(--danger); }
+.connection header > span:last-child, .connection small, .connection a { font-size: .875em; }
+.connection code { display: block; width: fit-content; padding: var(--unit) .5rem; background: var(--hl-soft); color: var(--hl-ink); }
+.connection label, .connection small, .connection a { display: block; margin-top: 1.5rem; }
+.connection label { font-weight: 600; margin-bottom: .5rem; }
+.connection input { min-width: 0; flex: 1; border: 1px solid var(--line-strong); border-radius: var(--radius); padding: .5rem; }
+.connection a { color: var(--ink); text-decoration: underline; }
+.connection form div { gap: .5rem; }
+.connection .button { min-height: 2.5rem; }

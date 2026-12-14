@@ -1,3 +1,4 @@
+import { EngineImage } from "../EngineImage";
 import { useRef, useState } from "react";
 import { api } from "../api/client";
 import type { Quote } from "../api/types";
@@ -13,7 +14,7 @@ export function FigureCrop({ quote, size = 320 }: { quote: Quote; size?: number 
   const [failed, setFailed] = useState(false);
   const rect = quote.rects[0];
   if (failed || !rect) return null;
-  return <img className="quote-figure" src={api.cropUrl(quote.document_id, quote.page, rect, size, quote.shape)} alt="" loading="lazy"
+  return <EngineImage className="quote-figure" src={api.cropUrl(quote.document_id, quote.page, rect, size, quote.shape)} alt="" loading="lazy"
     onError={() => setFailed(true)} />;
 }
 

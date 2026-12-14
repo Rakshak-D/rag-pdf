@@ -1,3 +1,4 @@
+import { EngineImage } from "../EngineImage";
 import { useState } from "react";
 import { api } from "../api/client";
 import type { LibraryDocument } from "../api/types";
@@ -12,7 +13,7 @@ export function Cover({ document, size = "medium" }: { document: LibraryDocument
   return (
     <span className={`cover cover--${size}${working ? " cover--working" : ""}`} aria-hidden="true">
       {showImage ? (
-        <img src={`${api.coverUrl(document.id)}?v=${document.indexed_at ?? document.updated_at}`} alt="" loading="lazy" decoding="async"
+        <EngineImage src={`${api.coverUrl(document.id)}?v=${document.indexed_at ?? document.updated_at}`} alt="" loading="lazy" decoding="async"
           onError={() => setFailed(true)} />
       ) : (
         <span className="cover__blank">
