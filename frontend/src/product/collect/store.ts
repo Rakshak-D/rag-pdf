@@ -1,3 +1,4 @@
+import { hosted } from "../engine";
 import { useSyncExternalStore } from "react";
 import type { Quote } from "../api/types";
 import { sameSelection } from "./asked";
@@ -27,11 +28,11 @@ function restore(): Collected[] {
   } catch { return []; }
 }
 
-let items: Collected[] = restore();
+let items: Collected[] = hosted ? [] : restore();
 
 function commit(next: Collected[]): void {
   items = next;
-  try { window.sessionStorage.setItem(STORAGE, JSON.stringify(next)); } catch { /* kept in memory only */ }
+  try { if (!hosted) window.sessionStorage.setItem(STORAGE, JSON.stringify(next)); } catch { /* kept in memory only */ }
   for (const listener of listeners) listener();
 }
 

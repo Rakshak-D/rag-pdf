@@ -1,5 +1,7 @@
 # Product pull request CI
 
+Product pytest includes pairing boundary tests. Browser CI exercises same-origin mode with a deterministic model. [Hosted acceptance](hosted.md) requires a separate production browser run.
+
 `.github/workflows/product-pr-ci.yml` runs on every pull request targeting
 `main` and on pushes to `main`. It has no path filters, uses read-only repository permissions, and does
 not require Ollama, models, a GPU, credentials, or deployment services.

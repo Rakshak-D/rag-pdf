@@ -1,3 +1,4 @@
+import { engineFetch } from "../engine";
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from "react";
 import {
   AnnotationMode,
@@ -133,7 +134,7 @@ function usePdf(url: string): LoadState {
     let cancelled = false;
     setState({ kind: "loading" });
     const controller = new AbortController();
-    fetch(url, { signal: controller.signal, credentials: "same-origin" })
+    engineFetch(url, { signal: controller.signal, credentials: "same-origin" })
       .then(async (response) => {
         if (!response.ok) throw new Error(response.status === 410 ? "The PDF file is missing from the library folder." : "The PDF could not be loaded.");
         return new Uint8Array(await response.arrayBuffer());

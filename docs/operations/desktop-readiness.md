@@ -1,5 +1,7 @@
 # Windows desktop readiness
 
+The [optional hosted interface](hosted.md) runs in a browser tab. Use the local launcher for offline reading and desktop installation.
+
 RAG-PDF currently ships as a loopback web application. Its launcher starts one Starlette server and serves the existing React and PDF.js interface. Ollama runs separately. An installed Edge site window can give the browser interface a standalone window while the Python launcher remains responsible for the server.
 
 ## Native host options

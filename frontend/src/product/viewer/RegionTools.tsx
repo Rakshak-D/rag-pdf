@@ -1,3 +1,5 @@
+import { EngineImage } from "../EngineImage";
+import { engineFetch } from "../engine";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { api } from "../api/client";
 import type { NoteColor, RegionView } from "../api/types";
@@ -34,7 +36,7 @@ export function useRegionView(documentId: string, selection: RegionSelection | n
  *  write as part of the click. */
 export async function copyImage(url: string): Promise<void> {
   if (typeof ClipboardItem === "undefined" || !navigator.clipboard?.write) throw new Error("clipboard_unavailable");
-  const blob = fetch(url, { credentials: "same-origin" }).then((response) => {
+  const blob = engineFetch(url, { credentials: "same-origin" }).then((response) => {
     if (!response.ok) throw new Error("image_unavailable");
     return response.blob();
   });
@@ -201,7 +203,7 @@ export function RegionDialog({ documentId, title, selection, caption, onClose }:
       {selection ? (
         <figure className="region-view">
           <div className={actual ? "region-view__frame region-view__frame--actual" : "region-view__frame"} tabIndex={0}>
-            <img src={api.cropUrl(documentId, selection.page, selection.rect, 1600, selection.shape)} alt={caption || `The selected area of page ${selection.page}`} />
+            <EngineImage src={api.cropUrl(documentId, selection.page, selection.rect, 1600, selection.shape)} alt={caption || `The selected area of page ${selection.page}`} />
           </div>
           {caption ? <figcaption>{caption}</figcaption> : null}
         </figure>

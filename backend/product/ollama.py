@@ -9,6 +9,7 @@ process never holds model weights.
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator, Iterable, Mapping
 from dataclasses import dataclass
 import json
@@ -161,7 +162,8 @@ class OllamaClient:
     DETAILS_SECONDS = 30.0
 
     def __init__(self, base_url: str, *, transport: httpx.BaseTransport | None = None,
-                 async_transport: httpx.AsyncBaseTransport | None = None) -> None:
+                 async_transport: httpx.AsyncBaseTransport | None = None, local_only: bool = False) -> None:
+        self.local_only = local_only
         self.base_url = base_url.rstrip("/")
         self._async_transport = async_transport
         self._sync = httpx.Client(base_url=self.base_url, transport=transport, trust_env=False)
@@ -310,9 +312,19 @@ class OllamaClient:
         """Each base64 image is one input: ``{"image": …}``, the media form of ``/api/embed``."""
         return self._embed(model, [{"image": image} for image in images], keep_alive)
 
+    def _require_local(self, model: str) -> None:
+        """Check the current tag before submitting private input to a paired engine."""
+        info = self._post("/api/show", {"model": model}, read=15.0)
+        metadata = info.get("model_info") if isinstance(info, dict) else None
+        if (not isinstance(metadata, dict) or not metadata.get("general.architecture")
+                or info.get("remote_host") or info.get("remote_model") or "cloud" in model.lower()):
+            raise OllamaError("model_error", "Pairing requires a locally installed Ollama model.")
+
     def _embed(self, model: str, inputs: list[Any], keep_alive: str) -> list[list[float]]:
         if not inputs:
             return []
+        if self.local_only:
+            self._require_local(model)
         payload = self._post("/api/embed", {"model": model, "input": inputs, "keep_alive": keep_alive, "truncate": True}, read=45.0)
         vectors = payload.get("embeddings") if isinstance(payload, dict) else None
         if not isinstance(vectors, list) or len(vectors) != len(inputs):
@@ -326,6 +338,8 @@ class OllamaClient:
 
         ``format`` is a JSON schema the reply must follow (Ollama structured outputs).
         """
+        if self.local_only:
+            await asyncio.to_thread(self._require_local, model)
         body: dict[str, Any] = {"model": model, "messages": messages, "stream": True,
                                 "keep_alive": keep_alive, "options": options}
         if format is not None:

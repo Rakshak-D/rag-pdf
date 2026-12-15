@@ -1,3 +1,4 @@
+import { EngineImage } from "../EngineImage";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { api, isAbort } from "../api/client";
@@ -207,7 +208,7 @@ export function NoteCard({ note, focused, onFocus, onChanged, onAsk, showDocumen
       {note.kind === "figure" && note.has_image ? (
         <button type="button" className="note-card__figure" onClick={onFocus} disabled={!note.document_id}
           aria-label={note.document_id ? `Open the figure on page ${note.page}` : `Figure from page ${note.page} of a removed document`}>
-          <img src={api.noteImageUrl(note.id)} alt={note.quote || "Saved figure"} loading="lazy" />
+          <EngineImage src={api.noteImageUrl(note.id)} alt={note.quote || "Saved figure"} loading="lazy" />
         </button>
       ) : null}
       {note.quote ? (

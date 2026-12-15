@@ -113,11 +113,15 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--research", action="store_true", help="also serve the research APIs (/api/v1, /bootstrap-api)")
     parser.add_argument("--no-browser", action="store_true", help="do not open a browser window")
     parser.add_argument("--rebuild", action="store_true", help="rebuild the interface even if it looks current")
+    parser.add_argument("--hosted", action="store_true", help="Pair with the production web interface")
     args = parser.parse_args(argv)
+    if args.hosted and (args.research or args.port != 5173 or args.rebuild):
+        parser.error("--hosted requires port 5173 and cannot serve research or rebuild")
 
     project_environment()
     check_dependencies()
-    ensure_interface(force=args.rebuild)
+    if not args.hosted:
+        ensure_interface(force=args.rebuild)
     if not port_free("127.0.0.1", args.port):
         print(f"Port {args.port} is already in use. RAG-PDF may already be running at http://127.0.0.1:{args.port}/ "
               f"— or start on another port with --port.", file=sys.stderr)
@@ -130,14 +134,29 @@ def main(argv: list[str] | None = None) -> int:
 
     try:
         config = AppConfig.from_environment(research_enabled=True if args.research else None)
-        app = create_app(config)
+        if args.hosted and (config.research_enabled or config.dev_origin or config.host != "127.0.0.1"):
+            parser.error("Hosted pairing requires IPv4 loopback with development and research disabled")
+        if args.hosted:
+            from urllib.parse import urlsplit
+            from backend.product.ollama import OllamaClient
+            from backend.product.pairing import ORIGIN, PairedEngine
+            from backend.product.server import build_services
+
+            if urlsplit(config.ollama_url).hostname not in {"127.0.0.1", "::1", "localhost"}:
+                parser.error("Pairing requires a loopback Ollama address")
+            client = OllamaClient(config.ollama_url, local_only=True)
+            app = PairedEngine(create_app(config, services=build_services(config, ollama=client)))
+        else:
+            app = create_app(config)
     except ConfigurationError as exc:
         print(f"RAG-PDF configuration error: {exc.code}", file=sys.stderr)
         return 2
-    url = f"http://127.0.0.1:{config.port}/"
+    url = ORIGIN if args.hosted else f"http://127.0.0.1:{config.port}/"
     def ready() -> None:
         print(f"Library: {config.library_dir}", flush=True)
         print(f"RAG-PDF is running at {url}  (press Ctrl+C to stop)", flush=True)
+        if args.hosted:
+            app.issue()
         if args.research:
             print(f"Research APIs: {url}api/v1/ and {url}bootstrap-api/", flush=True)
         if not args.no_browser:

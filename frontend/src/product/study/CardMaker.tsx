@@ -1,3 +1,4 @@
+import { hosted } from "../engine";
 import { useEffect, useState } from "react";
 import { api } from "../api/client";
 import type { DeckSummary, Quote } from "../api/types";
@@ -18,7 +19,7 @@ function draftFor(source: Quote | null): { front: string; back: string } {
 }
 
 function remembered(): string {
-  try { return localStorage.getItem(DECK_KEY) ?? NEW_DECK; } catch { return NEW_DECK; }
+  try { return hosted ? NEW_DECK : localStorage.getItem(DECK_KEY) ?? NEW_DECK; } catch { return NEW_DECK; }
 }
 
 /** Write cards by hand, one per selection. ``sources`` is null while closed; a null source is a blank card. */
@@ -87,7 +88,7 @@ export function CardMaker({ sources, deckId, onClose, onSaved }: {
         ...(source ? { document_id: source.document_id, page: source.page, rects: source.rects.slice(0, source.kind === "figure" ? 1 : 64),
           ...(source.kind === "figure" ? { visual: true, ...(source.shape ? { shape: source.shape } : {}) } : { quote: source.text }) } : {}),
       });
-      try { localStorage.setItem(DECK_KEY, saved.deck_id); } catch { /* only a convenience */ }
+      try { if (!hosted) localStorage.setItem(DECK_KEY, saved.deck_id); } catch { /* only a convenience */ }
       if (deck === NEW_DECK) setDecks((current) => [{ id: saved.deck_id, title: name.trim() } as DeckSummary, ...current]);
       notify(index + 1 < total ? "Card saved." : total > 1 ? "Cards saved. They are in Study." : "Card saved. It is in Study.");
       void refreshStudy();
