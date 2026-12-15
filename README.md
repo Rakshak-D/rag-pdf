@@ -2,7 +2,7 @@
 
 Ask a question across your PDFs and follow the answer back to the highlighted passage on the original page. RAG-PDF combines local text and figure retrieval with Ollama. Your Python engine owns the library, search indexes and conversations.
 
-[Local setup](#quick-start) · [Open hosted interface](https://rag-pdf-rakshak.vercel.app/) · [Pairing and security](docs/operations/hosted.md) · [Try the sample](examples/demo/README.md)
+[Local setup](#quick-start) Â· [Open hosted interface](https://rag-pdf-rakshak.vercel.app/) Â· [Pairing and security](docs/operations/hosted.md) Â· [Try the sample](examples/demo/README.md)
 
 ![Gemma 4 E2B citing 184 watts beside the highlighted original page](examples/demo/reader.png)
 
