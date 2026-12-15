@@ -45,3 +45,29 @@ def test_browser_session_boundary():
     headers["Authorization"] = "Bearer " + client.post(path, headers=headers).json()["token"]
     engine.deadline = 0
     assert client.get("/api/status", headers=headers).status_code == 401
+
+
+def test_paired_model_gate_checks_before_sending_input():
+    import asyncio
+    import httpx
+    import pytest
+
+    from backend.product.ollama import OllamaClient, OllamaError
+
+    requests = []
+
+    def show(request):
+        requests.append(request.url.path)
+        assert b"private" not in request.content
+        return httpx.Response(200, json={"model_info": {"general.architecture": "test"}, "remote_host": "example.org"})
+
+    client = OllamaClient("http://127.0.0.1:11434", transport=httpx.MockTransport(show), local_only=True)
+    try:
+        with pytest.raises(OllamaError):
+            client.embed("alias", ["private"])
+        stream = client.chat_stream("alias", [{"content": "private"}], options={}, keep_alive="1m", think=None)
+        with pytest.raises(OllamaError):
+            asyncio.run(anext(stream))
+        assert requests == ["/api/show", "/api/show"]
+    finally:
+        client.close()

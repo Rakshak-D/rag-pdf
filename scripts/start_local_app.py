@@ -136,11 +136,18 @@ def main(argv: list[str] | None = None) -> int:
         config = AppConfig.from_environment(research_enabled=True if args.research else None)
         if args.hosted and (config.research_enabled or config.dev_origin or config.host != "127.0.0.1"):
             parser.error("Hosted pairing requires IPv4 loopback with development and research disabled")
-        app = create_app(config)
         if args.hosted:
+            from urllib.parse import urlsplit
+            from backend.product.ollama import OllamaClient
             from backend.product.pairing import ORIGIN, PairedEngine
+            from backend.product.server import build_services
 
-            app = PairedEngine(app)
+            if urlsplit(config.ollama_url).hostname not in {"127.0.0.1", "::1", "localhost"}:
+                parser.error("Pairing requires a loopback Ollama address")
+            client = OllamaClient(config.ollama_url, local_only=True)
+            app = PairedEngine(create_app(config, services=build_services(config, ollama=client)))
+        else:
+            app = create_app(config)
     except ConfigurationError as exc:
         print(f"RAG-PDF configuration error: {exc.code}", file=sys.stderr)
         return 2

@@ -9,7 +9,8 @@ user's browser reaching the local API:
 * cross-site requests are rejected using ``Sec-Fetch-Site`` and ``Origin``;
 * state-changing requests must carry ``X-RAG-PDF: 1``. Browsers only send a
   custom header cross-origin after a CORS preflight, which this server never
-  grants, so a foreign page cannot forge them. The optional research
+  grants in local mode. The optional paired launcher authenticates a single
+  production origin in an outer boundary before invoking this one. The optional research
   workbench's historical paths accept an exact same-origin ``Origin`` instead;
 * responses forbid framing and MIME sniffing.
 

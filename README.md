@@ -1,14 +1,14 @@
 # RAG-PDF
 
-RAG-PDF is an experimental local-first multimodal RAG application for PDFs. Ask questions about one paper or compare several, then open a citation on the original page. The Library, Notebook, conversations and search indexes stay on the machine. Ollama runs the models locally.
+Ask a question across your PDFs and follow the answer back to the highlighted passage on the original page. RAG-PDF combines local text and figure retrieval with Ollama. Your Python engine owns the library, search indexes and conversations.
 
-**Release status:** Experimental beta for local startup and retrieval. Cross-document answers can be incomplete or abstain even when retrieval found the relevant passages. The model can also attach a fact to the wrong subject. Read the cited passage before relying on an answer.
+[Local setup](#quick-start) · [Open hosted interface](https://rag-pdf-rakshak.vercel.app/) · [Pairing and security](docs/operations/hosted.md) · [Try the sample](examples/demo/README.md)
 
-[Quick start](#quick-start) Â· [Reading and chat](#reading-and-chat) Â· [Architecture](#architecture) Â· [Development and research](#development-and-research)
+![Gemma 4 E2B citing 184 watts beside the highlighted original page](examples/demo/reader.png)
 
-![RAG-PDF showing a cited answer beside the highlighted passage in Orbit Field Notes](examples/demo/reader.png)
+*Live answer from the synthetic Orbit Field Notes PDF. The hosted interface needs a paired engine on this computer. For private documents use the fully local interface.*
 
-*The running app with the synthetic Orbit Field Notes fixture and a deterministic test model.*
+**Experimental beta.** Check citations before relying on generated answers. The model can confuse subjects or abstain even when retrieval finds both documents.
 
 ## Quick start
 
@@ -34,6 +34,10 @@ The launcher builds the web interface and opens <http://127.0.0.1:5173> once the
 
 Start Ollama and choose installed models in Settings. For the demonstration setup, use **Automatic** search with **Nomic Embed Text** for passages and **EmbeddingGemma 2** (`embeddinggemma-2:740m`) installed for pictures. **Text only** is a lower-resource fallback. To switch back, select **Use Automatic** in Settings under Search. Gemma 4 E2B was used for document chat and LFM3-VL was tested for visual questions. Model capability and grounding vary with the installed Ollama runtime. The project does not download weights during installation.
 
+For the example, install the models once with `ollama pull nomic-embed-text` and `ollama pull gemma4:e2b`. Choose them in Settings and select **Text only** if you do not have a picture encoder. Complete the first build and model installation online before using the local app offline.
+
+For the optional hosted interface on Windows, stop the ordinary launcher and run `.\start-hosted.cmd` from PowerShell. Check the production domain, enter the terminal code and click **Connect**. Allow local network access only on your own computer. [Read the trust and recovery instructions](docs/operations/hosted.md) first.
+
 ## Reading and chat
 
 Open a PDF from the Library, select a passage or draw around a figure, and ask about the selection. Selections can be collected across pages for a single question. The reader supports zoom, outlines, and highlighting. A citation returns to its original document, page and region. Try the synthetic [Orbit Field Notes](examples/demo/Orbit_Field_Notes.pdf) and ask how much power the solar panel produced.
@@ -46,7 +50,10 @@ Keep passages and figures in **Notebook**, practise source-linked cards in **Stu
 
 ```mermaid
 flowchart LR
-    PDF[Local PDF] --> Worker[Restricted PDF extraction and rendering]
+    Local[Local browser interface] --> API[Python loopback engine]
+    Vercel[Vercel static files] --> Browser[Hosted interface in browser]
+    Browser -->|Paired requests| API
+    API --> PDF[Local PDF] --> Worker[Restricted PDF extraction and rendering]
     Worker --> Passages[Page passages and captions]
     Worker --> Pixels[Rendered figure regions]
     Passages --> Text[Passage encoder]
@@ -58,6 +65,7 @@ flowchart LR
     Evidence --> Ollama[Local Ollama generation]
     Evidence --> Reader[Original PDF and related figures]
     Ollama --> Reader
+    API -. optional research APIs .-> Research[BGE and OpenCLIP with Chroma]
 ```
 
 - **Automatic** keeps the passage model and selects a calibrated visual model when available. Passage indexing can complete while the picture provider qualifies.

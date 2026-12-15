@@ -1,5 +1,7 @@
 # Local project storage
 
+Both interfaces use the same local storage. The [paired browser](hosted.md) receives document content during use. Only the ordinary launcher serves the interface locally.
+
 RAG-PDF keeps its data, caches and temporary files inside the checkout. Paths are derived from the code's own location, never from a machine-specific absolute path.
 
 ## Application (RAG-PDF)
