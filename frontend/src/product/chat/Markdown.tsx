@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Popover } from "../ui/Popover";
 
 interface MarkdownProps {
@@ -41,16 +41,24 @@ export function placeAfter(text: string, numbers: number[], anchors: Record<numb
 function Citation({ n, label, preview, onOpen }: { n: number; label: string; preview: { title: string; page: number; text: string } | null; onOpen: () => void }) {
   const ref = useRef<HTMLButtonElement>(null);
   const [open, setOpen] = useState(false);
+  const previewId = useId();
   const timer = useRef(0);
   useEffect(() => () => window.clearTimeout(timer.current), []);
   const show = () => { window.clearTimeout(timer.current); timer.current = window.setTimeout(() => setOpen(true), 260); };
   const hide = () => { window.clearTimeout(timer.current); setOpen(false); };
+  const leave = () => {
+    window.clearTimeout(timer.current);
+    if (!ref.current?.matches(":focus-visible")) timer.current = window.setTimeout(hide, 130);
+  };
   return (
     <>
       <button ref={ref} type="button" className="citation" onClick={() => { hide(); onOpen(); }} aria-label={label}
-        onMouseEnter={preview ? show : undefined} onMouseLeave={preview ? hide : undefined}>{n}</button>
+        aria-describedby={preview && open ? previewId : undefined}
+        onFocus={event => { if (preview && event.currentTarget.matches(":focus-visible")) setOpen(true); }}
+        onBlur={hide} onMouseEnter={preview ? show : undefined} onMouseLeave={preview ? leave : undefined}>{n}</button>
       {preview ? (
-        <Popover anchor={ref} open={open} onClose={hide} placement="above" align="center" className="cite-card" surface={{ "aria-hidden": true }}>
+        <Popover anchor={ref} open={open} onClose={hide} placement="above" align="center" className="cite-card"
+          surface={{ id: previewId, role: "tooltip", onMouseEnter: () => window.clearTimeout(timer.current), onMouseLeave: leave }}>
           <span className="cite-card__meta"><span className="cite-card__n">{n}</span>{preview.title} · p. {preview.page}</span>
           <span className="cite-card__text">{preview.text.length > 320 ? `${preview.text.slice(0, 320).trimEnd()}…` : preview.text}</span>
         </Popover>

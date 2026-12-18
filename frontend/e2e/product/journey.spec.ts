@@ -1,6 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 
+const record = process.env.RAG_PDF_RECORD === "1";
+if (record) test.use({ video: "on" });
+
 const orbit = fileURLToPath(new URL("../../../examples/demo/Orbit_Field_Notes.pdf", import.meta.url));
 
 function trackApi(page: Page): string[] {
@@ -50,11 +53,28 @@ test("fresh library: upload, ask with citations, inspect the original page", asy
   await expect(citation).toBeVisible({ timeout: 30_000 });
   await citation.focus();
   await expect(citation).toBeFocused();
+  const preview = page.getByRole("tooltip").filter({ hasText: "Orbit Field Notes" });
+  await expect(preview).toBeVisible();
+  if (record) {
+    await preview.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished.then(() => undefined))));
+    await page.screenshot({ path: "../.local-temp/v1-final/preview.png" });
+  }
+  await expect(page.getByRole("complementary")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(preview).toHaveCount(0);
+  await expect(citation).toBeFocused();
   await page.keyboard.press("Enter");
   const panel = page.getByRole("complementary");
   await expect(panel.locator(".pdf-page__highlight").first()).toBeVisible({ timeout: 20_000 });
   await expect(panel.locator(".textLayer span").first()).toBeAttached();
 
+  const splitter = panel.getByRole("separator", { name: "Resize the source panel" });
+  await splitter.focus();
+  await page.keyboard.press("Home");
+  await expect(splitter).toHaveAttribute("aria-valuenow", "360");
+  await page.keyboard.press("ArrowLeft");
+  await expect(splitter).toHaveAttribute("aria-valuenow", "400");
+  if (record) await page.screenshot({ path: "../.local-temp/v1-final/source.png" });
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await panel.getByRole("button", { name: "Copy with reference" }).click();
   const copied = await page.evaluate(() => navigator.clipboard.readText());

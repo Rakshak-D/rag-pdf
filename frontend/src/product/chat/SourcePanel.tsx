@@ -50,12 +50,25 @@ export function SourcePanel({ source, sources, documents, onSelect, onClose }: S
   const zoomTimer = useRef<number | undefined>(undefined);
   const endDrag = useRef<(() => void) | null>(null);
   useEffect(() => () => { endDrag.current?.(); }, []);
-  const [saved, setSaved] = useState<string | null>(null);
+  const [saved, setSaved] = useState<Set<string>>(() => new Set());
+  const pending = useRef(new Set<string>());
+  const [range, setRange] = useState({ actual: MIN_WIDTH, max: MIN_WIDTH });
+  useEffect(() => {
+    const element = panel.current;
+    const parent = element?.parentElement;
+    if (!element || !parent || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => setRange({
+      actual: element.offsetWidth, max: Math.max(MIN_WIDTH, parent.clientWidth - 380),
+    }));
+    observer.observe(parent);
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, []);
   const [fit, setFit] = useState<"page" | "width">("page");
   const [zoom, setZoom] = useState(1);
   const [expanded, setExpanded] = useState(() => remembered(EXCERPT_KEY) === "open");
   const [width, setWidth] = useState<number | null>(() => Number(remembered(WIDTH_KEY)) || null);
-  const key = `${source.document_id}:${source.page}:${source.text.slice(0, 40)}`;
+  const key = JSON.stringify([source.document_id, source.page, source.rects, source.shape, source.kind, source.text]);
   const isFigure = source.kind === "figure";
   useEffect(() => {
     setZoom(1);
@@ -70,14 +83,17 @@ export function SourcePanel({ source, sources, documents, onSelect, onClose }: S
   };
 
   const save = async () => {
+    if (pending.current.has(key) || saved.has(key)) return;
+    pending.current.add(key);
     try {
       await api.createNote(isFigure
         ? { kind: "figure", document_id: source.document_id, page: source.page, rects: source.rects.slice(0, 1), color: "blue",
           ...(source.shape ? { shape: source.shape } : {}) }
         : { kind: "passage", document_id: source.document_id, page: source.page, rects: source.rects, quote: source.text, color: "blue" });
-      setSaved(key);
+      setSaved(current => new Set(current).add(key));
       notify(isFigure ? "Figure saved to your notebook." : "Passage saved to your notebook.");
     } catch (error) { notify(errorText(error), "error"); }
+    finally { pending.current.delete(key); }
   };
   const position = sources.findIndex((item) => item.n === source.n);
   const step = (by: number) => { const next = sources[position + by]; if (next) onSelect(next); };
@@ -103,6 +119,11 @@ export function SourcePanel({ source, sources, documents, onSelect, onClose }: S
     window.addEventListener("pointercancel", stop);
   };
   const resizeKey = (event: ReactKeyboardEvent) => {
+    if (event.key === "Home" || event.key === "End") {
+      event.preventDefault();
+      resize(event.key === "Home" ? MIN_WIDTH : range.max);
+      return;
+    }
     if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
     event.preventDefault();
     resize((panel.current?.offsetWidth ?? MIN_WIDTH) + (event.key === "ArrowLeft" ? 40 : -40));
@@ -122,7 +143,7 @@ export function SourcePanel({ source, sources, documents, onSelect, onClose }: S
       style={width ? ({ "--source-width": `${width}px` } as CSSProperties) : undefined}
       onKeyDown={(event) => { if (event.key === "Escape") onClose(); }}>
       <div className="source-panel__resize" role="separator" aria-orientation="vertical" aria-label="Resize the source panel" tabIndex={0}
-        aria-valuenow={width ?? undefined} aria-valuemin={MIN_WIDTH} onPointerDown={startResize} onKeyDown={resizeKey} />
+        aria-valuenow={range.actual} aria-valuemin={MIN_WIDTH} aria-valuemax={range.max} onPointerDown={startResize} onKeyDown={resizeKey} />
       <header className="source-panel__header">
         <div className="source-panel__heading">
           <h2 id="source-panel-title" ref={heading} tabIndex={-1} onKeyDown={(event) => {
@@ -155,9 +176,9 @@ export function SourcePanel({ source, sources, documents, onSelect, onClose }: S
             <button type="button" className="icon-button icon-button--small" aria-label="Zoom in" disabled={zoomIndex >= ZOOMS.length - 1} onClick={() => setZoom(ZOOMS[zoomIndex + 1] ?? zoom)}><Icon name="zoomIn" size={15} /></button>
             <button type="button" className="icon-button icon-button--small" aria-label="Zoom to the highlighted part" data-tip="Zoom to the highlight" onClick={closer}><Icon name="expand" size={15} /></button>
             <span className="source-panel__spacer" />
-            <button type="button" className="icon-button icon-button--small" onClick={() => void save()} disabled={saved === key}
-              aria-label={saved === key ? "Saved" : isFigure ? "Save figure" : "Save passage"} data-tip={saved === key ? "Saved" : "Save to Notebook"}>
-              <Icon name={saved === key ? "check" : "bookmark"} size={15} />
+            <button type="button" className="icon-button icon-button--small" onClick={() => void save()} disabled={saved.has(key)}
+              aria-label={saved.has(key) ? "Saved" : isFigure ? "Save figure" : "Save passage"} data-tip={saved.has(key) ? "Saved" : "Save to Notebook"}>
+              <Icon name={saved.has(key) ? "check" : "bookmark"} size={15} />
             </button>
             <Link className="link-button source-panel__open" to={`/documents/${source.document_id}?page=${source.page}`}
               state={{ highlight: { page: source.page, rects: source.rects, figure: isFigure, shape: source.shape } }}>

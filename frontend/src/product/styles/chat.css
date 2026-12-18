@@ -213,7 +213,7 @@
 }
 .citation:hover { background: var(--hl); color: #1f2400; transform: translateY(-1px) scale(1.08); }
 .citation--static { cursor: default; }
-.cite-card { display: grid; gap: 6px; width: 340px; max-width: calc(100vw - 16px); padding: 12px 14px; pointer-events: none; }
+.cite-card { display: grid; gap: 6px; width: 340px; max-width: calc(100vw - 16px); padding: 12px 14px; overflow-wrap: anywhere; user-select: text; }
 .cite-card__meta { display: flex; align-items: center; gap: 7px; color: var(--muted); font-size: 12px; font-weight: 600; }
 .cite-card__text { padding-left: 10px; border-left: 3px solid var(--hl); font: 14.5px/1.5 var(--font-read); color: var(--ink); }
 
@@ -308,7 +308,7 @@
 
 /* ---------- Source panel (inspector) ---------- */
 .source-panel {
-  position: relative; display: flex; width: var(--source-width, min(52%, 760px)); min-width: 360px; flex: none; flex-direction: column;
+  position: relative; display: flex; width: min(var(--source-width, min(52%, 760px)), max(360px, 100% - 380px)); min-width: 360px; flex: none; flex-direction: column;
   border-left: 1px solid var(--line); background: var(--sheet-2); animation: inspector-in var(--t-slow) var(--ease-out);
 }
 .source-panel__resize { position: absolute; z-index: 5; top: 0; bottom: 0; left: -4px; width: 9px; cursor: col-resize; touch-action: none; }

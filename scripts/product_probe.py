@@ -69,6 +69,32 @@ def probe(root, fake_port, app_port):
             print("Search (ms)", (time.perf_counter() - start) * 1000)
             assert result["passages"][0]["page"] == 7 and result["passages"][0]["rects"]
             print("Library, state and temp (bytes)", sum(x.stat().st_size for x in root.rglob("*") if x.is_file()))
+            if "--reader" in sys.argv:
+                script = """const { chromium } = require("playwright");
+(async()=>{
+ const b=await chromium.launch({channel:"msedge"});
+ try {
+  const p=await b.newPage({ viewport:{width:1366,height:840}});
+  await p.goto("http://127.0.0.1:PORT/library");
+  const link=p.locator(".doc-card a").first();
+  await link.waitFor();
+  const t=Date.now();
+  await link.click();
+  await p.locator(".pdf-page .textLayer span").first().waitFor({state:"attached"});
+  console.log("click to first text ms",Date.now()-t);
+  console.log("frame ms",await p.locator(".reader__doc .pdf-view").evaluate(async el=>{
+    let last=performance.now(),ms=[];
+    for (let i=0;i<120;i++){
+     await new Promise(requestAnimationFrame);
+     let now=performance.now();ms.push(now-last);last=now; el.scrollTop+=14;
+    }
+    ms.sort((a,b)=>a-b);
+    return {p50:ms[59],p95:ms[113],max:ms[119],top:el.scrollTop};
+  }));
+ } finally {await b.close();}
+})()"""
+                subprocess.run(["node", "-e", script.replace("PORT", str(app_port))],
+                               cwd="frontend", timeout=60, check=True)
         finally:
             stop(app)
 
