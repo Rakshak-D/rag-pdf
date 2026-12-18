@@ -16,6 +16,8 @@ You need Python 3.10–3.13 and Node.js 22.13+ or 24. Install [Ollama](https://o
 
 For cloud chat, choose **Settings → Answer provider**, enter a key and a chat model ID, then **Save provider**. Enable keyword search if you have no local embedding model. Questions, chat history and relevant excerpts may go to the chosen provider and incur charges. Listing models does not test generation. The hosted pairing mode remains local-model only.
 
+See the [Android design and evaluation guide](docs/operations/android-design.md) for the native reader, test APKs and device checks.
+
 See the [current qualification report](docs/operations/v1-final.md) for Windows and Android installation checks, [developer API](docs/operations/developer-api.yaml), recovery and [redistribution limits](docs/operations/redistribution.md).
 
 **Windows (PowerShell)**
