@@ -19,6 +19,11 @@ class Host : Form {
 
     [STAThread]
     static void Main() {
+        foreach (string key in Environment.GetEnvironmentVariables().Keys)
+            if (key.EndsWith("_API_KEY", StringComparison.OrdinalIgnoreCase) ||
+                key.EndsWith("_SECRET", StringComparison.OrdinalIgnoreCase) ||
+                key.EndsWith("_TOKEN", StringComparison.OrdinalIgnoreCase))
+                Environment.SetEnvironmentVariable(key, null);
         bool first;
         using (var gate = new Mutex(true, @"Local\RAG-PDF.Desktop", out first)) {
             if (!first) return;
@@ -48,6 +53,7 @@ class Host : Form {
             var sandbox = Path.Combine(folder, "smoke-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(sandbox);
             info.EnvironmentVariables["LOCALAPPDATA"] = sandbox;
+            var elapsed = Stopwatch.StartNew();
 #endif
             engine = Process.Start(info);
             var line = engine.StandardOutput.ReadLineAsync();
@@ -85,10 +91,34 @@ class Host : Form {
             for (int i = 0; i < 100; ++i) {
                 await Task.Delay(100);
                 if (await web.ExecuteScriptAsync("document.body.innerText.includes('Answer provider')") == "true") {
+                    Console.WriteLine("Settings ms " + elapsed.ElapsedMilliseconds);
                     using (var capture = File.Create(Path.Combine(sandbox, "settings.png")))
                         await web.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, capture);
-                    Close();
-                    return;
+                    var pdf = Convert.ToBase64String(File.ReadAllBytes(Path.Combine(folder, "fixture.pdf")));
+                    await web.ExecuteScriptAsync(@"void (async () => {
+                        const headers = {'X-RAG-PDF':'1', 'Content-Type':'application/json'};
+                        const settings = await fetch('/api/settings', {method:'PUT', headers,
+                            body:JSON.stringify({keyword_only:true})});
+                        if (!settings.ok) return;
+                        const data = Uint8Array.from(atob('" + pdf + @"'), c=>c.charCodeAt(0));
+                        const upload = await fetch('/api/documents', {method:'POST', body:data,
+                            headers:{'X-RAG-PDF':'1','Content-Type':'application/pdf','X-Filename':'Orbit.pdf'}});
+                        if (!upload.ok) return;
+                        location.href='/library';
+                    })()");
+                    for (int j = 0; j < 150; ++j) {
+                        await Task.Delay(100);
+                        if (await web.ExecuteScriptAsync(
+                            "document.querySelector('.doc-card[data-state=ready] a')?.click();" +
+                            "!!document.querySelector('.pdf-page .textLayer span')") != "true") continue;
+                        Console.WriteLine("Reader ms " + elapsed.ElapsedMilliseconds);
+                        await Task.Delay(15000);
+                        using (var capture = File.Create(Path.Combine(sandbox, "reader.png")))
+                            await web.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, capture);
+                        Close();
+                        return;
+                    }
+                    throw new InvalidOperationException();
                 }
             }
             throw new InvalidOperationException();

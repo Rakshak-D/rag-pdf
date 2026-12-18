@@ -20,6 +20,8 @@ Copy-Item "$cache/wv/lib/net462/*.Core.dll","$cache/wv/lib/net462/*.WinForms.dll
 Copy-Item "$cache/wv/LICENSE.txt" "$out/WebView2-LICENSE.txt"
 Copy-Item LICENSE,desktop/engine.py $out
 New-Item -ItemType Directory "$out/notices" | Out-Null
+Copy-Item "$cache/wv/NOTICE.txt" "$out/notices/WebView2-NOTICE.txt"
+Copy-Item desktop/notices/AGPL-3.0-only.txt "$out/notices"
 foreach ($name in 'react','react-dom','react-router','react-router-dom','pdfjs-dist','scheduler','cookie','set-cookie-parser') {
     Get-ChildItem "frontend/node_modules/$name/LICENSE*" | ForEach-Object {
         Copy-Item $_.FullName "$out/notices/$name-$($_.Name)"
@@ -30,7 +32,10 @@ npm.cmd --prefix frontend run build -- --outDir "$out/frontend/dist"
 if ($LASTEXITCODE) { throw 'Frontend build failed' }
 & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe /platform:x64 /win32icon:frontend\public\favicon.ico "/out:$out/RAG-PDF.exe" "/reference:$out/Microsoft.Web.WebView2.Core.dll" "/reference:$out/Microsoft.Web.WebView2.WinForms.dll" desktop\Host.cs
 if ($LASTEXITCODE) { throw 'Host build failed' }
+python desktop/inventory.py $out
+if ($LASTEXITCODE) { throw 'Distribution inventory failed' }
 if ($Smoke) {
+    Copy-Item examples/demo/Orbit_Field_Notes.pdf "$out/fixture.pdf"
     & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:exe /define:SMOKE /platform:x64 /win32icon:frontend\public\favicon.ico "/out:$out/Smoke.exe" "/reference:$out/Microsoft.Web.WebView2.Core.dll" "/reference:$out/Microsoft.Web.WebView2.WinForms.dll" desktop\Host.cs
     if ($LASTEXITCODE) { throw 'Smoke build failed' }
     & "$out/Smoke.exe"

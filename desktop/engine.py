@@ -25,8 +25,8 @@ async def main():
 
         async def authenticated(scope, receive, send):
             if scope["type"] == "http":
-                supplied = dict(scope["headers"]).get(b"x-rag-desktop", b"")
-                if not secrets.compare_digest(supplied, token.encode()):
+                supplied = [v for k, v in scope["headers"] if k.lower() == b"x-rag-desktop"]
+                if len(supplied) != 1 or not secrets.compare_digest(supplied[0], token.encode()):
                     await Response(status_code=403)(scope, receive, send)
                     return
             await app(scope, receive, send)
