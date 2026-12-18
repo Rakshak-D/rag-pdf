@@ -12,11 +12,11 @@ Ask a question across your PDFs and follow the answer back to the highlighted pa
 
 ## Quick start
 
-You need Python 3.10–3.13 and Node.js 22.13+ or 24. Install [Ollama](https://ollama.com) for local models, or enable **Keyword search only** in Settings for indexing without a model. The Library and saved material remain available without a running model. The core Python install does not require PyTorch or CUDA.
+You need Python 3.10–3.13 and Node.js 22.13+ or 24. Install [Ollama](https://ollama.com) for local models, or enable **Keyword search only** in Settings for indexing without a model. The Library and saved material remain available without a running model. For compact CPU search, install `requirements-compact.txt` as well, then choose **Settings → Search → Local CPU models**. A model download requires your action. Cloud embeddings can send the entire indexed text and incur charges. The core Python install does not require PyTorch or CUDA.
 
 For cloud chat, choose **Settings → Answer provider**, enter a key and a chat model ID, then **Save provider**. Enable keyword search if you have no local embedding model. Questions, chat history and relevant excerpts may go to the chosen provider and incur charges. Listing models does not test generation. The hosted pairing mode remains local-model only.
 
-[Builds, API, security and qualification](docs/operations/qualification.md) covers the experimental Windows and Android builds, protected credentials, recovery and remaining release gates.
+[Builds, API, security and qualification](docs/operations/v1-review.md) covers the experimental Windows and Android builds, protected credentials, recovery and remaining release gates.
 
 **Windows (PowerShell)**
 

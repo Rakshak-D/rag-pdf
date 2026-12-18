@@ -1,4 +1,6 @@
-# RAG-PDF engineering and qualification record
+# RAG-PDF initial engineering checkpoint
+
+See the [subsequent V1 review](v1-review.md) for current features, installation, artifacts and limitations. This record describes the earlier checkpoint.
 
 Windows checkout, 18 December 2026. Started on clean main at 4ebacc1. No release, tag, installer signing or deployment. Release decision **hold**.
 
