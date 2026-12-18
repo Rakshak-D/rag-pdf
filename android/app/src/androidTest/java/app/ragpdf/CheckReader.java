@@ -294,6 +294,8 @@ public final class CheckReader extends Instrumentation {
                      Vectors vectors=new Vectors(context.getFilesDir(),null,false)) {
                     vectors.build(db,id,()->false,n->{});
                     long built=System.nanoTime();
+                    long modelPss=android.os.Debug.getPss();
+                    long cancellation=System.nanoTime();
                     try {
                         vectors.build(db,id,()->true,n->{});
                         throw new AssertionError("cancellation");
@@ -306,7 +308,7 @@ public final class CheckReader extends Instrumentation {
                     }
                     if (!vectors.rank(db,id,"quartz",java.util.List.of(ids.get(0))).get(0).equals(ids.get(0)))
                         throw new AssertionError("hybrid miss");
-                    semantic="load+build "+(built-begin)/1000000+" ms, cancel+rank "+(queried-built)/1000000+" ms";
+                    semantic="load+build "+(built-begin)/1000000+" ms, cancel+rank "+(queried-cancellation)/1000000+" ms, loaded PSS "+modelPss+" KiB";
                 }
             }
             ActivityMonitor monitor=addMonitor(Reader.class.getName(),null,false);
