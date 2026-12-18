@@ -13,11 +13,17 @@ import org.json.*;
 final class Vectors implements AutoCloseable {
     private static final String PROBE = "RAG-PDF embedding space verification: satellite, quartz, water.";
     private final Mini mini;
+    private final Answers.Transport http;
     private final String provider,model,secret;
     final String space;
     private byte[] calibration;
 
     Vectors(File dir,SharedPreferences prefs,boolean install) throws Exception {
+        this(dir,prefs,install,Answers::request);
+    }
+
+    Vectors(File dir,SharedPreferences prefs,boolean install,Answers.Transport transport) throws Exception {
+        http=transport;
         if (prefs==null) {
             mini = new Mini(dir,install);
             provider=model=secret=null;
@@ -26,8 +32,9 @@ final class Vectors implements AutoCloseable {
             mini=null;
             provider=Answers.provider(prefs);
             model=prefs.getString("model","");
-            secret=Answers.secret(prefs);
-            space=cloudSpace(prefs);
+            secret=Answers.secret(prefs,provider);
+            space="cloud:"+provider+":"+model+":plain-v1";
+            if (!space.equals(cloudSpace(prefs))) throw new IOException();
         }
     }
 
@@ -68,7 +75,7 @@ final class Vectors implements AutoCloseable {
         }
         JSONArray batch = new JSONArray().put(PROBE);
         for (String text : inputs) batch.put(text);
-        JSONObject response = Answers.request(provider,secret,"embeddings",
+        JSONObject response = http.call(provider,secret,"embeddings",
             new JSONObject().put("model",model).put("input",batch));
         if (!response.optString("model",model).equals(model)) throw new IOException();
         JSONArray rows = response.getJSONArray("data");

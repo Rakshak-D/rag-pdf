@@ -23,6 +23,10 @@ public final class Reader extends Activity {
     private LinearLayout root;
     private String doc;
     private int page;
+    private int notebookOffset = -1;
+    private boolean studying;
+    private boolean comparing;
+    private long first,second;
     private String highlightBoxes="";
     private volatile int revision;
     private SharedPreferences embedding;
@@ -49,12 +53,18 @@ public final class Reader extends Activity {
     }
 
     private Button action(LinearLayout parent, String name, Runnable run) {
+        Button b = button(parent,name);
+        b.setOnClickListener(v -> run.run());
+        return b;
+    }
+
+    private Button button(LinearLayout parent, String name) {
         Button b = new Button(this);
         b.setText(name);
         b.setAllCaps(false);
-        b.setTextColor(ink);
+        b.setTextColor(new android.content.res.ColorStateList(
+            new int[][]{{-android.R.attr.state_enabled},{}},new int[]{0xff747477,ink}));
         b.setBackgroundTintList(android.content.res.ColorStateList.valueOf(0xffefede8));
-        b.setOnClickListener(v -> run.run());
         if (parent.getOrientation() == LinearLayout.HORIZONTAL)
             parent.addView(b, new LinearLayout.LayoutParams(0,-2,1));
         else parent.addView(b);
@@ -86,6 +96,7 @@ public final class Reader extends Activity {
         db.execSQL("CREATE TABLE IF NOT EXISTS books(id TEXT PRIMARY KEY,title TEXT,pages INTEGER)");
         db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS passages USING fts4(book,page,body,boxes,notindexed=book,notindexed=page,notindexed=boxes,tokenize=unicode61)");
         db.execSQL("CREATE TABLE IF NOT EXISTS answers(book TEXT,question TEXT,answer TEXT,page INTEGER,boxes TEXT)");
+        db.execSQL("CREATE TABLE IF NOT EXISTS saved(book TEXT,page INTEGER,body TEXT,boxes TEXT,question TEXT,UNIQUE(book,page,body,boxes))");
         Vectors.schema(db);
         vision = getSharedPreferences("vision",MODE_PRIVATE);
         embedding = getSharedPreferences("embedding",MODE_PRIVATE);
@@ -98,25 +109,63 @@ public final class Reader extends Activity {
         });
         setContentView(root);
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, () -> {
-            if (doc == null) finish(); else library();
+            if (notebookOffset >= 0) {
+                if (doc!=null) notebook(notebookOffset,studying);
+                else if (comparing) {
+                    comparing=false;
+                    notebook(notebookOffset,false);
+                } else if (studying) notebook(notebookOffset,false);
+                else library();
+            } else if (doc == null) finish();
+            else library();
         });
+        if (state!=null) {
+            notebookOffset=state.getInt("notebook",-1);
+            studying=state.getBoolean("studying");
+            comparing=state.getBoolean("comparing");
+            first=state.getLong("first");
+            second=state.getLong("second");
+        }
         if (state != null && state.getString("id") != null) open(state.getString("id"),state.getInt("page"),state.getString("boxes",""));
+        else if (state != null && state.getInt("notebook",-1)>=0)
+            notebook(state.getInt("notebook"),state.getBoolean("studying"));
         else library();
         Intent incoming = getIntent();
         if (state!=null && doc==null) worker.execute(()->runOnUiThread(()->{
-            if (!isDestroyed() && doc==null) library();
+            if (!isDestroyed() && doc==null && notebookOffset<0) library();
         }));
         if (state == null && Intent.ACTION_SEND.equals(incoming.getAction()) &&
                 "application/pdf".equals(incoming.getType())) {
-            Uri uri = incoming.getParcelableExtra(Intent.EXTRA_STREAM,Uri.class);
-            if (uri != null && "content".equals(uri.getScheme())) {
-                new AlertDialog.Builder(this).setMessage("Import this PDF into your library?")
-                    .setPositiveButton("Import",(d,w) -> importPdf(uri)).setNegativeButton("Cancel",null).show();
-            }
+            Uri uri=sharedDocument(incoming);
+            if (uri==null) notice("Cannot access the shared PDF. Use Import PDF to choose it.");
+            else new AlertDialog.Builder(this).setMessage("Import this PDF into your library?")
+                .setPositiveButton("Import",(d,w) -> importPdf(uri)).setNegativeButton("Cancel",null).show();
+        }
+    }
+
+    private Uri sharedDocument(Intent incoming) {
+        // Inspect the data grant only. Never launch a nested intent or resolve a file path.
+        if ((incoming.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION)==0) return null;
+        try {
+            Uri raw=incoming.getParcelableExtra(Intent.EXTRA_STREAM,Uri.class);
+            if (raw==null || raw.toString().length()>8192) return null;
+            Uri uri=Uri.parse(raw.toString());
+            if (!"content".equals(uri.getScheme()) || uri.getAuthority()==null || uri.getAuthority().isEmpty())
+                return null;
+            int result=checkUriPermission(uri,android.os.Process.myPid(),android.os.Process.myUid(),
+                Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            return result==android.content.pm.PackageManager.PERMISSION_GRANTED?uri:null;
+        } catch (BadParcelableException | SecurityException | IllegalArgumentException e) {
+            return null;
         }
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
+        out.putInt("notebook",notebookOffset);
+        out.putBoolean("studying",studying);
+        out.putBoolean("comparing",comparing);
+        out.putLong("first",first);
+        out.putLong("second",second);
         out.putString("id",doc);
         out.putInt("page",page);
         out.putString("boxes",highlightBoxes);
@@ -132,12 +181,15 @@ public final class Reader extends Activity {
     private void library() {
         revision++;
         doc = null;
+        comparing=false;
+        notebookOffset = -1;
         root.removeAllViews();
         label(root,"RAG-PDF",26).setTypeface(Typeface.SERIF);
         LinearLayout controls = row();
         action(controls,"Import PDF", () -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf"),1))
             .setBackgroundTintList(android.content.res.ColorStateList.valueOf(highlight));
+        action(controls,"Notebook",()->notebook(0,false));
         action(controls,"Models",this::settings);
         LinearLayout items = list();
         try (Cursor c = db.rawQuery("SELECT id,title,pages FROM books ORDER BY rowid DESC",null)) {
@@ -147,6 +199,104 @@ public final class Reader extends Activity {
                     () -> open(id,prefs.getInt(id,0),""));
                 b.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
             }
+        }
+    }
+
+    private void notebook(int offset,boolean study) {
+        revision++;
+        doc=null;
+        notebookOffset=offset;
+        studying=study;
+        root.removeAllViews();
+        LinearLayout controls=row();
+        action(controls,study || comparing?"Notebook":"Library",()->{
+            if (comparing || study) {
+                comparing=false;
+                notebook(offset,false);
+            } else library();
+        });
+        if (!study && !comparing) action(controls,"Study",()->notebook(0,true));
+        boolean paired=comparing && second!=0;
+        String title=paired?"Compare":comparing?(first==0?"Choose a passage":"Choose another passage"):
+            study?"Study":"Notebook";
+        label(root,title,26).setTypeface(Typeface.SERIF);
+        LinearLayout items=list();
+        int limit=study?1:12;
+        String sql="SELECT s.rowid,s.book,s.page,s.body,s.boxes,s.question,b.title FROM saved s " +
+            "JOIN books b ON s.book=b.id "+(study?"WHERE s.question<>'' ":"")+
+            "ORDER BY s.rowid DESC LIMIT ? OFFSET ?";
+        boolean more;
+        String[] args={String.valueOf(limit+1),String.valueOf(offset)};
+        if (paired) {
+            sql="SELECT s.rowid,s.book,s.page,s.body,s.boxes,s.question,b.title FROM saved s "+
+                "JOIN books b ON s.book=b.id WHERE s.rowid IN (?,?) ORDER BY s.rowid=? DESC";
+            args=new String[]{""+first,""+second,""+first};
+        }
+        try (Cursor c=db.rawQuery(sql,args)) {
+            more=c.getCount()>limit;
+            if (!study && !comparing && (c.getCount()>=2 || offset>0)) {
+                action(controls,"Compare",()->{
+                    comparing=true;
+                    first=second=0;
+                    notebook(offset,false);
+                });
+            }
+            if (c.getCount()==0) {
+                if (offset>0) { notebook(Math.max(0,offset-limit),study); return; }
+                label(items,study?"Add a question when saving a passage to study it here.":
+                    "Use Find in a PDF and save a passage here.",16);
+            }
+            String lastQuestion="";
+            while (c.moveToNext() && c.getPosition()<limit) {
+                String rowId=c.getString(0),book=c.getString(1),body=c.getString(3),boxes=c.getString(4);
+                int source=c.getInt(2);
+                String question=c.getString(5);
+                String reference=c.getString(6)+"  ·  p. "+(source+1);
+                if (comparing && !paired) {
+                    long entry=c.getLong(0);
+                    boolean chosen=first==entry;
+                    label(items,body.substring(0,Math.min(140,body.length()))+(body.length()>140?"…":""),16);
+                    action(items,(chosen?"Deselect · ":"")+reference,()->{
+                        if (chosen) first=0;
+                        else if (first==0) first=entry;
+                        else second=entry;
+                        notebook(offset,false);
+                    });
+                    continue;
+                }
+                if (!question.isEmpty() && !(paired && lastQuestion.equals(question)))
+                    label(items,question,20).setTypeface(Typeface.SERIF);
+                lastQuestion=question;
+                TextView quote=label(items,body,16);
+                quote.setTextIsSelectable(true);
+                if (study) {
+                    quote.setVisibility(View.GONE);
+                    Button reveal=button(items,"Reveal passage");
+                    reveal.setOnClickListener(v->{
+                        v.setVisibility(View.GONE);
+                        quote.setVisibility(View.VISIBLE);
+                        quote.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+                        if (android.animation.ValueAnimator.areAnimatorsEnabled()) {
+                            quote.setAlpha(0.4f);
+                            quote.animate().alpha(1f).setDuration(130).start();
+                        }
+                    });
+                }
+                action(items,reference,()->open(book,source,boxes));
+                if (!study && !comparing) action(items,"Remove",()->new AlertDialog.Builder(this)
+                    .setMessage("Remove this passage and its question from Notebook?")
+                    .setNegativeButton("Cancel",null).setPositiveButton("Remove",(d,w)->{
+                        try {
+                            db.delete("saved","rowid=?",new String[]{rowId});
+                            notebook(offset,false);
+                        } catch (android.database.SQLException e) { notice("Could not remove this passage."); }
+                    }).show());
+            }
+        }
+        if (!paired && (offset>0 || more)) {
+            LinearLayout nav=row();
+            action(nav,"Previous",()->notebook(offset-limit,study)).setEnabled(offset>0);
+            action(nav,"Next",()->notebook(offset+limit,study)).setEnabled(more);
         }
     }
 
@@ -200,12 +350,12 @@ public final class Reader extends Activity {
             }
             worker.execute(() -> {
                 try {
-                    String secret=entered.isEmpty()?Answers.secret(slot):entered;
+                    String secret=entered.isEmpty()?Answers.secret(slot,choice):entered;
                     org.json.JSONArray rows=Answers.request(choice,secret,"models",null).getJSONArray("data");
                     List<String> list=new ArrayList<>();
                     for (int i=0;i<rows.length();i++) {
                         String id=rows.getJSONObject(i).getString("id").replaceFirst("^models/","");
-                        if (id.matches("[A-Za-z0-9._:/-]{1,120}") && !id.equals(secret)) list.add(id);
+                        if (id.matches("[A-Za-z0-9._:/-]{1,120}") && !id.contains(secret)) list.add(id);
                     }
                     Collections.sort(list);
                     runOnUiThread(() -> {
@@ -233,8 +383,8 @@ public final class Reader extends Activity {
             String m=model.getText().toString().trim(), k=key.getText().toString().trim();
             String choice=provider.getSelectedItem().toString();
             try {
-                if (k.isEmpty() && choice.equals(current) && slot.contains("key")) k=Answers.secret(slot);
-                if (!m.matches("[A-Za-z0-9._:/-]{1,120}") || !k.matches("[!-~]{1,4096}") || m.equals(k)) {
+                if (k.isEmpty() && choice.equals(current) && slot.contains("key")) k=Answers.secret(slot,choice);
+                if (!m.matches("[A-Za-z0-9._:/-]{1,120}") || !k.matches("[!-~]{1,4096}") || m.contains(k)) {
                     notice("Enter a model ID and API key."); return;
                 }
                 Answers.save(slot,choice,m,k);
@@ -267,6 +417,7 @@ public final class Reader extends Activity {
     }
 
     private void build(String id,boolean cloud) {
+        String expected=cloud?Vectors.cloudSpace(embedding):null;
         int ticket=++revision;
         root.removeAllViews();
         TextView info=label(root,"Preparing search…",18);
@@ -274,6 +425,7 @@ public final class Reader extends Activity {
         worker.execute(() -> {
             String outcome="Hybrid search is ready.";
             try (Vectors vectors=new Vectors(getFilesDir(),cloud?embedding:null,true)) {
+                if (cloud && !vectors.space.equals(expected)) throw new IOException();
                 vectors.build(db,id,()->ticket!=revision,n->runOnUiThread(()->info.setText(getString(R.string.passage_count,n))));
             } catch (Exception | LinkageError e) {
                 outcome=e instanceof Answers.Failure?e.getMessage():"Indexing failed. Check storage, network and model.";
@@ -306,7 +458,7 @@ public final class Reader extends Activity {
     }
 
     String ingest(Uri uri,TextView progress) throws Exception {
-        String title = "Document";
+        String title = "file".equals(uri.getScheme()) ? uri.getLastPathSegment() : "Document";
         if ("content".equals(uri.getScheme())) try (Cursor c = getContentResolver().query(uri,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)) {
             if (c != null && c.moveToFirst() && !c.isNull(0)) title = c.getString(0);
         }
@@ -368,7 +520,8 @@ public final class Reader extends Activity {
         prefs.edit().putInt(id,index).apply();
         root.removeAllViews();
         LinearLayout bar = row();
-        action(bar,"Library",this::library);
+        if (notebookOffset>=0) action(bar,comparing?"Compare":studying?"Study":"Notebook",()->notebook(notebookOffset,studying));
+        else action(bar,"Library",this::library);
         action(bar,"Find",() -> prompt(false));
         PageImage image = new PageImage(this);
         action(bar,"Ask",() -> new AlertDialog.Builder(this).setTitle("Ask about")
@@ -421,7 +574,8 @@ public final class Reader extends Activity {
         EditText query=new EditText(this);
         query.setHint("Question about this image");
         form.addView(query);
-        label(form,"Send this area and question to "+Answers.provider(vision)+"? Charges may apply. Pinch to crop in the reader.",15);
+        String provider=Answers.provider(vision);
+        label(form,"Send this area and question to "+provider+"? Charges may apply. Pinch to crop in the reader.",15);
         ScrollView scroll=new ScrollView(this);
         scroll.addView(form);
         new AlertDialog.Builder(this).setTitle("Page "+(index+1)).setView(scroll)
@@ -435,7 +589,7 @@ public final class Reader extends Activity {
                     try {
                         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
                         if (!preview.compress(Bitmap.CompressFormat.PNG,100,bytes)) throw new IOException();
-                        String answer=Answers.send(vision,question,"",bytes.toByteArray());
+                        String answer=Answers.send(vision,provider,question,"",bytes.toByteArray(),Answers::request);
                         db.execSQL("INSERT INTO answers VALUES(?,?,?,?,?)",new Object[]{id,question,answer,index,boxes});
                         runOnUiThread(()->{ if (ticket==revision) history(); });
                     } catch (Exception e) {
@@ -531,7 +685,7 @@ public final class Reader extends Activity {
         worker.execute(()->{
             List<Long> result=null;
             try (Vectors vectors=new Vectors(getFilesDir(),cloud?embedding:null,false)) {
-                if (ticket==revision) result=vectors.rank(db,id,query,lexical);
+                if (ticket==revision && space.equals(vectors.space)) result=vectors.rank(db,id,query,lexical);
             } catch (Exception | LinkageError ignored) { }
             List<Long> ranked=result;
             runOnUiThread(()->{
@@ -544,7 +698,8 @@ public final class Reader extends Activity {
     }
 
     private void display(LinearLayout items,String id,String query,Set<String> words,List<Long> ids,boolean ask) {
-        if (ask) label(items,"Choose a passage. Sending it and your question to "+Answers.provider(prefs)+" may incur charges.",15);
+        String provider=Answers.provider(prefs);
+        if (ask) label(items,"Choose a passage. Sending it and your question to "+provider+" may incur charges.",15);
         if (ids.isEmpty()) label(items,"No matching text. Scanned pages may have no text layer.",16);
         for (Long pid : ids) {
             try (Cursor c = db.rawQuery("SELECT page,substr(body,1,3000),boxes FROM passages WHERE book=? AND rowid=?",
@@ -553,14 +708,38 @@ public final class Reader extends Activity {
                 int source = c.getInt(0);
                 String text = c.getString(1);
                 String boxes = c.getString(2).isEmpty() ? anchor(words,text) : c.getString(2);
-                label(items,text,16);
-                action(items,"Open p. "+(source+1),() -> open(id,source,boxes));
+                label(items,text,16).setTextIsSelectable(true);
+                LinearLayout actions = new LinearLayout(this);
+                items.addView(actions);
+                action(actions,"Open p. "+(source+1),() -> open(id,source,boxes));
+                String[] key = {id,Integer.toString(source),text,boxes};
+                boolean saved;
+                try (Cursor exists = db.rawQuery("SELECT 1 FROM saved WHERE book=? AND page=? AND body=? AND boxes=?",key)) {
+                    saved = exists.moveToFirst();
+                }
+                Button save = button(actions,saved?getString(R.string.saved):"Save");
+                save.setEnabled(!saved);
+                save.setOnClickListener(v -> {
+                    EditText question = new EditText(this);
+                    question.setHint("Study question (optional)");
+                    question.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(500)});
+                    if (ask) question.setText(query);
+                    new AlertDialog.Builder(this).setTitle("Save to Notebook").setView(question)
+                        .setNegativeButton("Cancel",null).setPositiveButton("Save",(d,w)->{
+                            try {
+                                db.execSQL("INSERT OR IGNORE INTO saved VALUES(?,?,?,?,?)",
+                                    new Object[]{id,source,text,boxes,question.getText().toString().trim()});
+                                save.setText(R.string.saved);
+                                save.setEnabled(false);
+                            } catch (android.database.SQLException e) { notice("Could not save. Check free storage."); }
+                        }).show();
+                });
                 if (ask) action(items,"Send this passage",() -> {
                     root.removeAllViews();
                     label(root,"Waiting for "+Answers.provider(prefs)+"…",18);
                     worker.execute(() -> {
                         try {
-                            String answer = Answers.ask(prefs,query,text);
+                            String answer = Answers.send(prefs,provider,query,text,null,Answers::request);
                             db.execSQL("INSERT INTO answers VALUES(?,?,?,?,?)",new Object[]{id,query,answer,source,boxes});
                             runOnUiThread(() -> { if (!isDestroyed() && id.equals(doc)) history(); });
                         } catch (Exception e) {

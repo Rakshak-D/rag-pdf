@@ -18,7 +18,7 @@ import javax.net.ssl.HttpsURLConnection;
 
 final class Answers {
     private static final String ALIAS = "ragpdf.openai";
-    private static SecretKey key() throws Exception {
+    private static synchronized SecretKey key() throws Exception {
         KeyStore store = KeyStore.getInstance("AndroidKeyStore");
         store.load(null);
         if (store.containsAlias(ALIAS)) return (SecretKey) store.getKey(ALIAS, null);
@@ -56,12 +56,16 @@ final class Answers {
 
     static String provider(SharedPreferences prefs) { return prefs.getString("provider","OpenAI"); }
 
-    static String secret(SharedPreferences prefs) throws Exception {
+    static String secret(SharedPreferences prefs,String expected) throws Exception {
+        java.util.Map<String,?> values = prefs.getAll();
+        String provider = (String)values.get("provider");
+        if (!expected.equals(provider == null ? "OpenAI" : provider) || !values.containsKey("key"))
+            throw new IOException("Provider changed");
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128,
-            Base64.decode(prefs.getString("iv",""), Base64.NO_WRAP)));
-        if (prefs.contains("provider")) cipher.updateAAD(provider(prefs).getBytes(StandardCharsets.UTF_8));
-        return new String(cipher.doFinal(Base64.decode(prefs.getString("key",""), Base64.NO_WRAP)),
+            Base64.decode((String)values.get("iv"), Base64.NO_WRAP)));
+        if (provider != null) cipher.updateAAD(provider.getBytes(StandardCharsets.UTF_8));
+        return new String(cipher.doFinal(Base64.decode((String)values.get("key"), Base64.NO_WRAP)),
             StandardCharsets.UTF_8);
     }
 
@@ -99,12 +103,12 @@ final class Answers {
         } finally { c.disconnect(); }
     }
 
-    static String ask(SharedPreferences prefs, String question, String passage) throws Exception {
-        return send(prefs,question,passage,null);
+    interface Transport {
+        JSONObject call(String provider,String secret,String route,JSONObject body) throws Exception;
     }
 
-    static String send(SharedPreferences prefs,String question,String passage,byte[] image) throws Exception {
-        String provider = provider(prefs);
+    static String send(SharedPreferences prefs,String provider,String question,String passage,
+                       byte[] image,Transport http) throws Exception {
         Object content = new JSONObject().put("question",question).put("passage",passage).toString();
         if (image!=null) {
             if (image.length>2000000) throw new IOException();
@@ -120,8 +124,12 @@ final class Answers {
                 content));
         JSONObject payload = new JSONObject().put("model",prefs.getString("model",""))
             .put("messages", messages).put(provider.equals("Gemini") ? "max_tokens" : "max_completion_tokens",512);
-        String answer = request(provider,secret(prefs),"chat/completions",payload)
-            .getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content").trim();
+        String key=secret(prefs,provider);
+        JSONObject choice=http.call(provider,key,"chat/completions",payload)
+            .getJSONArray("choices").getJSONObject(0);
+        if (!"stop".equals(choice.optString("finish_reason","stop")) || choice.has("error")) throw new IOException();
+        String answer=choice.getJSONObject("message").getString("content").trim();
+        if (answer.contains(key)) throw new IOException();
         if (answer.isEmpty() || answer.equals("null")) throw new IOException();
         return answer;
     }

@@ -7,9 +7,14 @@ android {
         minSdk = 35
         targetSdk = 37
         testInstrumentationRunner 'app.ragpdf.CheckReader'
-        ndk { abiFilters "arm64-v8a", "x86_64" }
-        versionCode = 2
-        versionName = '1.0.1'
+        ndk {
+            def abi = project.findProperty('targetAbi')
+            if (abi == null) abiFilters "arm64-v8a", "x86_64"
+            else if (abi in ["arm64-v8a", "x86_64"]) abiFilters abi
+            else throw new GradleException("Unsupported targetAbi")
+        }
+        versionCode = 3
+        versionName = '1.0.2'
     }
     buildTypes { debug { applicationIdSuffix '.debug' } }
 }
