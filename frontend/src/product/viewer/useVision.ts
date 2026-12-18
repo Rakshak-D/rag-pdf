@@ -9,7 +9,7 @@ export const VISION_CHANGED = "rag-pdf:vision-changed";
 export function useVision(open: boolean): VisionStatus | null {
   const [vision, setVision] = useState<VisionStatus | null>(null);
   const { status } = useAppData();
-  const settings = `${status?.chat_model.name ?? ""}|${status?.models.length ?? 0}`;
+  const settings = `${status?.vision_provider?.model ?? status?.chat_model.name ?? ""}|${status?.models.length ?? 0}`;
   // A question about a figure may have tested a model since this was last asked.
   const [version, setVersion] = useState(0);
   useEffect(() => {

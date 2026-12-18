@@ -41,6 +41,7 @@ const MAX_HEIGHT = 260;
 function FigureReader() {
   const vision = useVision(true);
   if (!vision) return null;
+  if (vision.cloud) return <> · sends this selection to {vision.model}</>;
   if (!vision.model) return <> · no installed model can see pictures</>;
   // A model is only named once it has passed the reading test; before that nobody knows which will answer.
   const proven = vision.models.some((item) => item.name === vision.model && item.reads_images === true);

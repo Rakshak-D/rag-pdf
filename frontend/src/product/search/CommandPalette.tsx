@@ -66,7 +66,7 @@ export function CommandPalette() {
     const controller = new AbortController();
     setSearching(true);
     const timer = window.setTimeout(() => {
-      api.search(text, "all", controller.signal)
+      api.search(text, "all", controller.signal, true)
         .then((value) => { setResults(value); setActive(0); })
         .catch(() => undefined)
         .finally(() => { if (!controller.signal.aborted) setSearching(false); });

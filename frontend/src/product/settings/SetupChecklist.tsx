@@ -31,12 +31,12 @@ export function SetupChecklist() {
   if (status.generation?.model) {
     if (!status.generation.has_key) items.push({ key: "key", title: "API key required", text: "Enter your key in Settings." });
     if (!status.keyword_only && !status.embedding_model.name) items.push({
-      key: "search", title: "Choose how to search", text: "Enable keyword search in Settings or start a local embedding model."
+      key: "search", title: "Choose how to search", text: "In Settings, choose a search model or enable keyword search."
     });
   } else if (!status.ollama.reachable) {
     items.push({
       key: "ollama",
-      title: "Start Ollama",
+      title: status.generation?.providers.length ? "Choose an answer provider" : "Start Ollama",
       text: `Use Ollama for local models or choose a cloud provider in Settings.`,
     });
   } else {

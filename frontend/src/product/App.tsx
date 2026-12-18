@@ -23,7 +23,7 @@ function ServerBanner() {
   const { statusError, status } = useAppData();
   if (statusError) return <div className="banner banner--error" role="alert"><Icon name="alert" size={15} />{statusError}</div>;
   if (pathname !== "/settings" && status && !status.generation?.model && !status.ollama.reachable) {
-    return <div className="banner" role="status"><Icon name="alert" size={15} />Ollama isn’t running. {status.keyword_only ? "Keyword search is available." : "Answers and indexing resume when it starts."} <Link to="/settings">Details</Link></div>;
+    return <div className="banner" role="status"><Icon name="alert" size={15} />Ollama isn’t running. {status.keyword_only ? "Keyword search is available." : /^(onnx|cloud|research):/.test(status.embedding_model.name ?? "") ? "Search is available." : "Answers and indexing resume when it starts."} <Link to="/settings">Details</Link></div>;
   }
   return null;
 }

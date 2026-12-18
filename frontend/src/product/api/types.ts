@@ -46,6 +46,10 @@ export interface Generation {
 export interface AppStatus {
   runtime?: "managed" | "external" | "starting" | "unhealthy" | "missing" | "stopped" | null;
   generation?: Generation;
+  vision_provider?: Generation;
+  cloud_search?: Generation;
+  search_failure?: string | null;
+  compact_available?: boolean;
   keyword_only?: boolean;
   version: string;
   ollama: { reachable: boolean; version: string | null; url: string; error: string | null };
@@ -251,6 +255,7 @@ export interface RegionView {
 }
 
 export interface VisionStatus {
+  cloud?: boolean;
   /** Installed models that list image input, with the result of the reading test (null: not tested yet). */
   models: Array<{ name: string; reads_images: boolean | null }>;
   /** The model a figure question would go to, as far as is known; null if none can. */

@@ -585,3 +585,7 @@ a.doc-head__title:hover { text-decoration: underline; }
 .grades:has(> :nth-child(2):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .card-maker__deck input { box-sizing: border-box; width: 100%; }
 .inspector__figures { display: inline-flex; align-items: center; gap: 6px; justify-self: start; }
+
+.provider-options { padding: 10px 0; border-top: 1px solid var(--line); }
+.provider-options summary { cursor: pointer; font-weight: 550; padding: 6px 0; }
+.provider-options[open] summary { margin-bottom: 6px; }

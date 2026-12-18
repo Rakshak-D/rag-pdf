@@ -12,6 +12,8 @@ const MODES: Array<{ value: RetrievalMode; label: string; help: string }> = [
 const PROGRESS_MS = 2500;
 
 export function shortName(name: string): string {
+  if (name.startsWith("onnx:")) return name.slice(5);
+  if (name.startsWith("cloud:")) return name.slice(6);
   if (name === "research:bge-large-en-v1.5") return "BGE Large";
   if (name === "research:openclip-vit-l-14") return "OpenCLIP ViT-L/14";
   return name.replace(/:latest$/, "");
@@ -52,6 +54,7 @@ export function describe(retrieval: Retrieval, textModel: string | null): string
 }
 
 interface Props {
+  children?: React.ReactNode;
   status: AppStatus | null;
   settings: Settings | null;
   /** Documents that would be re-indexed by a change of passage model. */
@@ -61,11 +64,11 @@ interface Props {
   onRefresh: () => void;
 }
 
-export function SearchSection({ status, settings, indexed, disabled, onSave, onRefresh }: Props) {
+export function SearchSection({ status, settings, indexed, disabled, onSave, onRefresh, children }: Props) {
   const [pending, setPending] = useState<Partial<Settings> | null>(null);
   const models = status?.search_models ?? [];
   const retrieval = status?.retrieval ?? null;
-  const textModels = models.filter((model) => model.text);
+  const textModels = models.filter((model) => model.text && (!model.name.startsWith("cloud:") || model.name === settings?.embedding_model));
   const pictureModels = models.filter((model) => model.pictures);
   const multimodal = models.filter((model) => model.multimodal);
   const mode: RetrievalMode = settings?.retrieval_mode ?? retrieval?.mode ?? "text";
@@ -111,6 +114,7 @@ export function SearchSection({ status, settings, indexed, disabled, onSave, onR
   return (
     <section className="settings-section" id="settings-search" aria-labelledby="search-heading">
       <h2 id="search-heading">Search</h2>
+      {children}
       {settings?.keyword_only !== undefined && <label className="setting">
         <span className="setting__text">
           <span className="setting__label">Keyword search only</span>

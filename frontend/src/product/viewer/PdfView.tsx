@@ -29,7 +29,10 @@ export interface Highlight {
   searched?: boolean;
 }
 
+export interface ReadingSpot { page: number; fraction: number }
 export interface PdfViewHandle {
+  spot: () => ReadingSpot | null;
+  restore: (spot: ReadingSpot) => void;
   scrollToPage: (page: number, behavior?: ScrollBehavior) => void;
   /** Scroll so a PDF-space rectangle on `page` sits in the upper third of the view. */
   scrollToRect: (page: number, rect: number[] | undefined, behavior?: ScrollBehavior) => void;
@@ -596,6 +599,20 @@ export const PdfView = forwardRef<PdfViewHandle, PdfViewProps>(function PdfView(
   useImperativeHandle(ref, () => ({
     scrollToPage: (page: number, behavior: ScrollBehavior = "auto") => go({ key: "", page, align: "top" }, behavior),
     scrollToRect: (page: number, rect: number[] | undefined, behavior: ScrollBehavior = "smooth") => go({ key: "", page, rect, align: "third" }, behavior),
+    spot: () => place.current,
+    restore: (spot: ReadingSpot) => {
+      const root = scroller.current;
+      const sheet = pageElement(spot.page);
+      if (!root || !sheet) return;
+      ++scrollRequest.current;
+      pinned.current = null;
+      settling.current = 0;
+      const near = Math.abs(spot.page - currentPage.current) <= 2;
+      const motion = !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      root.scrollTo({ top: sheet.offsetTop + spot.fraction * sheet.offsetHeight - readingLine(root.clientHeight),
+        behavior: motion && near ? "smooth" : "instant" });
+      root.focus({ preventScroll: true });
+    },
     jumpTo: (anchor: Anchor) => go({ ...anchor, align: "top" }, "smooth"),
   }), [go]);
 
