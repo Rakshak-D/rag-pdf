@@ -63,19 +63,36 @@ class EmbeddingBackend:
     def __init__(self, ollama: OllamaClient, research: Any | None = None) -> None:
         self.ollama = ollama
         self.research = research
+        self.semantic = None
         self._digests: dict[str, tuple[float, str]] = {}
 
     def version(self) -> str:
         return self.ollama.version()
 
     def list_models(self, *, fresh: bool = False) -> list[ModelInfo]:
-        models = self.ollama.list_models(fresh=fresh)
+        extra = self.semantic.models() if self.semantic else []
+        if self.semantic:
+            settings = self.semantic.settings.get()
+            if settings.retrieval_mode == "text" and (settings.embedding_model or "").startswith(("cloud:", "onnx:")):
+                with self.semantic.db.connect() as conn:
+                    row = conn.execute("SELECT value FROM settings WHERE key='index.active_model'").fetchone()
+                active = loads(row[0], None) if row else None
+                if not active or active.startswith(("cloud:", "onnx:")):
+                    return extra
+        try:
+            models = self.ollama.list_models(fresh=fresh)
+        except OllamaError:
+            if not extra:
+                raise
+            models = []
         if self.research is not None:
             # Listed after Ollama's, and never chosen automatically (see settings.pick_embedding_model).
             models = models + self.research.list_models()
-        return models
+        return models + extra
 
     def _service(self, model: str) -> Any:
+        if self.semantic and model.startswith(("onnx:", "cloud:")):
+            return self.semantic
         if is_research(model):
             if self.research is None:
                 raise OllamaError("embedding_model_unavailable", "The research embedding models are not available here.")

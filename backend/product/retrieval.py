@@ -138,7 +138,7 @@ class Retriever:
                 query_vectors = checked_vectors(self._ollama, model, digest, inputs, keep_alive="5m")
                 identity = f"{build_key(model, digest, 'passage-title-v1')}:{query_vectors.shape[1]}"
             except OllamaError as exc:
-                if exc.code not in {"embedding_model_unavailable", "embedding_model_changed", "invalid_embeddings"}:
+                if not model.startswith(("cloud:", "onnx:")) and exc.code not in {"embedding_model_unavailable", "embedding_model_changed", "invalid_embeddings"}:
                     raise
                 query_vectors = []
         for weight, raw in zip([1.0] + [0.6] * (len(queries) - 1), query_vectors):

@@ -546,6 +546,7 @@ class ChatService:
             conn.execute("UPDATE messages SET status = 'stopped' WHERE status = 'streaming'")
         self._ollama = ollama
         self.generation = Generation(db, getattr(ollama, "local_only", False))
+        self.vision = Generation(db, self.generation.local_only, "vision")
         self._retriever = retriever
         self._settings = settings
         self._slots = asyncio.Semaphore(max_concurrent)
@@ -574,6 +575,8 @@ class ChatService:
 
     def _stream(self, model, messages, **kwargs):
         # Cloud references contain a separator outside the local model name grammar.
+        if model.startswith("Vision · "):
+            return self.vision.stream(model, messages, **kwargs)
         stream = self.generation.stream if " · " in model else self._ollama.chat_stream
         return stream(model, messages, **kwargs)
 
@@ -1357,14 +1360,14 @@ class ChatService:
                 finished = True
                 yield {"type": "done", "message": message}
                 return
-            cloud = None if pictures else self.generation.reference
+            cloud = self.vision.reference if pictures else self.generation.reference
             try:
                 installed = [] if cloud else await run_in_threadpool(self._ollama.list_models)
             except OllamaError as exc:
                 yield self._failure(assistant_id, conversation_id, exc.code, exc.message, notices, sources)
                 finished = True
                 return
-            if pictures:
+            if pictures and not cloud:
                 async for found in self.vision_model(installed, settings):
                     if "checking" in found:
                         yield {"type": "status", "stage": "checking_vision", "model": found["checking"]}
@@ -1436,7 +1439,8 @@ class ChatService:
                 searchers = [] if settings.keyword_only else await run_in_threadpool(self._retriever.models)
                 embedder = "" if settings.keyword_only else await run_in_threadpool(active_model, self._db, searchers, settings.embedding_model)
                 searchable = [doc for doc in documents if doc["status"] == "ready" and doc["chunk_count"] > 0
-                              and (settings.keyword_only or (embedder is not None and doc["embedding_model"] == embedder))]
+                              and (settings.keyword_only or (settings.embedding_model or "").startswith(("cloud:", "onnx:"))
+                                   or (embedder is not None and doc["embedding_model"] == embedder))]
                 for doc in documents:
                     if doc in searchable:
                         continue

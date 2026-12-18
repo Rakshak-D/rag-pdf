@@ -40,7 +40,7 @@ jobs:
         run: python -m pip install --no-input -r requirements-dev.txt
 
       - name: Audit application runtime dependencies
-        run: python -m pip_audit -r requirements.txt --no-deps --progress-spinner off
+        run: python -m pip_audit -r requirements.txt -r requirements-compact.txt --no-deps --progress-spinner off
 
       - name: Obtain pinned NASA test fixtures from their publishers
         run: |

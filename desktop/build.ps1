@@ -14,7 +14,7 @@ Get-VerifiedArchive wv https://api.nuget.org/v3-flatcontainer/microsoft.web.webv
 Expand-Archive "$cache/py.zip" "$out/runtime"
 Expand-Archive "$cache/wv.zip" "$cache/wv" -Force
 Set-Content "$out/runtime/python313._pth" -Encoding ascii -Value @('python313.zip','.','Lib/site-packages','..')
-python -m pip install -r requirements.txt --only-binary=:all: --no-deps --python-version 3.13 --no-compile --target "$out/runtime/Lib/site-packages"
+python -m pip install -r requirements.txt -r requirements-compact.txt --only-binary=:all: --no-deps --python-version 3.13 --no-compile --target "$out/runtime/Lib/site-packages"
 if ($LASTEXITCODE) { throw 'Runtime install failed' }
 Copy-Item "$cache/wv/lib/net462/*.Core.dll","$cache/wv/lib/net462/*.WinForms.dll","$cache/wv/runtimes/win-x64/native/WebView2Loader.dll" $out
 Copy-Item "$cache/wv/LICENSE.txt" "$out/WebView2-LICENSE.txt"
@@ -26,7 +26,8 @@ foreach ($name in 'react','react-dom','react-router','react-router-dom','pdfjs-d
     }
 }
 Copy-Item backend/product "$out/backend" -Recurse -Exclude __pycache__,*.pyc
-Copy-Item frontend/dist "$out/frontend" -Recurse
+npm.cmd --prefix frontend run build -- --outDir "$out/frontend/dist"
+if ($LASTEXITCODE) { throw 'Frontend build failed' }
 & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe /platform:x64 /win32icon:frontend\public\favicon.ico "/out:$out/RAG-PDF.exe" "/reference:$out/Microsoft.Web.WebView2.Core.dll" "/reference:$out/Microsoft.Web.WebView2.WinForms.dll" desktop\Host.cs
 if ($LASTEXITCODE) { throw 'Host build failed' }
 if ($Smoke) {

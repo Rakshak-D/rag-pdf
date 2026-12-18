@@ -141,11 +141,14 @@ _EMBED_PROMPTS: tuple[tuple[str, str, str], ...] = (
     ("embeddinggemma", "title: none | text: ", "task: search result | query: "),
     ("mxbai-embed", "", "Represent this sentence for searching relevant passages: "),
     ("snowflake-arctic-embed", "", "Represent this sentence for searching relevant passages: "),
+    ("onnx:bge-small", "", "Represent this sentence for searching relevant passages: "),
     ("bge-large", "", "Represent this sentence for searching relevant passages: "),
 )
 
 
 def embedding_prefixes(model: str) -> tuple[str, str]:
+    if model.startswith("cloud:"):
+        return "", ""
     lowered = model.lower()
     for marker, document_prefix, query_prefix in _EMBED_PROMPTS:
         if marker in lowered:

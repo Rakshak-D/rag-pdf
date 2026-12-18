@@ -456,7 +456,8 @@ class Indexer:
                 return
             if rebuild:
                 LOGGER.warning("Keeping the previous passage index after rebuild failure: %s", exc.code)
-                self._rebuild_after = time.monotonic() + _RETRY_WAIT_SECONDS
+                self._rebuild_after = (float("inf") if model.startswith("cloud:")
+                                       else time.monotonic() + _RETRY_WAIT_SECONDS)
             else:
                 code = "embedding_model_unavailable" if exc.code == "model_not_installed" else exc.code
                 self._set(document_id, status="queued" if code in _WAITING_CODES else "failed", stage=None, error_code=code)

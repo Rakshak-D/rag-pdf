@@ -1,12 +1,31 @@
 openapi: 3.1.0
 info:
-  title: RAG-PDF local evidence
-  version: 1.0.0
+  title: RAG-PDF local API
+  version: 1.1.0
 servers:
+  - url: http://127.0.0.1:5173/api/v1
+    description: Local UI engine with RAG_PDF_DEVELOPER_API=1 and research disabled
   - url: http://127.0.0.1:5198/api/v1
+    description: Separate listener limited to health, list documents and keyword evidence
 security:
   - token: []
 components:
+  parameters:
+    document:
+      name: document_id
+      in: path
+      required: true
+      schema: {type: string}
+    page:
+      name: page
+      in: path
+      required: true
+      schema: {type: integer, minimum: 1}
+    client:
+      name: X-RAG-PDF
+      in: header
+      required: true
+      schema: {type: string, const: '1'}
   securitySchemes:
     token:
       type: http
@@ -50,6 +69,19 @@ paths:
         '401': {description: Bearer token required}
         '403': {description: Invalid token or scope}
         '429': {description: Listener busy}
+    post:
+      summary: Import and index a PDF (ingest scope, can incur embedding charges)
+      parameters:
+        - {$ref: '#/components/parameters/client'}
+        - {name: X-Filename, in: header, schema: {type: string}}
+      requestBody:
+        required: true
+        content:
+          application/pdf: {schema: {type: string, format: binary}}
+      responses:
+        '201': {description: Document created}
+        '200': {description: Existing document}
+        '413': {description: Upload too large}
   /evidence:
     post:
       summary: Keyword retrieval with the evidence scope
@@ -58,7 +90,7 @@ paths:
           name: X-RAG-PDF
           required: true
           schema: {type: string, const: '1'}
-      requestBody:
+      requestBody: &query
         required: true
         content:
           application/json:
@@ -87,3 +119,91 @@ paths:
         '404': {description: Unknown document}
         '409': {description: Document not ready}
         '429': {description: Listener busy}
+  /health:
+    get:
+      summary: Check engine availability (health scope)
+      responses:
+        '200': {description: Ready}
+  /models:
+    get:
+      summary: Discover configured answer provider models (models scope)
+      responses:
+        '200': {description: Provider and model metadata}
+        '503': {description: Discovery unavailable}
+  /hybrid:
+    post:
+      summary: Search with configured embeddings where available (hybrid scope, may incur charges)
+      parameters:
+        - {$ref: '#/components/parameters/client'}
+      requestBody: *query
+      responses:
+        '200':
+          description: Ranked passages
+          content:
+            application/json:
+              schema:
+                type: array
+                items: {$ref: '#/components/schemas/Passage'}
+  /generate:
+    post:
+      summary: Stream a grounded answer (generate scope, may incur charges, ignores limit)
+      parameters:
+        - {$ref: '#/components/parameters/client'}
+      requestBody: *query
+      responses:
+        '200':
+          description: One JSON object per line. Inspect the terminal event and message status.
+          content:
+            application/x-ndjson: {schema: {type: string}}
+  /documents/{document_id}:
+    parameters:
+      - {$ref: '#/components/parameters/document'}
+    get:
+      summary: Poll document indexing status (documents scope)
+      responses:
+        '200': {description: Document including stage, progress and status}
+    delete:
+      summary: Remove a document and its indexes (delete scope)
+      parameters:
+        - {$ref: '#/components/parameters/client'}
+      responses:
+        '204': {description: Deleted}
+  /documents/{document_id}/cancel:
+    post:
+      summary: Cancel queued or active indexing (jobs scope)
+      parameters:
+        - {$ref: '#/components/parameters/document'}
+        - {$ref: '#/components/parameters/client'}
+      responses:
+        '200': {description: Current document}
+  /documents/{document_id}/retry:
+    post:
+      summary: Retry indexing (jobs scope, may incur charges)
+      parameters:
+        - {$ref: '#/components/parameters/document'}
+        - {$ref: '#/components/parameters/client'}
+      responses:
+        '200': {description: Current document}
+  /documents/{document_id}/pages/{page}/text:
+    get:
+      summary: Resolve a citation to page text (evidence scope)
+      parameters: &location
+        - {$ref: '#/components/parameters/document'}
+        - {$ref: '#/components/parameters/page'}
+      responses:
+        '200': {description: Page text}
+  /documents/{document_id}/pages/{page}/regions:
+    get:
+      summary: List extracted regions (figures scope)
+      parameters: *location
+      responses:
+        '200': {description: Regions with PDF coordinates}
+  /documents/{document_id}/pages/{page}/region:
+    get:
+      summary: Render a selected rectangle (figures scope)
+      parameters:
+        - {$ref: '#/components/parameters/document'}
+        - {$ref: '#/components/parameters/page'}
+        - {name: rect, in: query, required: true, description: Comma-separated PDF coordinates, schema: {type: string}}
+      responses:
+        '200': {description: Region and nearby text}

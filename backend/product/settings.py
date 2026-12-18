@@ -138,7 +138,7 @@ def pick_embedding_model(models: list[ModelInfo], preferred: str | None) -> str 
     if preferred:
         return preferred if preferred in names else None
     # Research models are only ever chosen by hand.
-    embedders = [model for model in embedders if not is_research(model.name)]
+    embedders = [model for model in embedders if not is_research(model.name) and not model.name.startswith(("cloud:", "onnx:"))]
     for model in embedders:
         if model.name.split(":")[0] == RECOMMENDED_EMBEDDING_MODEL:
             return model.name

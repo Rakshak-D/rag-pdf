@@ -61,6 +61,9 @@ class Runtime:
                 raise RuntimeErrorState("Port 11434 is already in use.") from None
             env = {**os.environ, "OLLAMA_HOST": "127.0.0.1:11434"}
             env.pop("OLLAMA_ORIGINS", None)
+            for name in list(env):
+                if name.upper().endswith(("_API_KEY", "_TOKEN", "_SECRET")):
+                    env.pop(name)
             self.child = subprocess.Popen([str(self.executable), "serve"], env=env, cwd=self.executable.parent,
                                           stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                           stderr=subprocess.DEVNULL, creationflags=subprocess.CREATE_NO_WINDOW)

@@ -1,0 +1,2 @@
+# Optional CPU embedding runtime. The application only uses the inference API.
+onnxruntime==1.23.2

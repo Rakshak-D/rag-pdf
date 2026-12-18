@@ -123,6 +123,8 @@ __marimo__/
 
 *.dpapi
 generation.pending
+vision.pending
+embedding.pending
 /android/.gradle/
 /android/.kotlin/
 /android/**/build/

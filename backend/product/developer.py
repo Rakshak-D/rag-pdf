@@ -1,5 +1,7 @@
-"""Opt-in loopback API. No UI routes, model calls or write operations on this listener."""
+"""Read-only standalone listener and an opt-in scoped surface inside the local engine."""
 import argparse
+from contextlib import aclosing
+import json
 import asyncio
 from collections import deque
 import hashlib
@@ -8,17 +10,21 @@ import time
 
 from starlette.applications import Starlette
 from starlette.concurrency import run_in_threadpool
-from starlette.responses import JSONResponse, Response
+from starlette.requests import Request
+from starlette.responses import JSONResponse, Response, StreamingResponse
 from starlette.routing import Route
 
 from .api import read_json
+from .chat import ChatError
+from .embedding import active_model
+from .ollama import OllamaError
 from .config import AppConfig
 from .db import Database, dumps, loads
 from .library import Library, LibraryError, valid_document_id
 from .retrieval import Retriever
 from .security import BoundaryMiddleware
 
-SCOPES = ("documents", "evidence")
+SCOPES = ("documents", "evidence", "ingest", "delete", "jobs", "figures", "models", "health", "generate", "hybrid")
 
 
 def issue(db, scopes):
@@ -45,7 +51,7 @@ def authorized(db, token, scope):
     return secrets.compare_digest(digest, hashlib.sha256(token.encode()).hexdigest()) and scope in scopes
 
 
-def create_developer_app(config, db):
+def developer_routes(config, db, services=None, product_routes=()):
     library = Library(db, config)
     retriever = Retriever(db, None)
     recent = deque()
@@ -68,37 +74,113 @@ def create_developer_app(config, db):
         docs = await run_in_threadpool(lambda: [library.get(i) for i in dict.fromkeys(ids)])
         if any(d["status"] != "ready" for d in docs):
             return Response(status_code=409)
-        hits = await run_in_threadpool(retriever.search, [query], docs, "", limit)
+        engine = retriever
+        model = ""
+        if request.url.path.endswith("/hybrid"):
+            engine = services.retriever
+            settings = services.settings.get()
+            if not settings.keyword_only:
+                models = await run_in_threadpool(engine.models)
+                model = await run_in_threadpool(active_model, db, models, settings.embedding_model)
+        hits = await run_in_threadpool(engine.search, [query], docs, model or "", limit)
         return JSONResponse([{"document_id": h.document_id, "page": h.page, "text": h.text, "rects": h.rects}
                              for h in hits])
 
-    def guard(handler):
-        async def dispatch(request):
-            nonlocal running
-            now = time.monotonic()
-            while recent and recent[0] <= now - 60:
-                recent.popleft()
-            if running >= 4 or len(recent) >= 60:
-                return Response(status_code=429)
-            recent.append(now)
-            headers = request.headers.getlist("authorization")
-            if len(headers) != 1 or not headers[0].startswith("Bearer ") or len(headers[0]) > 128:
-                return Response(status_code=401)
-            running += 1
-            try:
-                if not await run_in_threadpool(authorized, db, headers[0][7:], handler.__name__):
-                    return Response(status_code=403)
-                return await asyncio.wait_for(handler(request), 15)
-            except asyncio.TimeoutError:
-                return Response(status_code=408)
-            except LibraryError as exc:
-                return Response(status_code=exc.status)
-            finally:
-                running -= 1
-        return dispatch
+    async def health(_):
+        return JSONResponse({"status": "ok"})
 
-    app = Starlette(routes=[Route("/api/v1/documents", guard(documents)),
-                            Route("/api/v1/evidence", guard(evidence), methods=["POST"])])
+    async def models(_):
+        gen = services.chat.generation
+        if gen.reference:
+            catalog = await gen.discover({"provider": gen.provider, "details": True})
+            return JSONResponse({"provider": gen.provider if gen.provider in ("Groq", "Gemini", "OpenAI", "Anthropic", "xAI", "OpenRouter")
+                                 else "compatible", "models": catalog})
+        installed = await run_in_threadpool(services.ollama.list_models)
+        return JSONResponse({"provider": "Ollama", "models": {m.name: list(m.capabilities) for m in installed}})
+
+    async def generate(request):
+        body = await read_json(request)
+        ids, query = body.get("documents"), body.get("query")
+        if (not isinstance(ids, list) or not 1 <= len(ids) <= 16
+                or any(not isinstance(i, str) or not valid_document_id(i) for i in ids)
+                or not isinstance(query, str) or not 1 <= len(query.strip()) <= 1000):
+            return Response(status_code=400)
+        docs = await run_in_threadpool(lambda: [library.get(i) for i in ids])
+        if any(d["status"] != "ready" for d in docs):
+            return Response(status_code=409)
+
+        async def stream():
+            chat = services.chat
+            conversation = await run_in_threadpool(chat.create, None, "Developer request")
+            cid = conversation["id"]
+            try:
+                await run_in_threadpool(chat.set_documents, cid, ids)
+                async with aclosing(chat.answer(cid, query)) as events:
+                    async for event in events:
+                        yield json.dumps(event).encode() + b"\n"
+            except (ChatError, OllamaError, LibraryError) as exc:
+                yield json.dumps({"type": "error", "code": exc.code}).encode() + b"\n"
+            finally:
+                chat.delete(cid)
+
+        return StreamingResponse(stream(), media_type="application/x-ndjson")
+
+    routes = []
+
+    def add(path, method, permission, handler):
+        class Scoped:
+            async def __call__(self, scope, receive, send):
+                nonlocal running
+                request = Request(scope, receive)
+                now = time.monotonic()
+                while recent and recent[0] <= now - 60:
+                    recent.popleft()
+                if running >= 4 or len(recent) >= 60:
+                    return await Response(status_code=429)(scope, receive, send)
+                recent.append(now)
+                headers = request.headers.getlist("authorization")
+                if len(headers) != 1 or not headers[0].startswith("Bearer ") or len(headers[0]) > 128:
+                    return await Response(status_code=401)(scope, receive, send)
+                running += 1
+                try:
+                    if not await run_in_threadpool(authorized, db, headers[0][7:], permission):
+                        return await Response(status_code=403)(scope, receive, send)
+                    try:
+                        response = await asyncio.wait_for(handler(request), 120 if permission == "ingest" else 30)
+                    except asyncio.TimeoutError:
+                        response = Response(status_code=408)
+                    except (LibraryError, ChatError) as exc:
+                        response = Response(status_code=exc.status)
+                    except OllamaError:
+                        response = Response(status_code=503)
+                    await response(scope, receive, send)
+                finally:
+                    running -= 1
+
+        routes.append(Route("/api/v1" + path, Scoped(), methods=[method]))
+
+    add("/health", "GET", "health", health)
+    add("/documents", "GET", "documents", documents)
+    add("/evidence", "POST", "evidence", evidence)
+    if services:
+        add("/hybrid", "POST", "hybrid", evidence)
+        add("/generate", "POST", "generate", generate)
+        add("/models", "GET", "models", models)
+        handlers = {route.path: route.endpoint for route in product_routes}
+        doc = "/documents/{document_id:str}"
+        for path, method, permission in [
+            ("/documents", "POST", "ingest"), (doc, "GET", "documents"), (doc, "DELETE", "delete"),
+            (doc + "/retry", "POST", "jobs"), (doc + "/cancel", "POST", "jobs"),
+            (doc + "/pages/{page:int}/text", "GET", "evidence"),
+            (doc + "/pages/{page:int}/regions", "GET", "figures"),
+            (doc + "/pages/{page:int}/region", "GET", "figures"),
+        ]:
+            add(path, method, permission, handlers["/api" + path])
+    return routes
+
+
+def create_developer_app(config, db):
+    app = Starlette(routes=developer_routes(config, db))
     return BoundaryMiddleware(app, allowed_hosts=frozenset({f"127.0.0.1:{config.port}"}), allowed_origins=frozenset())
 
 
