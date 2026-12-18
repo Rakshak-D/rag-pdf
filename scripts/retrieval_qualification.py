@@ -2,9 +2,9 @@
 import argparse
 import hashlib
 import json
+import tempfile
 from pathlib import Path
 from statistics import median
-import tempfile
 from time import perf_counter
 
 import pymupdf

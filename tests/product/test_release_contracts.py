@@ -7,6 +7,7 @@ import pytest
 
 from backend.product.generation import BASE
 from backend.product.ollama import OllamaError
+
 from .conftest import pdf_bytes
 
 

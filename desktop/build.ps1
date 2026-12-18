@@ -16,6 +16,14 @@ Expand-Archive "$cache/wv.zip" "$cache/wv" -Force
 Set-Content "$out/runtime/python313._pth" -Encoding ascii -Value @('python313.zip','.','Lib/site-packages','..')
 python -m pip install -r requirements.txt -r requirements-compact.txt --only-binary=:all: --no-deps --python-version 3.13 --no-compile --target "$out/runtime/Lib/site-packages"
 if ($LASTEXITCODE) { throw 'Runtime install failed' }
+# Only the library is used. Exclude the CLI affected by CVE-2026-82035 and
+# generated console shims which refer to the build machine's interpreter.
+$site = Join-Path $out 'runtime/Lib/site-packages'
+Remove-Item -LiteralPath "$site/pymupdf/__main__.py"
+foreach ($shim in 'f2py','httpx','idna','numpy-config','onnxruntime_test','pymupdf','uvicorn') {
+    $file = Join-Path $site "bin/$shim.exe"
+    if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
+}
 Copy-Item "$cache/wv/lib/net462/*.Core.dll","$cache/wv/lib/net462/*.WinForms.dll","$cache/wv/runtimes/win-x64/native/WebView2Loader.dll" $out
 Copy-Item "$cache/wv/LICENSE.txt" "$out/WebView2-LICENSE.txt"
 Copy-Item LICENSE,desktop/engine.py $out

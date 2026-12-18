@@ -1,7 +1,7 @@
 """Observe the isolated Windows -Smoke build only. Requires psutil."""
-from pathlib import Path
 import statistics
 import time
+from pathlib import Path
 
 import psutil
 

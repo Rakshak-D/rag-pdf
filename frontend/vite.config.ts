@@ -38,7 +38,7 @@ export default defineConfig(({ command, mode }) => {
     ...(nonce ? { html: { cspNonce: nonce } } : {}),
     cacheDir: ".vite-cache",
     plugins: [react()],
-    build: { chunkSizeWarningLimit: 1600 },
+    build: { chunkSizeWarningLimit: 1600, license: { fileName: "THIRD-PARTY.txt" } },
     server: {
       host: "127.0.0.1",
       port: 5174,

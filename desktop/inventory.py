@@ -1,15 +1,17 @@
 """Check the assembled Windows tree and write a package / notice inventory."""
+import json
+import sys
 from hashlib import sha256
 from importlib.metadata import distributions
-import json
 from pathlib import Path
-import sys
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
 def inspect(folder: Path):
     site = folder / "runtime/Lib/site-packages"
+    if (site / "pymupdf/__main__.py").exists() or any((site / "bin").glob("*.exe")):
+        raise ValueError("Unexpected runtime command-line tools")
     components = {}
 
     def record(name, version, files):
@@ -54,6 +56,9 @@ def inspect(folder: Path):
         if path.suffix.lower().startswith((".sqlite", ".dpapi", ".pending", ".pdf", ".jks",
                                            ".keystore", ".db", ".pem", ".pfx")) or path.name == ".env":
             raise ValueError("Unexpected private file type in package")
+    components["pymupdf"]["packaging"] = (
+        "RAG-PDF 2026-12-18. Excluded CLI __main__.py and launcher (CVE-2026-82035). "
+        "Upstream wheel metadata describes the original distribution.")
     (folder / "notices/inventory.json").write_text(
         json.dumps(components, indent=2, sort_keys=True) + "\n", encoding="utf-8")
 

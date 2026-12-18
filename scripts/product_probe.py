@@ -1,11 +1,11 @@
 """Synthetic timing probe. Run from repository root with the test environment and psutil."""
 import os
-from pathlib import Path
 import socket
 import subprocess
 import sys
 import tempfile
 import time
+from pathlib import Path
 
 import httpx
 import psutil
