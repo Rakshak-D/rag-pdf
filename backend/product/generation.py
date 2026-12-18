@@ -85,7 +85,7 @@ class Generation:
 
     @property
     def reference(self) -> str | None:
-        return None if self.provider == "Ollama" else f"{self.provider} Â· {self.model}"
+        return None if self.provider == "Ollama" else f"{self.provider} · {self.model}"
 
     def public(self):
         return {"provider": self.provider, "model": self.model, "has_key": bool(self._key),
