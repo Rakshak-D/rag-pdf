@@ -35,7 +35,18 @@ export interface ModelInfo {
 
 export type ThinkingChoice = "off" | "on" | "low" | "medium" | "high" | "max";
 
+export interface Generation {
+  provider: string;
+  model: string;
+  has_key: boolean;
+  persistent: boolean;
+  providers: string[];
+}
+
 export interface AppStatus {
+  runtime?: "managed" | "external" | "starting" | "unhealthy" | "missing" | "stopped" | null;
+  generation?: Generation;
+  keyword_only?: boolean;
   version: string;
   ollama: { reachable: boolean; version: string | null; url: string; error: string | null };
   models: ModelInfo[];
@@ -88,6 +99,7 @@ export interface Retrieval {
 }
 
 export interface Settings {
+  keyword_only?: boolean;
   chat_model: string | null;
   embedding_model: string | null;
   temperature: number;

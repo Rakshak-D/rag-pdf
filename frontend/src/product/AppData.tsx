@@ -180,7 +180,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   }, [polling, refreshDocuments]);
 
   // Re-check Ollama periodically only while something needs it.
-  const needsStatus = statusError !== null || (status !== null && (!status.ollama.reachable || !status.chat_model.name || !status.embedding_model.name));
+  const needsStatus = statusError !== null || (status !== null && (status.runtime === "starting" || (!status.generation?.model && !status.chat_model.name) || (!status.keyword_only && !status.embedding_model.name)));
   useEffect(() => {
     if (!needsStatus) return undefined;
     const timer = window.setInterval(() => { if (!document.hidden) void refreshStatus(); }, STATUS_RETRY_MS);

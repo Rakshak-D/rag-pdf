@@ -2,7 +2,7 @@
 
 The [optional hosted interface](hosted.md) runs in a browser tab. Use the local launcher for offline reading and desktop installation.
 
-RAG-PDF currently ships as a loopback web application. Its launcher starts one Starlette server and serves the existing React and PDF.js interface. Ollama runs separately. An installed Edge site window can give the browser interface a standalone window while the Python launcher remains responsible for the server.
+The supported local entry point is a loopback web application. The [experimental Windows bundle](qualification.md) uses a WebView2 host and embedded CPython. Its launcher starts one Starlette server and serves the existing React and PDF.js interface. Ollama runs separately. An installed Edge site window can give the browser interface a standalone window while the Python launcher remains responsible for the server.
 
 ## Native host options
 
@@ -17,4 +17,4 @@ The Windows PDF sandbox launches the base Python interpreter against a worker sc
 
 A Windows test with pywebview 6.2.1 and the installed WebView2 Runtime opened RAG-PDF in a native window. It displayed the PDF.js text layer from a synthetic fixture, exposed the standard clipboard API, refused a second listener on the same port, and stopped its owned backend gracefully while Ollama stayed online. These checks use disposable state.
 
-Browser mode remains the supported route. Native file pickers, drag-and-drop, clipboard permissions and exports need dedicated Windows tests. There is no published native launcher, executable or installer.
+Browser mode remains the supported route. Native file pickers, drag-and-drop, clipboard permissions and exports need dedicated Windows tests. The new host has separate smoke checks. No native launcher, executable or installer has been published.

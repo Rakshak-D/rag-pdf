@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 from dataclasses import asdict, dataclass
 import json
+import subprocess
 from typing import Any
 
 from starlette.concurrency import run_in_threadpool
@@ -22,6 +23,7 @@ from .notes import NotesStore
 from .ollama import OllamaClient, OllamaError, valid_model_name
 from .picture_search import PictureSearch
 from .providers import EmbeddingBackend, embeds_images, embeds_text, is_multimodal, is_research
+from .runtime import RuntimeErrorState
 from .retrieval import Retriever
 from .search import Search
 from .studio import Studio
@@ -139,7 +141,7 @@ def build_routes(services: Services) -> list[Route]:
             ollama["error"] = exc.code
         research = s.embeddings.research.list_models() if s.embeddings and s.embeddings.research else []
         retrieval = None
-        if ollama["reachable"] and s.pictures is not None:
+        if not settings.keyword_only and ollama["reachable"] and s.pictures is not None:
             try:
                 retrieval = s.pictures.status(models + research)
             except OllamaError:
@@ -148,7 +150,10 @@ def build_routes(services: Services) -> list[Route]:
                       "text": embeds_text(model), "pictures": embeds_images(model), "multimodal": is_multimodal(model),
                       "experimental": is_research(model.name)}
                      for model in models + research if embeds_text(model) or embeds_images(model)]
+        generation = s.chat.generation
         chat_model = pick_chat_model(models, settings.chat_model) if ollama["reachable"] else None
+        if generation.reference:
+            chat_model = generation.reference if generation.public()["has_key"] else None
         embedding_model = pick_embedding_model(models + research, settings.embedding_model) if ollama["reachable"] else None
         with s.db.connect() as conn:
             counts = conn.execute(
@@ -159,6 +164,9 @@ def build_routes(services: Services) -> list[Route]:
                 thinking_options[model.name] = thinking.options(s.ollama.thinking_values(model))
         return {
             "version": __version__,
+            "runtime": s.ollama.runtime.status(ollama["reachable"]),
+            "generation": generation.public(),
+            "keyword_only": settings.keyword_only,
             "thinking": settings.thinking,
             "memory_enabled": settings.memory_enabled,
             "ollama": ollama,
@@ -197,6 +205,31 @@ def build_routes(services: Services) -> list[Route]:
 
         return ndjson(events())
 
+    async def runtime_change(request: Request) -> Response:
+        action = (await read_json(request)).get("action")
+        if action not in ("start", "stop"):
+            return error("invalid_action", 400)
+        runtime = s.ollama.runtime
+        if action == "stop" and (s.chat.answering or s.indexer.busy or await run_in_threadpool(s.studio.jobs.active)):
+            return error("runtime_busy", 409, "Wait for active jobs to finish.")
+        try:
+            await run_in_threadpool(runtime.start if action == "start" else runtime.stop)
+        except RuntimeErrorState as exc:
+            return error("runtime_unavailable", 409, str(exc))
+        except (OSError, subprocess.TimeoutExpired):
+            return error("runtime_failed", 503, "Could not change the Ollama process.")
+        await run_in_threadpool(s.ollama.invalidate_metadata)
+        s.indexer.invalidate_models()
+        return Response(status_code=204)
+
+    async def generation_put(request: Request) -> Response:
+        body = await read_json(request)
+        s.chat.generation.configure(body)
+        return JSONResponse(s.chat.generation.public())
+
+    async def generation_models(request: Request) -> Response:
+        return JSONResponse(await s.chat.generation.discover(await read_json(request)))
+
     async def settings_get(_request: Request) -> Response:
         return JSONResponse(asdict(await run_in_threadpool(s.settings.get)))
 
@@ -207,8 +240,8 @@ def build_routes(services: Services) -> list[Route]:
         if (updated.chat_model, updated.vision_model, updated.embedding_model) != (
                 before.chat_model, before.vision_model, before.embedding_model):
             await run_in_threadpool(s.ollama.invalidate_metadata)
-        if (updated.embedding_model, updated.retrieval_mode, updated.visual_model) != (
-                before.embedding_model, before.retrieval_mode, before.visual_model):
+        if (updated.keyword_only, updated.embedding_model, updated.retrieval_mode, updated.visual_model) != (
+                before.keyword_only, before.embedding_model, before.retrieval_mode, before.visual_model):
             s.indexer.invalidate_models()
         return JSONResponse(asdict(updated))
 
@@ -595,6 +628,9 @@ def build_routes(services: Services) -> list[Route]:
         ("/api/health", health, ["GET"]),
         ("/api/status", status, ["GET"]),
         ("/api/models/pull", pull_model, ["POST"]),
+        ("/api/runtime", runtime_change, ["POST"]),
+        ("/api/generation", generation_put, ["PUT"]),
+        ("/api/generation/models", generation_models, ["POST"]),
         ("/api/settings", settings_get, ["GET"]),
         ("/api/settings", settings_put, ["PUT"]),
         ("/api/documents", documents_list, ["GET"]),

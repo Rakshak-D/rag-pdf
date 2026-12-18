@@ -194,6 +194,7 @@ export function ConversationView(props: ConversationViewProps) {
 
   const answering = conversationId ? isAnswering(conversationId) && live !== undefined : false;
   const blockedReason = status === null ? null
+    : status.generation?.model ? (status.generation.has_key ? null : "Enter your provider key in Settings.")
     : !status.ollama.reachable ? "Ollama is not running. Start Ollama to chat."
       : !status.chat_model.name ? "No chat model is available. Choose or install one in Settings." : null;
 

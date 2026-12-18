@@ -103,7 +103,7 @@ function Suggestions({ documents, onAsk }: { documents: LibraryDocument[]; onAsk
   const missing = ready.filter((doc) => overviews[doc.id] === null);
   const questions = ready.filter((doc) => overviews[doc.id]).flatMap((doc) => (overviews[doc.id]?.questions ?? [])
     .slice(0, ready.length > 1 ? 2 : 4).map((question) => ({ question, title: doc.title })));
-  const canWrite = Boolean(status?.ollama.reachable && status.chat_model.name);
+  const canWrite = Boolean(status?.chat_model.name);
 
   const suggest = async () => {
     const target = missing[0];

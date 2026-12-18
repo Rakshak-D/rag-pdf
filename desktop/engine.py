@@ -1,0 +1,51 @@
+"""Start only from the native host. Parent EOF initiates graceful shutdown."""
+import asyncio
+import os
+from pathlib import Path
+import secrets
+import socket
+import sys
+
+import uvicorn
+from starlette.responses import Response
+
+from backend.product.config import AppConfig
+from backend.product.server import create_app
+
+
+async def main():
+    root = Path(os.environ["LOCALAPPDATA"]) / "RAG-PDF"
+    token = secrets.token_urlsafe(32)
+    with socket.socket() as listener:
+        listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        listener.bind(("127.0.0.1", 5197))
+        config = AppConfig.from_environment({}, port=5197, state_dir=root / "State",
+                                            library_dir=root / "Library", temp_dir=root / "Temp")
+        app = create_app(config)
+
+        async def authenticated(scope, receive, send):
+            if scope["type"] == "http":
+                supplied = dict(scope["headers"]).get(b"x-rag-desktop", b"")
+                if not secrets.compare_digest(supplied, token.encode()):
+                    await Response(status_code=403)(scope, receive, send)
+                    return
+            await app(scope, receive, send)
+
+        class Server(uvicorn.Server):
+            async def startup(self, sockets=None):
+                await super().startup(sockets=sockets)
+                if self.started:
+                    print(token, flush=True)
+
+        server = Server(uvicorn.Config(authenticated, access_log=False, log_level="warning", ws="none"))
+        task = asyncio.create_task(server.serve(sockets=[listener]))
+        await asyncio.to_thread(sys.stdin.buffer.read, 1)
+        services = app.app_state.services
+        services.chat.request_shutdown()
+        services.studio.jobs.request_shutdown()
+        server.should_exit = True
+        await task
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

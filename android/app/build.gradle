@@ -1,0 +1,14 @@
+plugins { id 'com.android.application' version '9.5.3' }
+android {
+    namespace 'app.ragpdf'
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
+    defaultConfig {
+        applicationId 'app.ragpdf'
+        minSdk = 35
+        targetSdk = 37
+        testInstrumentationRunner 'app.ragpdf.CheckReader'
+        versionCode = 1
+        versionName = '1.0.0'
+    }
+    buildTypes { debug { applicationIdSuffix '.debug' } }
+}

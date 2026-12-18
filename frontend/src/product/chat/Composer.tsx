@@ -51,6 +51,7 @@ function FigureReader() {
 function ModelPicker() {
   const { status, refreshStatus, notify } = useAppData();
   const [busy, setBusy] = useState(false);
+  if (status?.generation?.model) return <span className="composer__model-name">{status.generation.provider} · {status.generation.model}</span>;
   if (!status?.ollama.reachable) return null;
   const chat = status.models.filter((model) => model.capabilities.includes("completion") && !model.capabilities.includes("embedding"));
   const current = status.chat_model.name;

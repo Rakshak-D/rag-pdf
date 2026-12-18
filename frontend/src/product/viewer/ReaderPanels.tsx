@@ -122,7 +122,7 @@ export function NotesPanel({ document, notes, focused, onFocus, onChanged, onAsk
   const [draft, setDraft] = useState("");
   const list = useRef<HTMLOListElement>(null);
   useEffect(() => {
-    if (focused) list.current?.querySelector<HTMLElement>(`[data-note="${focused}"]`)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+    if (focused) list.current?.querySelector<HTMLElement>(`[data-note="${focused}"]`)?.scrollIntoView({ block: "nearest", behavior: window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ? "instant" : "smooth" });
   }, [focused]);
 
   const addNote = async () => {
@@ -282,7 +282,7 @@ export function OverviewPanel({ document, onOpenSource, onAsk }: OverviewPanelPr
     }
   };
   const ready = document.status === "ready" && document.chunk_count > 0;
-  const canWrite = ready && Boolean(status?.ollama.reachable && status.chat_model.name);
+  const canWrite = ready && Boolean(status?.chat_model.name);
   const sources = overview?.sources ?? [];
   const byNumber = new Map(sources.map((source) => [source.n, source]));
   const cite = (n: number) => { const source = byNumber.get(n); if (source) onOpenSource(source); };

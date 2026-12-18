@@ -332,7 +332,10 @@
 /* The excerpt under the page: two lines until opened, never more than part of the panel. */
 .source-panel__excerpt { display: flex; flex: none; flex-direction: column; max-height: 76px; border-top: 1px solid var(--line); background: var(--sheet); overflow: hidden; transition: max-height var(--t) var(--ease-out); }
 .source-panel__excerpt--open { max-height: 45%; }
-.source-panel__excerpt-toggle { display: flex; flex: none; align-items: center; gap: 5px; padding: 5px 18px 2px; border: 0; background: none; color: var(--muted); font: 600 11.5px var(--font-ui); text-align: left; cursor: pointer; }
+.source-panel__excerpt-actions { display: flex; align-items: center; justify-content: space-between; padding-right: 16px; }
+.source-panel__excerpt-actions .link-button { min-height: 30px; font-size: 12px; }
+.source-panel__excerpt-toggle svg { transition: transform var(--t-fast) var(--ease-out); }
+.source-panel__excerpt-toggle { display: flex; min-height: 30px; flex: none; align-items: center; gap: 5px; padding: 5px 18px 2px; border: 0; background: none; color: var(--muted); font: 600 11.5px var(--font-ui); text-align: left; cursor: pointer; }
 .source-panel__excerpt-toggle:disabled { cursor: default; }
 .source-panel__excerpt--open .source-panel__excerpt-toggle svg { transform: rotate(180deg); }
 .source-panel__quote { position: relative; margin: 0 0 8px; padding: 2px 18px 2px 20px; color: var(--ink); font: 15px/1.5 var(--font-read); }

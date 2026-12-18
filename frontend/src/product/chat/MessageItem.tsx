@@ -128,9 +128,10 @@ export function AssistantMessage({ answer, onOpenSource, activeSource, onRetry, 
   const modelName = answer.model?.replace(/:latest$/, "") ?? "";
   // Where the answer came from and which model wrote it: kept quiet, beside the answer's actions.
   const recap = answer.notices.some((notice) => notice.code === "conversation_recap");
+  const usage = answer.notices.find((notice) => notice.code === "token_usage")?.message;
   const origin = [recap ? "Conversation recap" : answer.mode === "documents" ? "From your documents"
     : answer.mode === "general" ? "General answer, not from your documents" : "",
-    modelName ? `answered by ${modelName}` : ""].filter(Boolean).join(" · ");
+    modelName ? `answered by ${modelName}` : "", usage].filter(Boolean).join(" · ");
   const live = answer.status === "thinking" || answer.status === "writing";
   const notices = answer.notices.filter((notice) => notice.code !== "figures_index_pending" || answer.model)
     .map(noticeText).filter((text): text is string => text !== null);

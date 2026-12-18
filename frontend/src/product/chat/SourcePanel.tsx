@@ -47,6 +47,9 @@ export function SourcePanel({ source, sources, documents, onSelect, onClose }: S
 
   const exists = documents.some((doc) => doc.id === source.document_id);
   const { notify } = useAppData();
+  const zoomTimer = useRef<number | undefined>(undefined);
+  const endDrag = useRef<(() => void) | null>(null);
+  useEffect(() => () => { endDrag.current?.(); }, []);
   const [saved, setSaved] = useState<string | null>(null);
   const [fit, setFit] = useState<"page" | "width">("page");
   const [zoom, setZoom] = useState(1);
@@ -54,7 +57,17 @@ export function SourcePanel({ source, sources, documents, onSelect, onClose }: S
   const [width, setWidth] = useState<number | null>(() => Number(remembered(WIDTH_KEY)) || null);
   const key = `${source.document_id}:${source.page}:${source.text.slice(0, 40)}`;
   const isFigure = source.kind === "figure";
-  useEffect(() => { setZoom(1); }, [source.n, source.document_id]);
+  useEffect(() => {
+    setZoom(1);
+    return () => window.clearTimeout(zoomTimer.current);
+  }, [source.n, source.document_id, source.page]);
+
+  const copySource = async () => {
+    try {
+      await navigator.clipboard.writeText(`${source.text.trim()}\n\n${source.document_title}, p. ${source.page}`);
+      notify("Copied with page reference.");
+    } catch { notify("Clipboard access is blocked.", "error"); }
+  };
 
   const save = async () => {
     try {
@@ -83,6 +96,8 @@ export function SourcePanel({ source, sources, documents, onSelect, onClose }: S
     event.preventDefault();
     const move = (next: PointerEvent) => resize(right - next.clientX);
     const stop = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", stop); window.removeEventListener("pointercancel", stop); };
+    endDrag.current?.();
+    endDrag.current = stop;
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", stop);
     window.addEventListener("pointercancel", stop);
@@ -98,7 +113,8 @@ export function SourcePanel({ source, sources, documents, onSelect, onClose }: S
     const rect = source.rects[0];
     setFit("width");
     setZoom(1.5);
-    window.setTimeout(() => view.current?.scrollToRect(source.page, rect, "smooth"), 60);
+    window.clearTimeout(zoomTimer.current);
+    zoomTimer.current = window.setTimeout(() => view.current?.scrollToRect(source.page, rect, "smooth"), 60);
   };
 
   return (
@@ -157,10 +173,13 @@ export function SourcePanel({ source, sources, documents, onSelect, onClose }: S
         <p className="source-panel__missing">This document has been removed from the library, so the original page can no longer be shown.</p>
       )}
       <section className={expanded || !exists ? "source-panel__excerpt source-panel__excerpt--open" : "source-panel__excerpt"} aria-label={isFigure ? "Caption" : "Excerpt"}>
-        <button type="button" className="source-panel__excerpt-toggle" aria-expanded={expanded || !exists} disabled={!exists}
-          onClick={() => setExpanded((value) => { remember(EXCERPT_KEY, value ? "closed" : "open"); return !value; })}>
-          <span>{isFigure ? "Figure" : "Passage"}</span><Icon name="down" size={12} />
-        </button>
+        <div className="source-panel__excerpt-actions">
+          <button type="button" className="source-panel__excerpt-toggle" aria-expanded={expanded || !exists} disabled={!exists}
+            onClick={() => setExpanded((value) => { remember(EXCERPT_KEY, value ? "closed" : "open"); return !value; })}>
+            <span>{isFigure ? "Figure" : "Passage"}</span><Icon name="down" size={12} />
+          </button>
+          {!isFigure && <button type="button" className="link-button" onClick={() => void copySource()}>Copy with reference</button>}
+        </div>
         {isFigure && source.rects[0] ? (
           <figure className="source-panel__figure">
             {exists && expanded ? <EngineImage src={api.cropUrl(source.document_id, source.page, source.rects[0], 960, source.shape)} alt={source.text} /> : null}

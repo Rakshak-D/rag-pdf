@@ -115,6 +115,11 @@ async function* ndjson<T>(path: string, body: unknown, signal: AbortSignal): Asy
 export const api = {
   status: () => request<AppStatus>("/api/status"),
   settings: () => request<Settings>("/api/settings"),
+  runtime: (action: "start" | "stop") => request<void>("/api/runtime", { method: "POST", body: JSON.stringify({ action }) }),
+  discover: (body: { provider: string; key: string }) =>
+    request<string[]>("/api/generation/models", { method: "POST", body: JSON.stringify(body) }),
+  generation: (body: { provider: string; key: string; model: string }) =>
+    request("/api/generation", { method: "PUT", body: JSON.stringify(body) }),
   updateSettings: (changes: Partial<Settings>) => request<Settings>("/api/settings", { method: "PUT", body: JSON.stringify(changes) }),
   pullModel: (name: string, signal: AbortSignal) => ndjson<PullEvent>("/api/models/pull", { name }, signal),
 

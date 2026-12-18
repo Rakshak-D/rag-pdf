@@ -28,11 +28,16 @@ export function SetupChecklist() {
   }
   if (!status) return null;
   const items: Array<{ key: string; title: string; text: string; action?: { label: string; model: string } }> = [];
-  if (!status.ollama.reachable) {
+  if (status.generation?.model) {
+    if (!status.generation.has_key) items.push({ key: "key", title: "API key required", text: "Enter your key in Settings." });
+    if (!status.keyword_only && !status.embedding_model.name) items.push({
+      key: "search", title: "Choose how to search", text: "Enable keyword search in Settings or start a local embedding model."
+    });
+  } else if (!status.ollama.reachable) {
     items.push({
       key: "ollama",
       title: "Start Ollama",
-      text: `RAG-PDF runs its models with Ollama on this computer. Install it from ollama.com and start it; this clears by itself. (Looking at ${status.ollama.url})`,
+      text: `Use Ollama for local models or choose a cloud provider in Settings.`,
     });
   } else {
     if (!status.chat_model.name) {
@@ -43,7 +48,7 @@ export function SetupChecklist() {
         action: { label: `Install ${status.recommended.chat}`, model: status.recommended.chat },
       });
     }
-    if (!status.embedding_model.name) {
+    if (!status.keyword_only && !status.embedding_model.name) {
       items.push(status.embedding_model.configured ? {
         key: "embed", title: "Search model missing", text: `${status.embedding_model.configured} is no longer installed. Choose another in Settings to search documents.`,
       } : {

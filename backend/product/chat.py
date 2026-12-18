@@ -29,6 +29,7 @@ from starlette.concurrency import run_in_threadpool
 from . import evidence, figures, thinking
 from .db import Database, dumps, loads, now
 from .library import DOCUMENT_COLUMNS, LibraryError, public_document, valid_document_id
+from .generation import Generation
 from .memory import Memory
 from .ollama import OllamaClient, OllamaError
 from .picture_search import PictureSearch
@@ -544,6 +545,7 @@ class ChatService:
         with self._db.transaction() as conn:
             conn.execute("UPDATE messages SET status = 'stopped' WHERE status = 'streaming'")
         self._ollama = ollama
+        self.generation = Generation(db, getattr(ollama, "local_only", False))
         self._retriever = retriever
         self._settings = settings
         self._slots = asyncio.Semaphore(max_concurrent)
@@ -570,6 +572,11 @@ class ChatService:
                 conn.executemany("UPDATE conversations SET title = ? WHERE id = ? AND title_source = 'auto'",
                                  [(title, conversation_id) for conversation_id, title in titles.items()])
 
+    def _stream(self, model, messages, **kwargs):
+        # Cloud references contain a separator outside the local model name grammar.
+        stream = self.generation.stream if " · " in model else self._ollama.chat_stream
+        return stream(model, messages, **kwargs)
+
     async def complete_json(self, model: str, messages: list[dict[str, Any]], schema: dict[str, Any] | None, *,
                             settings: Settings, max_tokens: int, timeout: float = 240, temperature: float = 0.2,
                             think: bool = False) -> str:
@@ -594,7 +601,7 @@ class ChatService:
 
         async def run() -> str:
             parts: list[str] = []
-            async for item in self._ollama.chat_stream(model, messages, options=options, keep_alive=settings.keep_alive,
+            async for item in self._stream(model, messages, options=options, keep_alive=settings.keep_alive,
                                                        think=mode, format=schema):
                 if "content" in item:
                     parts.append(item["content"])
@@ -678,6 +685,8 @@ class ChatService:
     async def chat_model(self) -> tuple[str, list[Any]]:
         """The chat model to use now, or an OllamaError explaining why there is none."""
         settings = await run_in_threadpool(self._settings.get)
+        if self.generation.reference:
+            return self.generation.reference, []
         installed = await run_in_threadpool(self._ollama.list_models)
         model = pick_chat_model(installed, settings.chat_model)
         if model is None:
@@ -1109,6 +1118,8 @@ class ChatService:
     async def _title_after(self, conversation_id: str, model: str) -> AsyncIterator[dict[str, Any]]:
         """Titling runs after the answer (never delaying it), with the model that just answered,
         so no other model is loaded. It continues if the browser stops listening."""
+        if " · " in model:
+            return
         task = self.request_title(conversation_id, model)
         if task is None:
             return
@@ -1346,8 +1357,9 @@ class ChatService:
                 finished = True
                 yield {"type": "done", "message": message}
                 return
+            cloud = None if pictures else self.generation.reference
             try:
-                installed = await run_in_threadpool(self._ollama.list_models)
+                installed = [] if cloud else await run_in_threadpool(self._ollama.list_models)
             except OllamaError as exc:
                 yield self._failure(assistant_id, conversation_id, exc.code, exc.message, notices, sources)
                 finished = True
@@ -1359,7 +1371,7 @@ class ChatService:
                     else:
                         model = found["model"]
             else:
-                model = pick_chat_model(installed, settings.chat_model)
+                model = cloud or pick_chat_model(installed, settings.chat_model)
             if model is None:
                 code = "chat_model_missing" if settings.chat_model else "no_chat_model"
                 message = (f"The selected model {settings.chat_model} is not installed. Choose another in Settings."
@@ -1421,10 +1433,10 @@ class ChatService:
                             {"role": "user", "content": _visual_prompt(question, title, quote["page"], view, page_text),
                              "images": [view["image"]]}]
             elif mode == "documents":
-                searchers = await run_in_threadpool(self._retriever.models)
-                embedder = await run_in_threadpool(active_model, self._db, searchers, settings.embedding_model)
+                searchers = [] if settings.keyword_only else await run_in_threadpool(self._retriever.models)
+                embedder = "" if settings.keyword_only else await run_in_threadpool(active_model, self._db, searchers, settings.embedding_model)
                 searchable = [doc for doc in documents if doc["status"] == "ready" and doc["chunk_count"] > 0
-                              and embedder is not None and doc["embedding_model"] == embedder]
+                              and (settings.keyword_only or (embedder is not None and doc["embedding_model"] == embedder))]
                 for doc in documents:
                     if doc in searchable:
                         continue
@@ -1466,7 +1478,7 @@ class ChatService:
                 chosen: list[dict[str, Any]] = []
                 observations: dict[int, str] = {}
                 asked_for_figures = quote is None and self._figures is not None and figures.wants_figures(question)
-                visual = await run_in_threadpool(self._pictures.usable) if self._pictures is not None else None
+                visual = await run_in_threadpool(self._pictures.usable) if self._pictures is not None and not settings.keyword_only else None
                 pending_figures = False
                 if asked_for_figures:
                     async for event in self._find_figures(question, searchable, embedder, hits, installed, searchers, settings,
@@ -1486,6 +1498,13 @@ class ChatService:
                     supporting = await run_in_threadpool(self._related_figures, question, searchable, embedder, hits, visual)
                 figure_chars = sum(len(_figure_entry(0, item, observations.get(index))) + 80 for index, item in enumerate(chosen))
                 hits = _fit_budget(hits, settings, history, figure_chars)
+                if settings.keyword_only and not hits and not chosen:
+                    message = await run_in_threadpool(lambda: self._finish(
+                        assistant_id, conversation_id, content="No matching passages. Try words from the document.",
+                        status="complete", mode=mode, model=None, sources=[], notices=notices))
+                    finished = True
+                    yield {"type": "done", "message": message}
+                    return
                 sources = [_source_payload(index + 1, hit) for index, hit in enumerate(hits)]
                 entries = []
                 for index, item in enumerate(chosen):
@@ -1507,7 +1526,7 @@ class ChatService:
                     finished = True
                     yield {"type": "done", "message": message}
                     return
-                if not recap and settings.memory_enabled and self._memory is not None:
+                if not cloud and not recap and settings.memory_enabled and self._memory is not None:
                     # Memory is only ever given to answers that are not grounded in documents.
                     remembered = await run_in_threadpool(self._memory.for_prompt)
                     if remembered:
@@ -1540,7 +1559,7 @@ class ChatService:
 
             async def produce() -> None:
                 try:
-                    async for item in self._ollama.chat_stream(model, messages, options=options,
+                    async for item in self._stream(model, messages, options=options,
                                                                keep_alive=settings.keep_alive, think=think):
                         queue.put_nowait(("event", item))
                     queue.put_nowait(("end", None))
@@ -1588,8 +1607,13 @@ class ChatService:
                             if mixed_ids is not None:
                                 delta = delta.replace("[", "［")
                             yield {"type": "delta", "text": delta}
-                        elif value.get("done") and value.get("done_reason") == "length":
-                            notices.append({"code": "answer_truncated"})
+                        elif value.get("done"):
+                            if value.get("done_reason") == "length":
+                                notices.append({"code": "answer_truncated"})
+                            tokens_in = value.get("input_tokens", value.get("prompt_eval_count"))
+                            tokens_out = value.get("output_tokens", value.get("eval_count"))
+                            if all(type(count) is int and count >= 0 for count in (tokens_in, tokens_out)):
+                                notices.append({"code": "token_usage", "message": f"{tokens_in} input, {tokens_out} output tokens"})
                     elif kind == "end":
                         break
                     elif kind == "error":
@@ -1745,7 +1769,7 @@ class ChatService:
             pending = self._pictures is not None and await run_in_threadpool(self._pictures.preparing, ids, visual, embedding_models)
             notices.append({"code": "figures_index_pending" if pending else "no_matching_figure" if ranked else "no_figures_found"})
             return
-        if figures.wants_subject_gallery(question):
+        if figures.wants_subject_gallery(question) or not installed:
             return
         vision: str | None = None
         try:

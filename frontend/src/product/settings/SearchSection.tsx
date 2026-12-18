@@ -111,6 +111,15 @@ export function SearchSection({ status, settings, indexed, disabled, onSave, onR
   return (
     <section className="settings-section" id="settings-search" aria-labelledby="search-heading">
       <h2 id="search-heading">Search</h2>
+      {settings?.keyword_only !== undefined && <label className="setting">
+        <span className="setting__text">
+          <span className="setting__label">Keyword search only</span>
+          <span className="setting__help">Match words in passages and captions without running a model. Existing vectors are kept.</span>
+        </span>
+        <span className="setting__control"><input type="checkbox" checked={settings.keyword_only}
+          onChange={event => onSave({ keyword_only: event.target.checked })} /></span>
+      </label>}
+      {!settings?.keyword_only && <>
       <div className="setting">
         <div className="setting__text">
           <span className="setting__label" id="method-label">Method</span>
@@ -172,6 +181,7 @@ export function SearchSection({ status, settings, indexed, disabled, onSave, onR
         onCancel={() => setPending(null)}
         onConfirm={() => { const changes = pending; setPending(null); if (changes) onSave(changes); }}
       />
+      </>}
     </section>
   );
 }

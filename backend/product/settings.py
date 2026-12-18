@@ -48,6 +48,7 @@ class Settings:
     retrieval_mode: str | None = None
     #: The picture model in specialized mode.
     visual_model: str | None = None
+    keyword_only: bool = False
 
     def validate(self) -> "Settings":
         for name in ("chat_model", "embedding_model", "vision_model", "visual_model"):
@@ -65,6 +66,8 @@ class Settings:
             raise SettingsError("retrieval_mode")
         if self.thinking not in THINKING_CHOICES:
             raise SettingsError("thinking")
+        if not isinstance(self.keyword_only, bool):
+            raise SettingsError("keyword_only")
         if not isinstance(self.memory_enabled, bool):
             raise SettingsError("memory_enabled")
         if not isinstance(self.keep_alive, str) or not _KEEP_ALIVE.fullmatch(self.keep_alive):

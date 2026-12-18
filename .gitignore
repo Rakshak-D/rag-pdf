@@ -120,3 +120,13 @@ __marimo__/
 /logs/
 /frontend/.playwright/
 /frontend/playwright-report/
+
+*.dpapi
+generation.pending
+/android/.gradle/
+/android/.kotlin/
+/android/**/build/
+/android/build/
+/android/local.properties
+*.jks
+*.keystore

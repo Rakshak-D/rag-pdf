@@ -68,7 +68,7 @@ class Search:
             return [], False
         try:
             settings = self._settings.get()
-            embedder = active_model(self._db, self._retriever.models(), settings.embedding_model)
+            embedder = None if settings.keyword_only else active_model(self._db, self._retriever.models(), settings.embedding_model)
             embedded = [doc for doc in ready if embedder and doc["embedding_model"] == embedder]
             if embedder and embedded:
                 hits = self._retriever.search([query], embedded, embedder, limit * 2, balanced=False)

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../api/client";
-import type { ModelInfo, Settings, ThinkingChoice, VisionStatus } from "../api/types";
+import type { Generation, ModelInfo, Settings, ThinkingChoice, VisionStatus } from "../api/types";
 import { MemorySection } from "./MemorySection";
 import { SearchSection } from "./SearchSection";
 import { useAppData } from "../AppData";
@@ -51,9 +51,90 @@ function visionOptions(vision: VisionStatus | null, configured: string | null): 
   return options;
 }
 
+function GenerationForm({ current }: { current: Generation }) {
+  const { refreshStatus, notify, status } = useAppData();
+  const [provider, setProvider] = useState(current.provider);
+  const [model, setModel] = useState(current.model);
+  const [secret, setSecret] = useState("");
+  const [models, setModels] = useState<string[]>([]);
+  const [busy, setBusy] = useState(false);
+  const saved = provider === current.provider && current.has_key;
+  const local = provider === "Ollama";
+
+  async function submit(discover: boolean) {
+    setBusy(true);
+    try {
+      const credentials = { provider, key: secret.trim() };
+      if (discover) {
+        const ids = await api.discover(credentials);
+        setModels(ids);
+        notify(ids.length ? "Model list refreshed. Access depends on your account." : "No models listed. Enter an ID manually.");
+      } else {
+        await api.generation({ ...credentials, model: model.trim() });
+        setSecret("");
+        await refreshStatus();
+        notify(local ? "Cloud key removed." : "Saved. No test request sent.");
+      }
+    } catch (error) {
+      notify(errorText(error), "error");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <Row label="Answer provider" id="provider-label" help={provider !== current.provider ? `Currently using ${current.provider}.` : ""}>
+      <Select label="Answer provider" labelledBy="provider-label" value={provider} disabled={busy}
+        options={["Ollama", ...current.providers].map(value => ({ value, label: value }))}
+        onChange={value => {
+          setProvider(value);
+          setSecret("");
+          setModels([]);
+          setModel(value === current.provider ? current.model : "");
+        }} />
+    </Row>
+    {!local && <>
+      <Row label="API key" htmlFor="generation-key"
+        help={current.persistent ? "Protected by your Windows account. Switching providers replaces the saved key." : "Kept until the engine stops."}>
+        <span className="inline-form">
+          <input id="generation-key" type="password" autoComplete="off" disabled={busy} value={secret}
+            placeholder={saved ? "Replace saved key" : "Enter key"} onChange={event => { setSecret(event.target.value); setModels([]); }} />
+          <button className="button" disabled={busy || (!saved && !secret.trim())} onClick={() => void submit(true)}>
+            {models.length ? "Refresh" : "List models"}
+          </button>
+        </span>
+      </Row>
+      <Row label="Model ID" htmlFor="generation-model" help="Enter an ID or choose a listed model that supports chat. Listing models sends only your key.">
+        <span className="inline-form">
+          <input id="generation-model" list="provider-models" disabled={busy} value={model} spellCheck={false}
+            autoCapitalize="off" onChange={event => setModel(event.target.value)} />
+          <datalist id="provider-models">{models.map(id => <option key={id} value={id} />)}</datalist>
+        </span>
+      </Row>
+      {!status?.ollama.reachable && !status?.keyword_only &&
+        <p className="setting__note"><a href="#settings-search">Use keyword search</a> to index documents without Ollama.</p>}
+    </>}
+    {(!local || current.provider !== "Ollama") &&
+      <Row label={local ? "Remove cloud access" : "Cloud requests"}
+        help={local ? "Return to your local model selection." :
+          `${provider} receives questions, chat history and relevant text, including selected passages and notes. Study and Compare can make multiple paid requests. Images stay local.`}>
+        <button className="button button--primary" disabled={busy || (!local && (!model.trim() || (!saved && !secret.trim())))}
+          onClick={() => void submit(false)}>{local ? "Remove key and use Ollama" : "Save provider"}</button>
+      </Row>}
+  </>;
+}
+
+
 export function SettingsScreen() {
   const { status, refreshStatus, documents, notify } = useAppData();
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [changing, setChanging] = useState(false);
+  const changeRuntime = async (action: "start" | "stop") => {
+    setChanging(true);
+    try { await api.runtime(action); }
+    catch (error) { notify(errorText(error), "error"); }
+    finally { await refreshStatus(); setChanging(false); }
+  };
   const [modelName, setModelName] = useState("");
   const [showPaths, setShowPaths] = useState(false);
   const [theme, setTheme] = useTheme();
@@ -70,12 +151,16 @@ export function SettingsScreen() {
   }, [notify, refreshStatus, refreshVision]);
 
   const save = async (changes: Partial<Settings>) => {
+    if (changes.keyword_only !== undefined) {
+      setSettings(current => current ? { ...current, ...changes } : current);
+    }
     try {
       setSettings(await api.updateSettings(changes));
       void refreshStatus();
       refreshVision();
       notify("Saved.");
     } catch (error) {
+      if (changes.keyword_only !== undefined) setSettings(settings);
       notify(errorText(error), "error");
     }
   };
@@ -90,7 +175,7 @@ export function SettingsScreen() {
 
   return (
     <div className="screen settings">
-      <Header title="Settings" meta={status?.version ? `RAG-PDF ${status.version}` : null} />
+      <Header title="Settings" />
       <div className="screen__body">
         <div className="settings__layout" style={{ "--content": "1000px" } as CSSProperties}>
           <nav className="settings__index" aria-label="Settings sections">
@@ -99,18 +184,26 @@ export function SettingsScreen() {
           <div className="settings__sections">
             <section className="settings-section" id="settings-models" aria-labelledby="models-heading">
               <h2 id="models-heading">Models</h2>
+              {status?.generation?.providers.length ? <GenerationForm current={status.generation}
+                key={JSON.stringify(status.generation)} /> : null}
               <div className={`connection connection--${status === null ? "unknown" : status.ollama.reachable ? "ok" : "error"}`} role="status">
                 <span className="connection__dot" aria-hidden="true" />
                 <span className="connection__text">{status === null ? "Checking Ollama…"
+                  : status.runtime === "starting" ? "Starting Ollama…"
+                  : status.runtime === "unhealthy" ? "Ollama is not responding."
                   : status.ollama.reachable ? `Ollama ${status.ollama.version ?? ""} is running`
-                    : "Ollama isn’t running. Start it and this page updates."}</span>
-                <button type="button" className="link-button" onClick={() => void refreshStatus()}>Check again</button>
+                    : "Ollama isn’t running. Local models are unavailable."}</span>
+                {status?.runtime === "stopped" || status?.runtime === "managed" || status?.runtime === "unhealthy"
+                  ? <button type="button" disabled={changing} className="link-button"
+                      onClick={() => void changeRuntime(status.runtime === "stopped" ? "start" : "stop")}>
+                      {status.runtime === "stopped" ? "Start Ollama" : "Stop Ollama"}</button>
+                  : <button type="button" className="link-button" onClick={() => void refreshStatus()}>Check again</button>}
               </div>
-              <Row label="Chat model" help="Writes answers, titles, overviews, cards and table values." id="chat-model-label">
+              {!status?.generation?.model && <Row label="Chat model" help="Writes answers, titles, overviews, cards and table values." id="chat-model-label">
                 <Select label="Chat model" labelledBy="chat-model-label" value={settings?.chat_model ?? ""} disabled={offline}
                   options={modelOptions(chatModels, settings?.chat_model ?? null, settings?.chat_model ? null : status?.chat_model.name ?? null)}
                   onChange={(value) => void save({ chat_model: value || null })} />
-              </Row>
+              </Row>}
               <Row label="Figure model" help="Looks at pictures you select in a PDF. Each model is first tested on a small image." id="vision-model-label">
                 <Select label="Figure model" labelledBy="vision-model-label" value={settings?.vision_model ?? ""} disabled={offline}
                   options={visionOptions(vision, settings?.vision_model ?? null)}

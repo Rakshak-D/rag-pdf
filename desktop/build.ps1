@@ -1,0 +1,41 @@
+param([switch]$Smoke)
+$ErrorActionPreference = 'Stop'
+Set-Location (Split-Path $PSScriptRoot)
+$cache = New-Item -Force -ItemType Directory .local-temp
+$out = Join-Path $cache "windows-$(Get-Date -Format yyyyMMdd-HHmmss)"
+New-Item -ItemType Directory "$out/runtime","$out/backend","$out/frontend" | Out-Null
+function Get-VerifiedArchive($name, $url, $hash) {
+    $path = Join-Path $cache "$name.zip"
+    if (!(Test-Path $path)) { Invoke-WebRequest $url -OutFile $path }
+    if ((Get-FileHash $path).Hash -ne $hash) { throw "Invalid archive $name" }
+}
+Get-VerifiedArchive py https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip 9E35319BFFEDAB8B36AD44D8F377CB4F1733BCEC257A0B6D04D94F01486DDB38
+Get-VerifiedArchive wv https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4402.50/microsoft.web.webview2.1.0.4402.50.nupkg CE932A5FC2E49A050839434EEC3D31F8FF0B7CB8E2FFCC79CB541B256F4B1F2B
+Expand-Archive "$cache/py.zip" "$out/runtime"
+Expand-Archive "$cache/wv.zip" "$cache/wv" -Force
+Set-Content "$out/runtime/python313._pth" -Encoding ascii -Value @('python313.zip','.','Lib/site-packages','..')
+python -m pip install -r requirements.txt --only-binary=:all: --no-deps --python-version 3.13 --no-compile --target "$out/runtime/Lib/site-packages"
+if ($LASTEXITCODE) { throw 'Runtime install failed' }
+Copy-Item "$cache/wv/lib/net462/*.Core.dll","$cache/wv/lib/net462/*.WinForms.dll","$cache/wv/runtimes/win-x64/native/WebView2Loader.dll" $out
+Copy-Item "$cache/wv/LICENSE.txt" "$out/WebView2-LICENSE.txt"
+Copy-Item LICENSE,desktop/engine.py $out
+New-Item -ItemType Directory "$out/notices" | Out-Null
+foreach ($name in 'react','react-dom','react-router','react-router-dom','pdfjs-dist','scheduler','cookie','set-cookie-parser') {
+    Get-ChildItem "frontend/node_modules/$name/LICENSE*" | ForEach-Object {
+        Copy-Item $_.FullName "$out/notices/$name-$($_.Name)"
+    }
+}
+Copy-Item backend/product "$out/backend" -Recurse -Exclude __pycache__,*.pyc
+Copy-Item frontend/dist "$out/frontend" -Recurse
+& "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe /platform:x64 /win32icon:frontend\public\favicon.ico "/out:$out/RAG-PDF.exe" "/reference:$out/Microsoft.Web.WebView2.Core.dll" "/reference:$out/Microsoft.Web.WebView2.WinForms.dll" desktop\Host.cs
+if ($LASTEXITCODE) { throw 'Host build failed' }
+if ($Smoke) {
+    & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:exe /define:SMOKE /platform:x64 /win32icon:frontend\public\favicon.ico "/out:$out/Smoke.exe" "/reference:$out/Microsoft.Web.WebView2.Core.dll" "/reference:$out/Microsoft.Web.WebView2.WinForms.dll" desktop\Host.cs
+    if ($LASTEXITCODE) { throw 'Smoke build failed' }
+    & "$out/Smoke.exe"
+    if ($LASTEXITCODE) { throw 'Window smoke test failed' }
+} else {
+    Compress-Archive "$out/*" "$out.zip"
+    Get-FileHash "$out.zip" | Format-List
+}
+Write-Output $out

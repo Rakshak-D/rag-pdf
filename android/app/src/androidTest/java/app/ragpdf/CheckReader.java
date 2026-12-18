@@ -1,0 +1,101 @@
+package app.ragpdf;
+
+import android.app.*;
+import android.content.*;
+import android.graphics.*;
+import android.graphics.drawable.BitmapDrawable;
+import android.graphics.pdf.PdfDocument;
+import android.net.Uri;
+import android.os.Bundle;
+import android.view.*;
+import android.widget.*;
+import java.io.*;
+
+public final class CheckReader extends Instrumentation {
+    @Override public void onCreate(Bundle args) { super.onCreate(args); start(); }
+
+    private View find(View v, String prefix) {
+        if (prefix == null && v instanceof ImageView && ((ImageView)v).getDrawable() != null) return v;
+        if (prefix != null && v instanceof Button && ((Button)v).getText().toString().startsWith(prefix)) return v;
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup)v;
+            for (int i=0;i<g.getChildCount();i++) {
+                View hit = find(g.getChildAt(i),prefix);
+                if (hit != null) return hit;
+            }
+        }
+        return null;
+    }
+
+    @Override public void onStart() {
+        Bundle report = new Bundle();
+        try {
+            Context context = getTargetContext();
+            Reader reader = (Reader) startActivitySync(new Intent(context,Reader.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            File file = new File(context.getCacheDir(),"sample.pdf");
+            PdfDocument pdf = new PdfDocument();
+            try (FileOutputStream out = new FileOutputStream(file)) {
+                for (int n=1;n<=2;n++) {
+                    PdfDocument.Page page = pdf.startPage(new PdfDocument.PageInfo.Builder(360,550,n).create());
+                    Paint paint = new Paint();
+                    paint.setTextSize(16);
+                    page.getCanvas().drawText(n==1 ? "Voyager" : "Quartz sensor",50,100,paint);
+                    pdf.finishPage(page);
+                }
+                pdf.writeTo(out);
+            } finally { pdf.close(); }
+            TextView[] progress = new TextView[1];
+            runOnMainSync(() -> progress[0] = new TextView(reader));
+            String id = reader.ingest(Uri.fromFile(file),progress[0]);
+            if (!id.equals(reader.ingest(Uri.fromFile(file),progress[0]))) throw new AssertionError("duplicate");
+            View root = reader.getWindow().getDecorView();
+            runOnMainSync(() -> {
+                reader.open(id,0,"");
+                reader.matches("quartz",false);
+                View source = find(root,"Open p. 2");
+                if (source != null) source.performClick();
+            });
+            Bitmap[] shot = new Bitmap[1];
+            boolean[] marked = {false};
+            for (int i=0;i<50 && !marked[0];i++) {
+                Thread.sleep(100);
+                runOnMainSync(() -> {
+                    ImageView image = (ImageView)find(root,null);
+                    if (image == null || !"PDF page 2".contentEquals(image.getContentDescription())) return;
+                    Bitmap bitmap = ((BitmapDrawable)image.getDrawable()).getBitmap();
+                    for (int y=260;y<306;y++) for (int x=150;x<400;x++) {
+                        int pixel = bitmap.getPixel(x,y);
+                        if (Color.green(pixel) > Color.blue(pixel)+30) marked[0]=true;
+                    }
+                    shot[0]=Bitmap.createBitmap(root.getWidth(),root.getHeight(),Bitmap.Config.ARGB_8888);
+                    root.draw(new Canvas(shot[0]));
+                });
+            }
+            if (!marked[0]) throw new AssertionError("missing highlight on second page");
+            try (FileOutputStream out = context.openFileOutput("reader.png",0)) {
+                shot[0].compress(Bitmap.CompressFormat.PNG,100,out);
+            }
+            float[] scales = new float[3];
+            runOnMainSync(() -> {
+                ImageView image = (ImageView)find(root,null);
+                float[] values = new float[9];
+                for (int i=0;i<3;i++) {
+                    image.getImageMatrix().getValues(values);
+                    scales[i]=values[Matrix.MSCALE_X];
+                    if (i<2) image.performClick();
+                }
+            });
+            if (scales[1] <= scales[0] || Math.abs(scales[2]-scales[0]) > 0.001f)
+                throw new AssertionError("zoom did not reset");
+            SharedPreferences prefs = context.getSharedPreferences("test",0);
+            Answers.save(prefs,"test","fixture-only");
+            if (prefs.getAll().toString().contains("fixture-only")) throw new AssertionError("plaintext");
+            prefs.edit().clear().apply();
+            report.putString("stream","PASS import, deduplication, FTS, highlight geometry, zoom, key storage");
+            finish(Activity.RESULT_OK,report);
+        } catch (Throwable t) {
+            report.putString("stream","FAIL " + t);
+            finish(Activity.RESULT_CANCELED,report);
+        }
+    }
+}

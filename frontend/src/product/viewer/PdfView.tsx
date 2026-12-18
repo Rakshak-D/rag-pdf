@@ -525,18 +525,22 @@ export const PdfView = forwardRef<PdfViewHandle, PdfViewProps>(function PdfView(
   const pageElement = (page: number) => scroller.current?.querySelector<HTMLElement>(`[data-page="${page}"]`) ?? null;
 
   /** Scroll a target into place at the current scale. */
+  const scrollRequest = useRef(0);
   const apply = useCallback(async (target: Target, behavior: ScrollBehavior) => {
     const root = scroller.current;
+    const request = ++scrollRequest.current;
     const element = pageElement(target.page);
     if (!root || !element || state.kind !== "ready") return;
     let top = element.offsetTop - 12;
     // With the whole page in view, a citation is shown as the page itself, nothing cut off.
     if (target.rect && target.rect.length >= 4 && !(fitMode === "page" && target.align === "third" && element.offsetHeight <= root.clientHeight)) {
       const pdfPage = await state.pdf.getPage(target.page);
+      if (request !== scrollRequest.current || pinned.current !== target || scroller.current !== root) return;
       const box = toViewportRect(pdfPage.getViewport({ scale }), target.rect);
       top = element.offsetTop + box.top - (target.align === "third" ? root.clientHeight / 3 : Math.min(20, readingLine(root.clientHeight) / 2));
     }
-    root.scrollTo({ top: Math.max(0, top), behavior });
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    root.scrollTo({ top: Math.max(0, top), behavior: reduce ? "instant" : behavior });
   }, [state, scale, fitMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Reported through a ref, so scrolling never re-binds listeners.
@@ -578,9 +582,16 @@ export const PdfView = forwardRef<PdfViewHandle, PdfViewProps>(function PdfView(
     pinned.current = target;
     announce(target.page, target.key || null);
     // Gliding across many pages would draw every one of them on the way.
-    const far = Math.abs(target.page - (place.current?.page ?? target.page)) > 2;
+    // Outline navigation updates the page field immediately. Bring the sheet into
+    // view synchronously even when its precise PDF coordinates are still loading.
+    const distance = Math.abs(target.page - (place.current?.page ?? initialPage));
+    const far = distance > 2 || (target.align === "top" && distance > 0);
+    if (far && target.rect) {
+      const element = pageElement(target.page);
+      if (element) scroller.current?.scrollTo({ top: Math.max(0, element.offsetTop - 12), behavior: "instant" });
+    }
     void apply(target, far ? "auto" : behavior);
-  }, [apply]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [apply, initialPage]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useImperativeHandle(ref, () => ({
     scrollToPage: (page: number, behavior: ScrollBehavior = "auto") => go({ key: "", page, align: "top" }, behavior),

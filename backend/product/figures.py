@@ -500,14 +500,15 @@ class FigureIndex:
         if visual is not None:
             picture = self._picture_scores(question, candidates, visual)
         subject = question if picture else " ".join(_INTENT_WORDS.sub(" ", question).split()) or question
-        _, query_prefix = embedding_prefixes(embedder)
-        digest = self._backend.embedding_digest(embedder)
-        query = checked_vectors(self._backend, embedder, digest, [query_prefix + subject], keep_alive="5m")[0]
         captions: dict[tuple[str, str], np.ndarray] = {}
-        for document_id in {item["document_id"] for item in candidates}:
-            rows = [item for item in candidates if item["document_id"] == document_id]
-            for key, vector in self.caption_vectors(document_id, rows, embedder, digest, len(query)).items():
-                captions[(document_id, key)] = vector
+        if embedder:
+            _, query_prefix = embedding_prefixes(embedder)
+            digest = self._backend.embedding_digest(embedder)
+            query = checked_vectors(self._backend, embedder, digest, [query_prefix + subject], keep_alive="5m")[0]
+            for document_id in {item["document_id"] for item in candidates}:
+                rows = [item for item in candidates if item["document_id"] == document_id]
+                for key, vector in self.caption_vectors(document_id, rows, embedder, digest, len(query)).items():
+                    captions[(document_id, key)] = vector
         near: dict[tuple[str, int], int] = {}
         for position, hit in enumerate(hits):
             near.setdefault((hit.document_id, hit.page), position)

@@ -139,7 +139,7 @@ export function TableDraft() {
   const ready = documents.filter((doc) => documentState(doc).tone === "ready");
   const byId = new Map(documents.map((doc) => [doc.id, doc]));
   const columns = chosen.map((id) => byId.get(id)).filter((doc): doc is LibraryDocument => doc !== undefined);
-  const canRun = Boolean(status?.ollama.reachable && status.chat_model.name);
+  const canRun = Boolean(status?.chat_model.name);
   const toggle = (id: string) => setChosen((current) => current.includes(id) ? current.filter((value) => value !== id)
     : current.length >= MAX_DOCUMENTS ? current : [...current, id]);
 
@@ -318,7 +318,7 @@ export function ComparisonScreen() {
   const cells = useMemo(() => new Map((table?.cells ?? []).map((cell) => [`${cell.document_id}|${cell.field}`, cell])), [table]);
   const total = table ? table.fields.length * table.documents.length : 0;
   const missing = table ? total - table.cells.filter((cell) => cell.status !== "failed").length : 0;
-  const canRun = Boolean(status?.ollama.reachable && status.chat_model.name);
+  const canRun = Boolean(status?.chat_model.name);
 
   const run = useCallback(async (options: { refresh?: boolean; cell?: { document_id: string; field: string }; thorough?: boolean;
     replace_edited?: boolean } = {}) => {

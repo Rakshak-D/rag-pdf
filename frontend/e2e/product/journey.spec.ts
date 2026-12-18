@@ -55,6 +55,13 @@ test("fresh library: upload, ask with citations, inspect the original page", asy
   await expect(panel.locator(".pdf-page__highlight").first()).toBeVisible({ timeout: 20_000 });
   await expect(panel.locator(".textLayer span").first()).toBeAttached();
 
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await panel.getByRole("button", { name: "Copy with reference" }).click();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toContain((await panel.locator("blockquote").innerText()).trim());
+  expect(copied).toMatch(/Orbit Field Notes, p\. \d+$/);
+  await page.context().clearPermissions();
+
   // The conversation is named by the model after its first answer, in the sidebar and the header.
   await expect(page.locator(".conversation-row--active")).toContainText("Much Power Measured", { timeout: 15_000 });
   await expect(page.locator(".chat-head__title")).toContainText("Much Power Measured");

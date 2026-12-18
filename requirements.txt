@@ -1,6 +1,6 @@
 # RAG-PDF application runtime (Python 3.10-3.13). Install with:
 #   python -m pip install -r requirements.txt
-# Models run in Ollama (https://ollama.com); no PyTorch or CUDA packages are needed.
+# Local Ollama and cloud text generation are optional. No PyTorch or CUDA packages are needed.
 # The product CI workflow audits these pins with pip-audit.
 starlette==1.7.0
 uvicorn==0.54.0

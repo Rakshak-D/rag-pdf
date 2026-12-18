@@ -1,6 +1,6 @@
 # RAG-PDF
 
-Ask a question across your PDFs and follow the answer back to the highlighted passage on the original page. RAG-PDF combines local text and figure retrieval with Ollama. Your Python engine owns the library, search indexes and conversations.
+Ask a question across your PDFs and follow the answer back to the highlighted passage on the original page. RAG-PDF combines local retrieval with optional Ollama or cloud generation. Your Python engine owns the library, search indexes and conversations.
 
 [Local setup](#quick-start) · [Open hosted interface](https://rag-pdf-rakshak.vercel.app/) · [Pairing and security](docs/operations/hosted.md) · [Try the sample](examples/demo/README.md)
 
@@ -12,7 +12,11 @@ Ask a question across your PDFs and follow the answer back to the highlighted pa
 
 ## Quick start
 
-You need Python 3.10–3.13 and Node.js 22.13+ or 24. Install [Ollama](https://ollama.com) for indexing and chat. The Library and saved material remain available without a running model. The core Python install does not require PyTorch or CUDA.
+You need Python 3.10–3.13 and Node.js 22.13+ or 24. Install [Ollama](https://ollama.com) for local models, or enable **Keyword search only** in Settings for indexing without a model. The Library and saved material remain available without a running model. The core Python install does not require PyTorch or CUDA.
+
+For cloud chat, choose **Settings → Answer provider**, enter a key and a chat model ID, then **Save provider**. Enable keyword search if you have no local embedding model. Questions, chat history and relevant excerpts may go to the chosen provider and incur charges. Listing models does not test generation. The hosted pairing mode remains local-model only.
+
+[Builds, API, security and qualification](docs/operations/qualification.md) covers the experimental Windows and Android builds, protected credentials, recovery and remaining release gates.
 
 **Windows (PowerShell)**
 
@@ -30,7 +34,7 @@ python3 -m venv rag-env
 ./rag-env/bin/python scripts/start_local_app.py
 ```
 
-The launcher builds the web interface and opens <http://127.0.0.1:5173> once the server is listening. Use `--no-browser` to keep it in the terminal or `--port 5180` if the default port is occupied. Stop it with Ctrl+C or, on Windows, Ctrl+Break. A graceful stop saves partial answers and leaves Ollama running independently. Any virtual environment name works when you invoke its interpreter explicitly. Platform coverage varies by test suite. The recent interactive qualification used Windows, and product CI targets Linux.
+The launcher builds the web interface and opens <http://127.0.0.1:5173> once the server is listening. Use `--no-browser` to keep it in the terminal or `--port 5180` if the default port is occupied. Stop it with Ctrl+C or, on Windows, Ctrl+Break. A graceful stop saves partial answers. It leaves externally started Ollama running. Any virtual environment name works when you invoke its interpreter explicitly. Platform coverage varies by test suite. The recent interactive qualification used Windows, and product CI targets Linux.
 
 Start Ollama and choose installed models in Settings. For the demonstration setup, use **Automatic** search with **Nomic Embed Text** for passages and **EmbeddingGemma 2** (`embeddinggemma-2:740m`) installed for pictures. **Text only** is a lower-resource fallback. To switch back, select **Use Automatic** in Settings under Search. Gemma 4 E2B was used for document chat and LFM3-VL was tested for visual questions. Model capability and grounding vary with the installed Ollama runtime. The project does not download weights during installation.
 
@@ -63,6 +67,8 @@ flowchart LR
     SQLite --> Search[Keyword and compatible vector retrieval]
     Search --> Evidence[Evidence with document, page and region]
     Evidence --> Ollama[Local Ollama generation]
+    Evidence --> Cloud[Optional cloud text generation]
+    Cloud --> Reader
     Evidence --> Reader[Original PDF and related figures]
     Ollama --> Reader
     API -. optional research APIs .-> Research[BGE and OpenCLIP with Chroma]
