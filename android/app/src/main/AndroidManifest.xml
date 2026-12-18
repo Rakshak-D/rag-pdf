@@ -2,10 +2,16 @@
     <uses-permission android:name="android.permission.INTERNET"/>
     <application android:theme="@android:style/Theme.Material.Light.NoActionBar" android:label="RAG-PDF"
         android:icon="@drawable/mark" android:allowBackup="false" android:dataExtractionRules="@xml/backup" android:usesCleartextTraffic="false">
+        <service android:name=".PdfWorker" android:isolatedProcess="true" android:process=":pdf" android:exported="false"/>
         <activity android:name=".Reader" android:exported="true" android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN"/>
                 <category android:name="android.intent.category.LAUNCHER"/>
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND"/>
+                <category android:name="android.intent.category.DEFAULT"/>
+                <data android:mimeType="application/pdf"/>
             </intent-filter>
         </activity>
     </application>

@@ -73,6 +73,17 @@ final class PageImage extends ImageView {
         fit();
     }
 
+    /** Only visible pixels are shared. Return a normalized region for replay at any density. */
+    RectF visiblePage() {
+        Matrix inverse = new Matrix();
+        if (getDrawable()==null || !transform.invert(inverse)) return null;
+        RectF r = new RectF(0,0,getWidth(),getHeight());
+        inverse.mapRect(r);
+        int w=getDrawable().getIntrinsicWidth(), h=getDrawable().getIntrinsicHeight();
+        if (!r.intersect(0,0,w,h)) return null;
+        return new RectF(r.left/w,r.top/h,r.right/w,r.bottom/h);
+    }
+
     private void fit() {
         if (getDrawable() == null || getWidth()==0 || getHeight()==0) return;
         zoom = 1;

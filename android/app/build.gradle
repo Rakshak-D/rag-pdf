@@ -7,8 +7,10 @@ android {
         minSdk = 35
         targetSdk = 37
         testInstrumentationRunner 'app.ragpdf.CheckReader'
-        versionCode = 1
-        versionName = '1.0.0'
+        ndk { abiFilters "arm64-v8a", "x86_64" }
+        versionCode = 2
+        versionName = '1.0.1'
     }
     buildTypes { debug { applicationIdSuffix '.debug' } }
 }
+dependencies { implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.23.2' }

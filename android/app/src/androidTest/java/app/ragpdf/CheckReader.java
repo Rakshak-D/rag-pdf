@@ -39,15 +39,23 @@ public final class CheckReader extends Instrumentation {
                     PdfDocument.Page page = pdf.startPage(new PdfDocument.PageInfo.Builder(360,550,n).create());
                     Paint paint = new Paint();
                     paint.setTextSize(16);
-                    page.getCanvas().drawText(n==1 ? "Voyager" : "Quartz sensor",50,100,paint);
+                    page.getCanvas().drawText(n==1 ? "Voyager "+System.nanoTime() : "Quartz sensor",50,100,paint);
                     pdf.finishPage(page);
                 }
                 pdf.writeTo(out);
             } finally { pdf.close(); }
             TextView[] progress = new TextView[1];
             runOnMainSync(() -> progress[0] = new TextView(reader));
+            long start=System.nanoTime();
             String id = reader.ingest(Uri.fromFile(file),progress[0]);
+            long indexed=System.nanoTime();
             if (!id.equals(reader.ingest(Uri.fromFile(file),progress[0]))) throw new AssertionError("duplicate");
+            File bad=new File(context.getCacheDir(),"broken.pdf");
+            try (FileOutputStream out = new FileOutputStream(bad)) { out.write(1); }
+            try {
+                reader.ingest(Uri.fromFile(bad),progress[0]);
+                throw new AssertionError("accepted corrupt input");
+            } catch (IOException expected) { }
             View root = reader.getWindow().getDecorView();
             runOnMainSync(() -> {
                 reader.open(id,0,"");
@@ -82,6 +90,8 @@ public final class CheckReader extends Instrumentation {
                 for (int i=0;i<3;i++) {
                     image.getImageMatrix().getValues(values);
                     scales[i]=values[Matrix.MSCALE_X];
+                    RectF crop=((PageImage)image).visiblePage();
+                    if (crop==null || (i==1 && crop.width()>=1 && crop.height()>=1)) throw new AssertionError("crop");
                     if (i<2) image.performClick();
                 }
             });
@@ -90,8 +100,31 @@ public final class CheckReader extends Instrumentation {
             SharedPreferences prefs = context.getSharedPreferences("test",0);
             Answers.save(prefs,"test","fixture-only");
             if (prefs.getAll().toString().contains("fixture-only")) throw new AssertionError("plaintext");
+            if (!"fixture-only".equals(Answers.secret(prefs))) throw new AssertionError("decrypt");
             prefs.edit().clear().apply();
-            report.putString("stream","PASS import, deduplication, FTS, highlight geometry, zoom, key storage");
+            String semantic="not installed";
+            if (new File(context.getFilesDir(),"mini.onnx").isFile()) {
+                long begin=System.nanoTime();
+                try (android.database.sqlite.SQLiteDatabase db=context.openOrCreateDatabase("library.db",0,null);
+                     Vectors vectors=new Vectors(context.getFilesDir(),null,false)) {
+                    vectors.build(db,id,()->false,n->{});
+                    long built=System.nanoTime();
+                    try {
+                        vectors.build(db,id,()->true,n->{});
+                        throw new AssertionError("cancellation");
+                    } catch (InterruptedException expected) { }
+                    java.util.List<Long> ids = vectors.rank(db,id,"crystal detector",java.util.List.of());
+                    long queried=System.nanoTime();
+                    try (android.database.Cursor c=db.rawQuery("SELECT page FROM passages WHERE book=? AND rowid=?",
+                            new String[]{id,ids.get(0).toString()})) {
+                        if (!c.moveToFirst() || c.getInt(0)!=1) throw new AssertionError("semantic miss");
+                    }
+                    if (!vectors.rank(db,id,"quartz",java.util.List.of(ids.get(0))).get(0).equals(ids.get(0)))
+                        throw new AssertionError("hybrid miss");
+                    semantic="load+build "+(built-begin)/1000000+" ms, cancel+rank "+(queried-built)/1000000+" ms";
+                }
+            }
+            report.putString("stream","PASS import, deduplication, FTS, highlight geometry, zoom, key storage, corrupt PDF. Import "+(indexed-start)/1000000+" ms. MiniLM "+semantic);
             finish(Activity.RESULT_OK,report);
         } catch (Throwable t) {
             report.putString("stream","FAIL " + t);

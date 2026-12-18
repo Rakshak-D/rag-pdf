@@ -5,8 +5,6 @@ import android.content.*;
 import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.graphics.*;
-import android.graphics.pdf.PdfRenderer;
-import android.graphics.pdf.content.PdfPageTextContent;
 import android.net.Uri;
 import android.os.*;
 import android.provider.OpenableColumns;
@@ -25,7 +23,10 @@ public final class Reader extends Activity {
     private LinearLayout root;
     private String doc;
     private int page;
-    private int revision;
+    private String highlightBoxes="";
+    private volatile int revision;
+    private SharedPreferences embedding;
+    private SharedPreferences vision;
     private final int ink = 0xff18181b;
     private final int highlight = 0xffd9f04a;
 
@@ -81,10 +82,13 @@ public final class Reader extends Activity {
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("reader", MODE_PRIVATE);
-        db = openOrCreateDatabase("library.db",MODE_PRIVATE,null);
+        db = openOrCreateDatabase("library.db",MODE_PRIVATE | MODE_ENABLE_WRITE_AHEAD_LOGGING,null);
         db.execSQL("CREATE TABLE IF NOT EXISTS books(id TEXT PRIMARY KEY,title TEXT,pages INTEGER)");
         db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS passages USING fts4(book,page,body,boxes,notindexed=book,notindexed=page,notindexed=boxes,tokenize=unicode61)");
         db.execSQL("CREATE TABLE IF NOT EXISTS answers(book TEXT,question TEXT,answer TEXT,page INTEGER,boxes TEXT)");
+        Vectors.schema(db);
+        vision = getSharedPreferences("vision",MODE_PRIVATE);
+        embedding = getSharedPreferences("embedding",MODE_PRIVATE);
         root = column();
         root.setBackgroundColor(Color.WHITE);
         root.setOnApplyWindowInsetsListener((v,insets) -> {
@@ -96,13 +100,26 @@ public final class Reader extends Activity {
         getOnBackInvokedDispatcher().registerOnBackInvokedCallback(0, () -> {
             if (doc == null) finish(); else library();
         });
-        if (state != null && state.getString("id") != null) open(state.getString("id"),state.getInt("page"),"");
+        if (state != null && state.getString("id") != null) open(state.getString("id"),state.getInt("page"),state.getString("boxes",""));
         else library();
+        Intent incoming = getIntent();
+        if (state!=null && doc==null) worker.execute(()->runOnUiThread(()->{
+            if (!isDestroyed() && doc==null) library();
+        }));
+        if (state == null && Intent.ACTION_SEND.equals(incoming.getAction()) &&
+                "application/pdf".equals(incoming.getType())) {
+            Uri uri = incoming.getParcelableExtra(Intent.EXTRA_STREAM,Uri.class);
+            if (uri != null && "content".equals(uri.getScheme())) {
+                new AlertDialog.Builder(this).setMessage("Import this PDF into your library?")
+                    .setPositiveButton("Import",(d,w) -> importPdf(uri)).setNegativeButton("Cancel",null).show();
+            }
+        }
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
         out.putString("id",doc);
         out.putInt("page",page);
+        out.putString("boxes",highlightBoxes);
         super.onSaveInstanceState(out);
     }
 
@@ -121,7 +138,7 @@ public final class Reader extends Activity {
         action(controls,"Import PDF", () -> startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
             .addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf"),1))
             .setBackgroundTintList(android.content.res.ColorStateList.valueOf(highlight));
-        action(controls,"OpenAI key",this::settings);
+        action(controls,"Models",this::settings);
         LinearLayout items = list();
         try (Cursor c = db.rawQuery("SELECT id,title,pages FROM books ORDER BY rowid DESC",null)) {
             while (c.moveToNext()) {
@@ -134,34 +151,146 @@ public final class Reader extends Activity {
     }
 
     private void settings() {
+        new AlertDialog.Builder(this).setTitle("Models")
+            .setItems(new String[]{"Answers · "+(prefs.contains("key")?Answers.provider(prefs):"Off"),
+                                   "Cloud embeddings · "+(embedding.contains("key")?Answers.provider(embedding):"Off"),
+                                   "Images · "+(vision.contains("key")?Answers.provider(vision):"Off")},
+                (d,i)->configure(i)).show();
+    }
+
+    private void configure(int mode) {
+        boolean search=mode==1, picture=mode==2;
+        SharedPreferences slot = search ? embedding : picture ? vision : prefs;
         LinearLayout form = column();
         form.setPadding(dp(20),0,dp(20),0);
-        EditText model = new EditText(this);
-        model.setHint("Chat model ID");
-        model.setText(prefs.getString("model",""));
-        form.addView(model);
+        Spinner provider = new Spinner(this);
+        List<String> names = new ArrayList<>(Arrays.asList("Gemini","OpenAI"));
+        if (!search) names.add("Groq");
+        provider.setAdapter(new ArrayAdapter<>(this,android.R.layout.simple_spinner_dropdown_item,names));
+        String current = slot.contains("key") ? Answers.provider(slot) : names.get(0);
+        provider.setSelection(names.indexOf(current));
+        form.addView(provider);
         EditText key = new EditText(this);
         key.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_PASSWORD);
         key.setHint("API key");
         key.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
         form.addView(key);
-        label(form,"Ask sends your question and one matching passage to OpenAI. Provider charges may apply.",15);
-        new AlertDialog.Builder(this).setTitle("OpenAI").setView(form).setNegativeButton("Cancel",null)
-            .setNeutralButton("Remove",(d,w) -> prefs.edit().remove("key").remove("iv").remove("model").apply())
-            .setPositiveButton("Save",(d,w) -> {
-                String m = model.getText().toString().trim(), k = key.getText().toString().trim();
-                if (!m.matches("[A-Za-z0-9._:-]{1,160}") || !k.matches("[!-~]{1,4096}") || m.equals(k)) {
+        EditText model = new EditText(this);
+        model.setHint(search ? "Embedding model ID" : picture ? "Vision model ID" : "Chat model ID");
+        model.setSingleLine();
+        model.setText(slot.getString("model",""));
+        form.addView(model);
+        provider.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener() {
+            String last=current;
+            public void onNothingSelected(AdapterView<?> parent) {}
+            public void onItemSelected(AdapterView<?> parent,View v,int position,long id) {
+                String next=names.get(position);
+                if (!last.equals(next)) {
+                    key.setText("");
+                    model.setText(next.equals(current) ? slot.getString("model","") : "");
+                    last=next;
+                }
+            }
+        });
+        action(form,"List models",() -> {
+            String choice=provider.getSelectedItem().toString();
+            String entered=key.getText().toString().trim();
+            if (!entered.matches("[!-~]{1,4096}") && !(entered.isEmpty() && choice.equals(current) && slot.contains("key"))) {
+                notice("Enter an API key."); return;
+            }
+            worker.execute(() -> {
+                try {
+                    String secret=entered.isEmpty()?Answers.secret(slot):entered;
+                    org.json.JSONArray rows=Answers.request(choice,secret,"models",null).getJSONArray("data");
+                    List<String> list=new ArrayList<>();
+                    for (int i=0;i<rows.length();i++) {
+                        String id=rows.getJSONObject(i).getString("id").replaceFirst("^models/","");
+                        if (id.matches("[A-Za-z0-9._:/-]{1,120}") && !id.equals(secret)) list.add(id);
+                    }
+                    Collections.sort(list);
+                    runOnUiThread(() -> {
+                        if (!model.isAttachedToWindow() || !choice.equals(provider.getSelectedItem())) return;
+                        new AlertDialog.Builder(this).setTitle(search?"Choose an embedding model":"Choose a chat model")
+                            .setItems(list.toArray(new String[0]),(d,i)->model.setText(list.get(i))).show();
+                    });
+                } catch (Exception e) {
+                    runOnUiThread(() -> notice(e instanceof Answers.Failure?e.getMessage():"Cannot list models. Enter an ID manually."));
+                }
+            });
+        });
+        label(form,search ? "Indexing sends text from the chosen PDF. Hybrid search sends queries. Provider charges may apply." :
+            picture ? "Only the image you preview and your question are sent. Provider charges may apply." :
+            "Ask sends one chosen passage and your question. Provider charges may apply.",15);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(form);
+        AlertDialog dialog = new AlertDialog.Builder(this).setTitle(search?"Cloud embeddings":picture?"Images":"Answers").setView(scroll)
+            .setNegativeButton("Cancel",null)
+            .setNeutralButton("Remove",(d,w) -> slot.edit().remove("key").remove("iv").remove("model").remove("provider").apply())
+            .setPositiveButton("Save",null).create();
+        dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v -> {
+            String m=model.getText().toString().trim(), k=key.getText().toString().trim();
+            String choice=provider.getSelectedItem().toString();
+            try {
+                if (k.isEmpty() && choice.equals(current) && slot.contains("key")) k=Answers.secret(slot);
+                if (!m.matches("[A-Za-z0-9._:/-]{1,120}") || !k.matches("[!-~]{1,4096}") || m.equals(k)) {
                     notice("Enter a model ID and API key."); return;
                 }
-                try { Answers.save(prefs,m,k); } catch (Exception e) { notice("Could not protect the key."); }
+                Answers.save(slot,choice,m,k);
+                dialog.dismiss();
+            } catch (Exception e) { notice("Could not protect the key."); }
+        });
+    }
+
+    private void index(String id) {
+        String cloud=embedding.contains("key")?Answers.provider(embedding)+" · "+embedding.getString("model",""):"Configure cloud embeddings";
+        new AlertDialog.Builder(this).setTitle("Search this PDF")
+            .setItems(new String[]{"MiniLM · on device",cloud,"Use keywords only"},(d,i) -> {
+                if (i==2) {
+                    db.execSQL("DELETE FROM spaces WHERE book=?",new Object[]{id});
+                    db.execSQL("DELETE FROM vectors WHERE book=?",new Object[]{id});
+                    notice("Keyword search enabled.");
+                    return;
+                }
+                if (i==1 && !embedding.contains("key")) { configure(1); return; }
+                int n;
+                try (Cursor c=db.rawQuery("SELECT count(*) FROM passages WHERE book=?",new String[]{id})) {
+                    c.moveToFirst(); n=c.getInt(0);
+                }
+                if (n==0 || n>5000) { notice("Use a PDF with 1 to 5,000 text passages."); return; }
+                new AlertDialog.Builder(this).setMessage(i==1 ?
+                    "Send "+n+" passages to "+cloud+" in "+((n+7)/8)+" requests? Hybrid search also sends queries. Charges may apply." :
+                    "Index on this device? Downloads 23 MB from Hugging Face on first use.")
+                    .setPositiveButton("Index",(dialog,w)->build(id,i==1)).setNegativeButton("Cancel",null).show();
             }).show();
+    }
+
+    private void build(String id,boolean cloud) {
+        int ticket=++revision;
+        root.removeAllViews();
+        TextView info=label(root,"Preparing search…",18);
+        action(root,"Cancel",()->open(id,page,""));
+        worker.execute(() -> {
+            String outcome="Hybrid search is ready.";
+            try (Vectors vectors=new Vectors(getFilesDir(),cloud?embedding:null,true)) {
+                vectors.build(db,id,()->ticket!=revision,n->runOnUiThread(()->info.setText(getString(R.string.passage_count,n))));
+            } catch (Exception | LinkageError e) {
+                outcome=e instanceof Answers.Failure?e.getMessage():"Indexing failed. Check storage, network and model.";
+            }
+            String message=outcome;
+            runOnUiThread(()->{ if (ticket==revision) { open(id,page,""); notice(message); } });
+        });
     }
 
     @Override protected void onActivityResult(int code,int result,Intent data) {
         super.onActivityResult(code,result,data);
         if (code != 1 || result != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
-        if (!"content".equals(uri.getScheme())) return;
+        if ("content".equals(uri.getScheme())) importPdf(uri);
+    }
+
+    private void importPdf(Uri uri) {
         root.removeAllViews();
         TextView progress = label(root,"Reading PDF…",18);
         worker.execute(() -> {
@@ -174,10 +303,6 @@ public final class Reader extends Activity {
                 });
             }
         });
-    }
-
-    private PdfRenderer pdf(String id) throws IOException {
-        return new PdfRenderer(ParcelFileDescriptor.open(new File(getFilesDir(), id+".pdf"),ParcelFileDescriptor.MODE_READ_ONLY));
     }
 
     String ingest(Uri uri,TextView progress) throws Exception {
@@ -199,35 +324,38 @@ public final class Reader extends Activity {
                 out.getFD().sync();
             }
             String id = new java.math.BigInteger(1,hash.digest()).toString(16);
-            try (Cursor c = db.rawQuery("SELECT id FROM books WHERE id=?",new String[]{id})) {
-                if (c.moveToFirst()) return id;
-            }
             File dest = new File(getFilesDir(),id+".pdf");
-            if (!tmp.renameTo(dest)) throw new IOException();
+            try (Cursor c = db.rawQuery("SELECT id FROM books WHERE id=?",new String[]{id})) {
+                if (c.moveToFirst()) {
+                    if (!dest.isFile() && !tmp.renameTo(dest)) throw new IOException();
+                    return id;
+                }
+            }
             boolean complete = false;
-            try (PdfRenderer renderer = pdf(id)) {
-                int count = renderer.getPageCount();
-                if (count < 1 || count > 500) throw new IOException();
+            String safeTitle = title.substring(0,Math.min(240,title.length()));
+            try {
                 db.beginTransaction();
                 try {
-                    for (int i=0;i<count;i++) {
-                        String stage = "Indexing page "+(i+1)+" of "+count;
-                        runOnUiThread(() -> progress.setText(stage));
-                        try (PdfRenderer.Page p = renderer.openPage(i)) {
-                            for (PdfPageTextContent block : p.getTextContents()) {
-                                String text = block.getText().trim();
-                                if (text.isEmpty()) continue;
-                                StringBuilder boxes = new StringBuilder();
-                                for (RectF r : block.getBounds()) boxes.append(r.left+" "+r.top+" "+r.right+" "+r.bottom+";");
-                                db.execSQL("INSERT INTO passages VALUES(?,?,?,?)",new Object[]{id,i,text,boxes.toString()});
+                    PdfWorker.read(getApplicationContext(),tmp,-1,"",(in,count) -> {
+                        int length=0, blocks=0;
+                        for (int i=0;i<count;i++) {
+                            String stage = "Indexing page "+(i+1)+" of "+count;
+                            runOnUiThread(() -> progress.setText(stage));
+                            while (in.readBoolean()) {
+                                String text = in.readUTF(), boxes = in.readUTF();
+                                length += text.length()+boxes.length();
+                                if (length>24000000 || ++blocks>50000 || text.length()>3000 || boxes.length()>12000)
+                                    throw new IOException();
+                                db.execSQL("INSERT INTO passages VALUES(?,?,?,?)",new Object[]{id,i,text,boxes});
                             }
                         }
-                    }
-                    db.execSQL("INSERT INTO books VALUES(?,?,?)",new Object[]{id,title,count});
+                        db.execSQL("INSERT INTO books VALUES(?,?,?)",new Object[]{id,safeTitle,count});
+                    });
+                    if (!tmp.renameTo(dest)) throw new IOException();
                     db.setTransactionSuccessful();
                 } finally { db.endTransaction(); }
                 complete = true;
-            } finally { if (!complete) dest.delete(); }
+            } finally { if (!complete && !tmp.exists()) dest.delete(); }
             return id;
         } finally { tmp.delete(); }
     }
@@ -236,50 +364,88 @@ public final class Reader extends Activity {
         int ticket = ++revision;
         doc = id;
         page = index;
+        highlightBoxes=boxes;
         prefs.edit().putInt(id,index).apply();
         root.removeAllViews();
         LinearLayout bar = row();
         action(bar,"Library",this::library);
         action(bar,"Find",() -> prompt(false));
-        action(bar,"Ask",() -> prompt(true));
-        action(bar,"History",this::history);
         PageImage image = new PageImage(this);
+        action(bar,"Ask",() -> new AlertDialog.Builder(this).setTitle("Ask about")
+            .setItems(new String[]{"A passage","Visible page area"},(d,i)->{
+                if (i==0) prompt(true);
+                else if (!vision.contains("key")) configure(2);
+                else preview(image,id,index);
+            }).show());
+        action(bar,"History",this::history);
         image.setContentDescription("PDF page "+(index+1));
         image.setTooltipText("Double-tap or pinch to zoom");
         root.addView(image,new LinearLayout.LayoutParams(-1,0,1));
         LinearLayout nav = row();
         action(nav,"Previous",() -> open(id,index-1,"")).setEnabled(index>0);
         TextView number = label(nav,""+(index+1),16);
+        action(nav,"Index",()->index(id));
         Button next = action(nav,"Next",() -> open(id,index+1,""));
         next.setEnabled(false);
         worker.execute(() -> {
-            try (PdfRenderer renderer = pdf(id); PdfRenderer.Page p = renderer.openPage(index)) {
-                int count = renderer.getPageCount();
-                float scale = Math.min(3f,2048f/Math.max(p.getWidth(),p.getHeight()));
-                int width = Math.max(1,Math.round(p.getWidth()*scale));
-                int height = Math.max(1,Math.round(p.getHeight()*scale));
-                Bitmap bitmap = Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
-                bitmap.eraseColor(Color.WHITE);
-                p.render(bitmap,null,null,PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
-                Canvas canvas = new Canvas(bitmap);
-                Paint paint = new Paint();
-                paint.setColor(0x80d9f04a);
-                canvas.scale(scale,scale);
-                if (boxes.startsWith("match:")) {
-                    for (android.graphics.pdf.models.PageMatchBounds match : p.searchText(boxes.substring(6)))
-                        for (RectF r : match.getBounds()) canvas.drawRect(r,paint);
-                } else if (!boxes.isEmpty()) for (String box: boxes.split(";")) {
-                    String[] n = box.split(" ");
-                    canvas.drawRect(Float.parseFloat(n[0]),Float.parseFloat(n[1]),Float.parseFloat(n[2]),Float.parseFloat(n[3]),paint);
-                }
-                runOnUiThread(() -> {
-                    if (ticket != revision) return;
-                    image.setImageBitmap(bitmap);
-                    number.setText(getString(R.string.page_position,index+1,count));
-                    next.setEnabled(index+1<count);
+            try {
+                PdfWorker.read(getApplicationContext(),new File(getFilesDir(),id+".pdf"),index,boxes,(in,count) -> {
+                    Bitmap bitmap = PdfWorker.bitmap(in);
+                    runOnUiThread(() -> {
+                        if (ticket != revision) return;
+                        image.setImageBitmap(bitmap);
+                        number.setText(getString(R.string.page_position,index+1,count));
+                        next.setEnabled(index+1<count);
+                    });
                 });
             } catch (Exception e) { runOnUiThread(() -> notice("Cannot read this page.")); }
         });
+    }
+
+    private void preview(PageImage image,String id,int index) {
+        RectF r=image.visiblePage();
+        if (r==null) { notice("Wait for the page to open."); return; }
+        Bitmap pageBitmap=((android.graphics.drawable.BitmapDrawable)image.getDrawable()).getBitmap();
+        int w=pageBitmap.getWidth(), h=pageBitmap.getHeight();
+        int x=Math.round(r.left*w), y=Math.round(r.top*h);
+        Bitmap crop=Bitmap.createBitmap(pageBitmap,x,y,Math.round(r.right*w)-x,Math.round(r.bottom*h)-y);
+        float factor=Math.min(1,1024f/Math.max(crop.getWidth(),crop.getHeight()));
+        Bitmap preview=Bitmap.createScaledBitmap(crop,Math.max(1,Math.round(crop.getWidth()*factor)),
+            Math.max(1,Math.round(crop.getHeight()*factor)),true);
+        String boxes="view:"+r.left+" "+r.top+" "+r.right+" "+r.bottom;
+        LinearLayout form=column();
+        ImageView sample=new ImageView(this);
+        sample.setImageBitmap(preview);
+        sample.setContentDescription("Selected area of page "+(index+1));
+        form.addView(sample,new LinearLayout.LayoutParams(-1,dp(180)));
+        EditText query=new EditText(this);
+        query.setHint("Question about this image");
+        form.addView(query);
+        label(form,"Send this area and question to "+Answers.provider(vision)+"? Charges may apply. Pinch to crop in the reader.",15);
+        ScrollView scroll=new ScrollView(this);
+        scroll.addView(form);
+        new AlertDialog.Builder(this).setTitle("Page "+(index+1)).setView(scroll)
+            .setNegativeButton("Cancel",null).setPositiveButton("Send image",(d,i)->{
+                String question=query.getText().toString().trim();
+                if (question.isEmpty() || question.length()>500) { notice("Enter a question up to 500 characters."); return; }
+                int ticket=++revision;
+                root.removeAllViews();
+                label(root,"Waiting for "+Answers.provider(vision)+"…",18);
+                worker.execute(()->{
+                    try {
+                        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+                        if (!preview.compress(Bitmap.CompressFormat.PNG,100,bytes)) throw new IOException();
+                        String answer=Answers.send(vision,question,"",bytes.toByteArray());
+                        db.execSQL("INSERT INTO answers VALUES(?,?,?,?,?)",new Object[]{id,question,answer,index,boxes});
+                        runOnUiThread(()->{ if (ticket==revision) history(); });
+                    } catch (Exception e) {
+                        runOnUiThread(()->{ if (ticket==revision) {
+                            open(id,index,"");
+                            notice(e instanceof Answers.Failure?e.getMessage():"Cannot read this image. Check size and model.");
+                        } });
+                    }
+                });
+            }).show();
     }
 
     private void history() {
@@ -303,7 +469,16 @@ public final class Reader extends Activity {
         if (ask && !prefs.contains("key")) { settings(); return; }
         EditText input = new EditText(this);
         input.setHint(ask ? "Question" : "Words in the PDF");
-        new AlertDialog.Builder(this).setTitle(ask ? "Ask this PDF" : "Find a passage").setView(input)
+        String space;
+        try (Cursor c=db.rawQuery("SELECT space FROM spaces WHERE book=?",new String[]{doc})) {
+            space=c.moveToFirst()?c.getString(0):null;
+        }
+        AlertDialog.Builder prompt=new AlertDialog.Builder(this);
+        if (space!=null && space.startsWith("cloud:") && space.equals(Vectors.cloudSpace(embedding))) {
+            prompt.setMessage("Hybrid search sends the query to "+Answers.provider(embedding)+". Charges may apply.")
+                .setNeutralButton("Keywords",(d,w)->matches(input.getText().toString().trim(),ask,false));
+        }
+        prompt.setTitle(ask ? "Ask this PDF" : "Find a passage").setView(input)
             .setPositiveButton("Find passages",(d,w) -> matches(input.getText().toString().trim(),ask))
             .setNegativeButton("Cancel",null).show();
     }
@@ -320,21 +495,61 @@ public final class Reader extends Activity {
         return best.isEmpty() ? "" : "match:"+best;
     }
 
-    void matches(String query,boolean ask) {
+    void matches(String query,boolean ask) { matches(query,ask,true); }
+
+    private void matches(String query,boolean ask,boolean hybrid) {
         Set<String> words = new LinkedHashSet<>();
         if (query.length()>500) { notice("Use up to 500 characters."); return; }
         for (String word: query.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}]+"))
             if (!word.isEmpty() && words.size()<16) words.add("\""+word+"\"");
         if (words.isEmpty()) { notice("Enter a search term."); return; }
         String id = doc;
+        int ticket=++revision;
         root.removeAllViews();
         action(root,"Back to PDF",() -> open(id,page,""));
         LinearLayout items = list();
-        if (ask) label(items,"Choose a passage. Sending it and your question to OpenAI may incur charges.",15);
-        try (Cursor c = db.rawQuery("SELECT page,substr(body,1,3000),boxes FROM passages WHERE book=? AND body MATCH ? LIMIT 25",
+        List<Long> lexical = new ArrayList<>();
+        try (Cursor c=db.rawQuery("SELECT rowid FROM passages WHERE book=? AND body MATCH ? LIMIT 25",
                 new String[]{id,String.join(" OR ",words)})) {
-            if (c.getCount()==0) label(items,"No matching text. Scanned pages may have no text layer.",16);
-            while (c.moveToNext()) {
+            while (c.moveToNext()) lexical.add(c.getLong(0));
+        }
+        String space;
+        try (Cursor c=db.rawQuery("SELECT space FROM spaces WHERE book=?",new String[]{id})) {
+            space=c.moveToFirst()?c.getString(0):null;
+        }
+        if (space==null || !hybrid) {
+            display(items,id,query,words,lexical,ask);
+            return;
+        }
+        boolean cloud=space.startsWith("cloud:");
+        if (cloud && (!embedding.contains("key") || !space.equals(Vectors.cloudSpace(embedding)))) {
+            notice("Embedding model changed. Using keywords.");
+            display(items,id,query,words,lexical,ask);
+            return;
+        }
+        label(items,"Searching…",16);
+        worker.execute(()->{
+            List<Long> result=null;
+            try (Vectors vectors=new Vectors(getFilesDir(),cloud?embedding:null,false)) {
+                if (ticket==revision) result=vectors.rank(db,id,query,lexical);
+            } catch (Exception | LinkageError ignored) { }
+            List<Long> ranked=result;
+            runOnUiThread(()->{
+                if (ticket!=revision) return;
+                items.removeAllViews();
+                if (ranked==null) notice("Vector search unavailable. Showing keyword matches.");
+                display(items,id,query,words,ranked==null?lexical:ranked,ask);
+            });
+        });
+    }
+
+    private void display(LinearLayout items,String id,String query,Set<String> words,List<Long> ids,boolean ask) {
+        if (ask) label(items,"Choose a passage. Sending it and your question to "+Answers.provider(prefs)+" may incur charges.",15);
+        if (ids.isEmpty()) label(items,"No matching text. Scanned pages may have no text layer.",16);
+        for (Long pid : ids) {
+            try (Cursor c = db.rawQuery("SELECT page,substr(body,1,3000),boxes FROM passages WHERE book=? AND rowid=?",
+                    new String[]{id,pid.toString()})) {
+                if (!c.moveToFirst()) continue;
                 int source = c.getInt(0);
                 String text = c.getString(1);
                 String boxes = c.getString(2).isEmpty() ? anchor(words,text) : c.getString(2);
@@ -342,7 +557,7 @@ public final class Reader extends Activity {
                 action(items,"Open p. "+(source+1),() -> open(id,source,boxes));
                 if (ask) action(items,"Send this passage",() -> {
                     root.removeAllViews();
-                    label(root,"Waiting for OpenAI…",18);
+                    label(root,"Waiting for "+Answers.provider(prefs)+"…",18);
                     worker.execute(() -> {
                         try {
                             String answer = Answers.ask(prefs,query,text);
@@ -352,7 +567,7 @@ public final class Reader extends Activity {
                             runOnUiThread(() -> {
                                 if (!isDestroyed() && id.equals(doc)) {
                                     open(id,source,boxes);
-                                    notice("No answer received. Check your connection, model and API key.");
+                                    notice(e instanceof Answers.Failure ? e.getMessage() : "No answer received. Check your connection, model and API key.");
                                 }
                             });
                         }
