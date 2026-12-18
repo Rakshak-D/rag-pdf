@@ -2,4 +2,14 @@
     <string name="page_position">%1$d / %2$d</string>
     <string name="passage_count">Passages indexed · %1$d</string>
     <string name="saved">Saved</string>
+    <string name="pdf_storage">PDFs · %1$s</string>
+    <string name="enter_key">Enter an API key.</string>
+    <string name="enter_model">Enter a model ID and API key.</string>
+    <string name="key_failure">Could not protect the key.</string>
+    <string name="opening">Opening page…</string>
+    <string name="cannot_read">Could not open this page.</string>
+    <item name="save_excerpt" type="id"/>
+    <string name="expand">Full passage</string>
+    <string name="collapse">Show less</string>
+    <string name="replace_key">Replace API key</string>
 </resources>

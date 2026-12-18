@@ -15,8 +15,11 @@ final class PageImage extends ImageView {
     private final RectF bounds = new RectF();
     private final ScaleGestureDetector pinch;
     private final GestureDetector gestures;
+    float focusY;
+    boolean fitWidth;
     private float zoom = 1;
-    private boolean doubleTap;
+    java.util.function.IntConsumer turn;
+    private boolean doubleTap,multi;
 
     PageImage(Context context) {
         super(context);
@@ -36,8 +39,15 @@ final class PageImage extends ImageView {
                 doubleTap = true;
                 return true;
             }
+            @Override public boolean onFling(MotionEvent first,MotionEvent last,float vx,float vy) {
+                if (first==null || multi || zoom>1 || turn==null) return false;
+                float distance=last.getX()-first.getX();
+                if (Math.abs(distance)<getWidth()*.18f || Math.abs(vx)<Math.abs(vy)*2) return false;
+                turn.accept(distance<0?1:-1);
+                return true;
+            }
             @Override public boolean onScroll(MotionEvent first, MotionEvent last, float dx, float dy) {
-                if (zoom > 1 && !pinch.isInProgress()) {
+                if ((zoom > 1 || fitWidth || getWidth()>getHeight()) && !pinch.isInProgress()) {
                     transform.postTranslate(-dx, -dy);
                     constrain();
                 }
@@ -53,6 +63,8 @@ final class PageImage extends ImageView {
     }
 
     @Override public boolean onTouchEvent(MotionEvent event) {
+        if (event.getActionMasked()==MotionEvent.ACTION_DOWN) multi=false;
+        if (event.getPointerCount()>1) multi=true;
         pinch.onTouchEvent(event);
         gestures.onTouchEvent(event);
         if (doubleTap) {
@@ -89,11 +101,22 @@ final class PageImage extends ImageView {
         zoom = 1;
         transform.setRectToRect(new RectF(0,0,getDrawable().getIntrinsicWidth(),getDrawable().getIntrinsicHeight()),
             new RectF(0,0,getWidth(),getHeight()), Matrix.ScaleToFit.CENTER);
+        if (fitWidth || getWidth()>getHeight()) {
+            float width=getDrawable().getIntrinsicWidth(), height=getDrawable().getIntrinsicHeight();
+            float scale=getWidth()/width;
+            if (height*scale>getHeight()) {
+                transform.setScale(scale,scale);
+                transform.postTranslate(0,getHeight()/2f-height*scale*focusY);
+                constrain();
+                return;
+            }
+        }
         setImageMatrix(transform);
     }
 
     private void focus(float requested, float x, float y) {
         if (getDrawable()==null) return;
+        if (requested<=1) { fit(); return; }
         float next = Math.max(1,Math.min(4,requested));
         transform.postScale(next/zoom,next/zoom,x,y);
         zoom = next;

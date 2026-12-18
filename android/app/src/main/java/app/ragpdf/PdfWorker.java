@@ -82,17 +82,23 @@ public final class PdfWorker extends Service {
         Paint paint = new Paint();
         paint.setColor(0x80d9f04a);
         canvas.scale(scale,scale);
+        float focus=-1;
         if (boxes.startsWith("view:")) {
             String[] parts=boxes.substring(5).split(" ");
+            focus=(Float.parseFloat(parts[1])+Float.parseFloat(parts[3]))/2;
             paint.setStyle(Paint.Style.STROKE);
             paint.setStrokeWidth(3);
             canvas.drawRect(Float.parseFloat(parts[0])*width/scale,Float.parseFloat(parts[1])*height/scale,
                 Float.parseFloat(parts[2])*width/scale,Float.parseFloat(parts[3])*height/scale,paint);
         } else if (boxes.startsWith("match:")) {
             for (android.graphics.pdf.models.PageMatchBounds match : p.searchText(boxes.substring(6)))
-                for (RectF r : match.getBounds()) canvas.drawRect(r,paint);
+                for (RectF r : match.getBounds()) {
+                    if (focus<0) focus=r.centerY()/p.getHeight();
+                    canvas.drawRect(r,paint);
+                }
         } else if (!boxes.isEmpty()) for (String box: boxes.split(";")) {
             String[] n = box.split(" ");
+            if (focus<0) focus=Float.parseFloat(n[1])/p.getHeight();
             canvas.drawRect(Float.parseFloat(n[0]),Float.parseFloat(n[1]),Float.parseFloat(n[2]),Float.parseFloat(n[3]),paint);
         }
         ByteBuffer pixels = ByteBuffer.allocate(bitmap.getByteCount());
@@ -100,6 +106,7 @@ public final class PdfWorker extends Service {
         out.writeInt(width);
         out.writeInt(height);
         out.write(pixels.array());
+        out.writeFloat(focus);
     }
 
     interface Sink {

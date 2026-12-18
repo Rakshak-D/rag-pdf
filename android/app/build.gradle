@@ -13,9 +13,69 @@ android {
             else if (abi in ["arm64-v8a", "x86_64"]) abiFilters abi
             else throw new GradleException("Unsupported targetAbi")
         }
-        versionCode = 3
-        versionName = '1.0.2'
+        versionCode = 4
+        versionName = '1.0.3'
     }
     buildTypes { debug { applicationIdSuffix '.debug' } }
 }
 dependencies { implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.23.2' }
+
+// Generate only the native design resources. No Node, browser or network at build time.
+def web = file('../../frontend')
+def shared = layout.buildDirectory.dir('generated/nativeFolio')
+def css = new File(web, 'src/product/styles/tokens.css')
+def icons = new File(web, 'src/product/ui/Icon.tsx')
+def mark = new File(web, 'public/favicon.svg')
+def folio = tasks.register('folioResources') {
+    inputs.files(css, icons, mark)
+    outputs.dir(shared)
+    doLast {
+        def out = shared.get().asFile
+        def drawable = new File(out, "drawable")
+        def values = new File(out, "values")
+        drawable.mkdirs()
+        values.mkdirs()
+        def colors = ['desk','sheet','sheet-2','sheet-3','raised','ink','ink-2','muted','line',
+                      'line-strong','accent','accent-ink','hl','hl-soft','hl-ink','page-bg','danger']
+        def xml = new StringBuilder('<resources>\n')
+        def source = css.getText("UTF-8")
+        ['light':':root {','dark':':root[data-theme="dark"] {'].each { mode, selector ->
+            def section = source.substring(source.indexOf(selector)).split('}',2)[0]
+            colors.each { name ->
+                def match = section =~ /--${name}:\s*([^;]+);/
+                if (!match.find()) throw new GradleException("Missing color $name")
+                def value = match.group(1)
+                if (value.startsWith('rgba')) {
+                    def parts=value.substring(5,value.length()-1).split(',').collect { it.trim() }
+                    value=String.format('#%02x%02x%02x%02x',Math.round(parts[3].toDouble()*255),parts[0].toInteger(),parts[1].toInteger(),parts[2].toInteger())
+                }
+                xml << "<color name=\"folio_${mode}_${name.replace('-','_')}\">$value</color>\n"
+            }
+        }
+        ['radius-sheet','radius','radius-small','gutter','head','t-fast','t'].each { name ->
+            def token = (source =~ /--${name}: (\d+)(px|ms);/)[0]
+            xml << "<integer name=\"folio_${name.replace('-','_')}\">${token[1]}</integer>\n"
+        }
+        new File(values,'folio.xml').text = xml << '</resources>'
+        def vector = { size -> """<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="${size}dp" android:height="${size}dp" android:viewportWidth="$size" android:viewportHeight="$size">""" }
+        def path = { data, width, stroke -> """<path android:pathData="$data" android:strokeColor="$stroke" android:strokeWidth="$width" android:strokeLineCap="round" android:strokeLineJoin="round"/>""" }
+        (icons.getText('UTF-8') =~ /(?m)^  (\w+): "([^"]+)"/).each { m ->
+            def used = ['arrowup','book','bookmark','cards','chat','check','close','copy','crop','external','file','layers',
+                        'left','library','more','plus','refresh','right','search','settings','table','text','trash']
+            if (!used.contains(m[1].toLowerCase(Locale.ROOT))) return
+            new File(drawable,"folio_${m[1].toLowerCase(Locale.ROOT)}.xml").text =
+                vector(24) + path(m[2],m[1]=='more'?3:1.7,'#18181b') + '</vector>'
+        }
+        ['light','dark'].each { mode ->
+            def logo = vector(32)
+            (mark.getText('UTF-8') =~ /<path (.*?) d="([^"]+)"/).each { m ->
+                boolean lime = m[1].contains('#d9f04a')
+                logo += path(m[2],lime?5.4:1.9,"@color/folio_${mode}_"+(lime?'hl':'ink'))
+            }
+            new File(drawable,"folio_logo_${mode}.xml").text = logo + '</vector>'
+        }
+    }
+}
+android.sourceSets.main.res.srcDir(shared.get().asFile)
+android.sourceSets.main.assets.srcDir(new File(web, 'public/fonts'))
+tasks.named("preBuild").configure { dependsOn(folio) }

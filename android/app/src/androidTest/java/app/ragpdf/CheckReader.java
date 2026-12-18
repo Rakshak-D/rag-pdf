@@ -14,17 +14,20 @@ import org.json.*;
 
 
 public final class CheckReader extends Instrumentation {
-    private boolean rotate;
+    private boolean rotate,visual;
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
         rotate=args!=null && "true".equals(args.getString("rotate"));
+        visual=args!=null && "true".equals(args.getString("visual"));
         start();
     }
 
     private View find(View v, String prefix) {
-        if (prefix == null && v instanceof ImageView && ((ImageView)v).getDrawable() != null) return v;
+        if (prefix == null && v instanceof PageImage && ((ImageView)v).getDrawable() != null) return v;
         if ("input".equals(prefix) && v instanceof EditText) return v;
-        if (prefix != null && v instanceof Button && ((Button)v).getText().toString().startsWith(prefix)) return v;
+        if (prefix != null && v instanceof Button &&
+            (((Button)v).getText().toString().startsWith(prefix) || (v.getContentDescription()!=null &&
+                v.getContentDescription().toString().startsWith(prefix)))) return v;
         if (v instanceof ViewGroup) {
             ViewGroup g = (ViewGroup)v;
             for (int i=0;i<g.getChildCount();i++) {
@@ -33,6 +36,56 @@ public final class CheckReader extends Instrumentation {
             }
         }
         return null;
+    }
+
+    // Exercise the real two-pointer detector, independent of the accessibility zoom action.
+    private void pinch(PageImage image) {
+        MotionEvent.PointerProperties[] props=new MotionEvent.PointerProperties[2];
+        MotionEvent.PointerCoords[] points=new MotionEvent.PointerCoords[2];
+        for (int i=0;i<2;i++) {
+            props[i]=new MotionEvent.PointerProperties();
+            props[i].id=i;
+            props[i].toolType=MotionEvent.TOOL_TYPE_FINGER;
+            points[i]=new MotionEvent.PointerCoords();
+            points[i].pressure=1;
+            points[i].y=image.getHeight()/2f;
+        }
+        long time=android.os.SystemClock.uptimeMillis();
+        int index=1<<MotionEvent.ACTION_POINTER_INDEX_SHIFT;
+        int[] steps={MotionEvent.ACTION_DOWN,MotionEvent.ACTION_POINTER_DOWN|index,
+            MotionEvent.ACTION_MOVE,MotionEvent.ACTION_MOVE,MotionEvent.ACTION_MOVE,
+            MotionEvent.ACTION_MOVE,MotionEvent.ACTION_MOVE,MotionEvent.ACTION_MOVE,
+            MotionEvent.ACTION_MOVE,MotionEvent.ACTION_MOVE,MotionEvent.ACTION_MOVE,
+            MotionEvent.ACTION_POINTER_UP|index,MotionEvent.ACTION_UP};
+        for (int i=0;i<steps.length;i++) {
+            float x=image.getWidth()*(.29f-.023f*Math.min(10,i));
+            points[0].x=x;
+            points[1].x=image.getWidth()-x;
+            MotionEvent event=MotionEvent.obtain(time,time+16L*i,steps[i],i==0 || i==steps.length-1?1:2,
+                props,points,0,0,1,1,0,0,InputDevice.SOURCE_TOUCHSCREEN,0);
+            image.dispatchTouchEvent(event);
+            event.recycle();
+        }
+        if (image.visiblePage().width()>=.99f) throw new AssertionError("pinch zoom "+image.visiblePage()+" in "+image.getWidth());
+        image.performClick();
+    }
+
+    private void checkPageText(View root) {
+        press(root,"Page text");
+        waitForIdleSync();
+        boolean[] read={false};
+        runOnMainSync(()->{
+            for (View window:android.view.inspector.WindowInspector.getGlobalWindowViews()) {
+                java.util.ArrayList<View> hits=new java.util.ArrayList<>();
+                window.findViewsWithText(hits,"Quartz",View.FIND_VIEWS_WITH_TEXT);
+                if (!hits.isEmpty() && ((TextView)hits.get(0)).isTextSelectable()) {
+                    read[0]=true;
+                    find(window,"Close").performClick();
+                    return;
+                }
+            }
+        });
+        if (!read[0]) throw new AssertionError("missing selectable page text");
     }
 
     private void capture(View root,String name) throws Exception {
@@ -163,6 +216,14 @@ public final class CheckReader extends Instrumentation {
         try {
             Context context = getTargetContext();
             Reader reader = (Reader) startActivitySync(new Intent(context,Reader.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            if (visual) {
+                TextView[] sink=new TextView[1];
+                runOnMainSync(()->sink[0]=new TextView(reader));
+                FieldNotes.prepare(reader,sink[0]);
+                report.putString("stream","Synthetic survey fixtures prepared");
+                finish(Activity.RESULT_OK,report);
+                return;
+            }
             File file = new File(context.getCacheDir(),"sample.pdf");
             PdfDocument pdf = new PdfDocument();
             try (FileOutputStream out = new FileOutputStream(file)) {
@@ -214,6 +275,7 @@ public final class CheckReader extends Instrumentation {
             try (FileOutputStream out = context.openFileOutput("reader.png",0)) {
                 shot[0].compress(Bitmap.CompressFormat.PNG,100,out);
             }
+            checkPageText(root);
             float[] scales = new float[3];
             runOnMainSync(() -> {
                 ImageView image = (ImageView)find(root,null);
@@ -225,6 +287,7 @@ public final class CheckReader extends Instrumentation {
                     if (crop==null || (i==1 && crop.width()>=1 && crop.height()>=1)) throw new AssertionError("crop");
                     if (i<2) image.performClick();
                 }
+                pinch((PageImage)image);
             });
             if (scales[1] <= scales[0] || Math.abs(scales[2]-scales[0]) > 0.001f)
                 throw new AssertionError("zoom did not reset");
@@ -323,7 +386,7 @@ public final class CheckReader extends Instrumentation {
                 throw new AssertionError("lost source after rotation");
             capture(rotated,rotate?"landscape":"recreated");
             share(context,other);
-            report.putString("stream","PASS share, Compare, "+(rotate?"rotation":"activity recreation")+", mocked text/image/embedding, quota, disconnect, Notebook, Study, 100 pages "+manyMs+" ms, previous key recovered "+restart+", import, deduplication, FTS, highlight geometry, zoom, key storage, corrupt PDF. Import "+(indexed-start)/1000000+" ms. MiniLM "+semantic);
+            report.putString("stream","PASS share, Compare, "+(rotate?"rotation":"activity recreation")+", mocked text/image/embedding, quota, disconnect, Notebook, Study, 100 pages "+manyMs+" ms, previous key recovered "+restart+", import, deduplication, FTS, highlight geometry, selectable text, zoom, pinch, key storage, corrupt PDF. Import "+(indexed-start)/1000000+" ms. MiniLM "+semantic);
             finish(Activity.RESULT_OK,report);
         } catch (Throwable t) {
             report.putString("stream","FAIL " + t);

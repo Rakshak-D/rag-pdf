@@ -1,0 +1,12 @@
+<resources>
+    <style name="Paper" parent="@android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:colorAccent">@color/folio_light_ink</item>
+        <item name="android:windowBackground">@color/folio_light_desk</item>
+        <item name="android:colorControlHighlight">@color/folio_light_hl_soft</item>
+    </style>
+    <style name="Charcoal" parent="@android:style/Theme.Material.NoActionBar">
+        <item name="android:colorAccent">@color/folio_dark_ink</item>
+        <item name="android:windowBackground">@color/folio_dark_desk</item>
+        <item name="android:colorControlHighlight">@color/folio_dark_hl_soft</item>
+    </style>
+</resources>
