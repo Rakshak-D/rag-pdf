@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
-import os
-import time
 import json
+import os
 import re
 import sys
+import time
 from typing import Any
 
 import httpx
@@ -57,6 +57,33 @@ def check(response: httpx.Response) -> None:
         402: ("provider_credit", "Check your provider balance."),
     }.get(response.status_code, ("provider_error", "Provider request failed. Check the model and request limits."))
     raise OllamaError(code, message)
+
+
+async def _bounded_lines(response):
+    """Bound a provider stream before line parsing, even without a final newline."""
+    received = 0
+    pending = bytearray()
+    async for chunk in response.aiter_bytes():
+        received += len(chunk)
+        if received > 4_000_000:
+            raise ValueError("provider response too large")
+        scan = len(pending)
+        pending.extend(chunk)
+        start = 0
+        while (end := pending.find(b"\n", scan)) != -1:
+            if end - start > 512_000:
+                raise ValueError("provider line too large")
+            yield pending[start:end].decode("utf-8").rstrip("\r")
+            start = scan = end + 1
+        del pending[:start]
+        if len(pending) > 512_000:
+            raise ValueError("provider line too large")
+    if pending:
+        yield pending.decode("utf-8").rstrip("\r")
+
+
+def _contains_key(name: str, key: str) -> bool:
+    return name == key or (len(key) >= 8 and key in name)
 
 
 def custom_endpoint():
@@ -150,7 +177,7 @@ class Generation:
             provider, key, model = "Ollama", "", ""
         else:
             provider, key = self.credentials(body)
-            if not valid_model_name(model) or key == model or (self.slot == "embedding" and len(model) > 120):
+            if not valid_model_name(model) or _contains_key(model, key) or (self.slot == "embedding" and len(model) > 120):
                 raise OllamaError("provider_model", "Enter a model ID.")
         try:
             if key and sys.platform == "win32":
@@ -200,7 +227,7 @@ class Generation:
 
                     for item in page["models" if native else "data"]:
                         name = item["name"].removeprefix("models/") if native else item["id"]
-                        if not valid_model_name(name) or key == name or item.get("active") is False:
+                        if not valid_model_name(name) or _contains_key(name, key) or item.get("active") is False:
                             continue
                         methods = item.get("supportedGenerationMethods", [])
                         if native and methods:
@@ -259,15 +286,11 @@ class Generation:
             body["stream_options"] = {"include_usage": True}
         reason = None
         counts = {}
-        size = 0
         try:
             async with self.client(provider, self._key) as client:
                 async with client.stream("POST", "messages" if claude else "chat/completions", json=body) as response:
                     check(response)
-                    async for line in response.aiter_lines():
-                        size += len(line)
-                        if size > 4_000_000:
-                            break
+                    async for line in _bounded_lines(response):
                         if not line.startswith("data:"):
                             continue
                         data = line[5:].strip()
@@ -294,6 +317,8 @@ class Generation:
                             if not choices:
                                 continue
                             choice = choices[0]
+                            if choice.get("finish_reason") in {"content_filter", "error"} or choice.get("error"):
+                                raise OllamaError("provider_interrupted", INVALID)
                             if choice.get("finish_reason") == "length":
                                 reason = "length"
                             content = choice.get("delta", {}).get("content")

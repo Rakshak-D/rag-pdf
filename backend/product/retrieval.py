@@ -90,6 +90,11 @@ class Retriever:
             return np.zeros(0, dtype=np.int64), np.zeros((0, 0), dtype=np.float32)
         ids = np.fromiter((row["id"] for row in rows), dtype=np.int64, count=len(rows))
         matrix = np.vstack([np.frombuffer(row["embedding"], dtype=np.float32) for row in rows])
+        # A damaged row must not outrank valid citations. Leave it searchable via FTS.
+        valid = np.isfinite(matrix).all(axis=1) & np.isclose(
+            np.einsum("ij,ij->i", matrix, matrix, dtype=np.float64), 1, atol=0.002)
+        if not valid.all():
+            ids, matrix = ids[valid], matrix[valid]
         with self._lock:
             for stale in [k for k in self._cache if k[0] == document_id and k != key]:
                 old_ids, old_matrix = self._cache.pop(stale)
