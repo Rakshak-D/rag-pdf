@@ -1,5 +1,7 @@
 # RAG-PDF V1 engineering review
 
+For current packages, compatibility and installation, use the [latest qualification](v1-final.md).
+
 Windows checkout, 18 December 2026. **Release on hold.** This supersedes the [first qualification checkpoint](qualification.md). No release, deployment, signing purchase or repository push. The review used the working tree, Git diff, existing tests, official documentation, local builds, live synthetic tests and emulator observations. It was a second pass by the implementing agent. Independent human review and comprehensive accessibility and device testing remain outstanding.
 
 ## Install and recover

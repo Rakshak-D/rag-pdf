@@ -1,6 +1,6 @@
 # Android design qualification
 
-The 19 December evaluation builds at 52a329a follow 1a24df8 and e5c6667. The [V1 qualification](v1-final.md) covers Windows, the browser, prior provider tests and release gates. No live inference, model discovery, paid calls, deployment or publishing in this pass.
+The 19 December evaluation builds at 55187c2 extend the 52a329a redesign. The [V1 qualification](v1-final.md) covers Windows, the browser, prior provider tests and release gates. No live inference, model discovery, paid calls, deployment or publishing in this pass.
 
 ## Design and scope
 
@@ -21,9 +21,11 @@ Gradle's folioResources task reads frontend/src/product/styles/tokens.css, ui/Ic
 
 ## Android minimum
 
-Keep **Android 15 (API 35)**, target 37, arm64-v8a and x86_64. The manifest floor prevents an unsupported installation. The isolated service needs [PdfRenderer.Page](https://developer.android.com/reference/android/graphics/pdf/PdfRenderer.Page) text contents with bounds during ingestion and searchText for precise citation highlighting. Both require 35 on this class. Page rasterization alone cannot build the passage index.
+**Android 14 (API 34)** is the evaluation floor for arm64-v8a and x86_64. Target SDK 37. Android 15 and later use [PdfRenderer.Page](https://developer.android.com/reference/android/graphics/pdf/PdfRenderer.Page) for text, coordinates, search and rendering. The text methods on that class originally set the floor at 35.
 
-[PdfRendererPreV.Page](https://developer.android.com/reference/android/graphics/pdf/PdfRendererPreV.Page) offers these methods on S extension 13. Android 12, 13 or 14 by itself does not guarantee that extension. A lower floor would need an extension check before class use, a compatible isolated renderer and tests on devices with and without the extension. Neither available emulator qualifies this path. No fallback to parsing in the application process.
+On 14, [PdfRendererPreV.Page](https://developer.android.com/reference/android/graphics/pdf/PdfRendererPreV.Page) needs S extension 13. The API 34 Google APIs emulator reported extension 7. Use the same platform rasterizer and [PdfiumAndroid](https://github.com/johngray1965/PdfiumAndroidKt) 2.0.3 for character extraction, line bounds and match rectangles on 34. Both parsers stay in the unexported isolated service, with a duplicated read-only descriptor, page count check, input and output bounds and watchdog. Only text and geometry or validated page pixels cross the pipe. The existing index and its embedding identity stay intact. The extra native code costs about 10 MB on ARM64 and 16 MB on x86_64. Review PDFium updates, transitive notices, complex scripts, reading order and rotated/cropped files before public distribution. Text-only indexing still requires a usable text layer.
+
+Android 13 meets several API prerequisites below but has no qualifying install or parser results here. Android 12 additionally needs code changes. Both remain unsupported.
 
 * AES-GCM with [KeyGenParameterSpec](https://developer.android.com/reference/android/security/keystore/KeyGenParameterSpec) is available from API 23. The installed ONNX Runtime Android 1.23.2 AAR declares minSdk 24. Neither sets the current floor. Keep provider-bound credentials and signed ABI checks.
 * Private files, SQLite, the document picker and foreground executor work predate Android 12. Work can still be interrupted. The typed share extra and binder-specific Parcel factory need API 33. URI grants must still be checked.
@@ -31,7 +33,9 @@ Keep **Android 15 (API 35)**, target 37, arm64-v8a and x86_64. The manifest floo
 
 ## Acceptance checks
 
-**Current evaluation.** On the API 35 host GPU emulator, both rotation and activity recreation passed CheckReader, including a zoomed and panned source with a pending Find query. The previous APK lost both. The test checks page identity, bitmap opacity, normalized center and zoom. The second run recovered the synthetic Keystore value. Offline MiniLM load plus index took 498 and 207 ms. Cancellation plus rank took 14 and 5 ms. Also inspected Library, Notebook, Study, Compare, Settings, both themes, a citation jump and an unsaved study question through landscape and back. A theme switch now keeps the outer gutter.
+**VersionCode 6.** x86_64 API 34 and 35 passed CheckReader in both modes, including the 100-page import, offline MiniLM, corrupt and duplicate inputs, source geometry, pinch, draft, rotation, recreation, saved state and synthetic Keystore recovery. The 34 emulator ingested the 15-page Attention paper in 1,615 ms and highlighted first-page matches. On 35, upgrading the three-document test library retained the existing theme and archive. API 34 now applies insets once, with transparent system bars. All devices use a shared-artwork adaptive icon. Small heaps below 192 MiB cap full-page rasters at 1536 px instead of 2048 px.
+
+**VersionCode 5.** On the API 35 host GPU emulator, both rotation and activity recreation passed CheckReader, including a zoomed and panned source with a pending Find query. The previous APK lost both. The test checks page identity, bitmap opacity, normalized center and zoom. The second run recovered the synthetic Keystore value. Offline MiniLM load plus index took 498 and 207 ms. Cancellation plus rank took 14 and 5 ms. Also inspected Library, Notebook, Study, Compare, Settings, both themes, a citation jump and an unsaved study question through landscape and back. A theme switch now keeps the outer gutter.
 
 Reader zoom is relative to the fitted page. The center is constrained to the new viewport. Find, Library filter, conversation, excerpt question and image question have explicit draft state. A restored image question uses the original normalized crop. Recreation does not submit anything. Keys and unfinished model configuration are intentionally excluded. Arbitrary process death, cursor and selection restoration, and every transient dialog are outside this check.
 
@@ -58,7 +62,7 @@ Single samples on this Windows host. For the original measurements use the same 
 
 ### Matched reader measurements
 
-The current comparison uses three force-stopped runs per build on the same API 35 AOSP x86_64 phone, RTX 3050 host GPU, 1080 × 2340 at 440 dpi, light theme and normal animations. The Ridge and Valley surveys and the 300-page archive were present on all runs. Open Ridge page 1, reset gfxinfo, swipe forward and back, double tap and pan, preview the crop, dismiss, open Conversation, preview page 2, open the source, return to Conversation and then the PDF. Search for watts, reset again and swipe twice each way. No screen recording. Take the process summary once per run. The window block repeats part of it.
+The comparison at 52a329a used three force-stopped runs per build on the same API 35 AOSP x86_64 phone, RTX 3050 host GPU, 1080 × 2340 at 440 dpi, light theme and normal animations. The Ridge and Valley surveys and the 300-page archive were present on all runs. Open Ridge page 1, reset gfxinfo, swipe forward and back, double tap and pan, preview the crop, dismiss, open Conversation, preview page 2, open the source, return to Conversation and then the PDF. Search for watts, reset again and swipe twice each way. No screen recording. Take the process summary once per run. The window block repeats part of it.
 
 | Workload | Previous p95 per run, ms | Updated p95 per run, ms | Previous janky / total | Updated janky / total |
 | --- | --- | --- | ---: | ---: |
@@ -67,16 +71,18 @@ The current comparison uses three force-stopped runs per build on the same API 3
 
 The median reader p95 fell from 53 to 32 ms. See `benchmarks/android-frames.csv` for raw counts and a separate run before the final gutter fix. Reader slow UI counts fell from 64 to 14 and slow bitmap uploads from 9 to 1. The page controls stay mounted across turns. Covers are rendered at a 300 px limit in the isolated process. The last validated page is reused only for identical document, page and highlight data. Crop scaling and bitmap preparation run on the worker. Source sheets reserve their final space, retaining the entry motion. A single survey page is 1260 × 1770 ARGB pixels, so this avoids another 8.92 MB transfer when opening its citation. Counts are observations across combined changes. Host load and emulator pacing vary. The earlier 52/244 sample is historical. Text selection still depends on the PDF text layer, repeated terms can match more than once and physical smoothness remains open.
 
+The versionCode 6 repeat on the same API 35 host and library gave reader p95 of 30, 40 and 27 ms, with 96 janky frames of 654. Scroll p95 was 18 ms on all three runs, with 12 janky frames of 516. The reader median moved from 32 to 30 ms with similar jank. Treat that small difference as run variability. An initial run opened the archive instead of Ridge and was discarded after checking its empty results.
+
 ## Installation and reproduction
 
 In `.local-temp/delivery/`, verify SHA-256 against this table and SHA256SUMS.txt. Both APKs passed v2 debug signature, 16 KiB zipalign, distribution and ELF checks, and lint. Four DEX entries match. Only x86_64 ran on the emulator.
 
 | File | Bytes | SHA-256 |
 | --- | ---: | --- |
-| RAG-PDF-arm64-debug.apk | 22,787,010 | 2e356edd6ad897469281c33d3de33c569111df00789d0aeee333c775612a60a9 |
-| RAG-PDF-x86_64-debug.apk | 26,798,237 | e2095d3ba2d739b3f4715ab1eaed264b8bc83362c67b963a20297daed2320533 |
+| RAG-PDF-arm64-debug.apk | 32,758,751 | 1c9903f4ee9e74c7ed295fee2865f04c4e4b143416f976f40fec6020d92ac585 |
+| RAG-PDF-x86_64-debug.apk | 42,319,617 | 475511af9f76e9fe3831bf60a2aa0c794c20fc7448fab7dc451b1e340d30b005 |
 
-Use Android 15 or newer. Choose ARM64 for a compatible phone and x86_64 for the tested emulator. Transfer the matching APK and open it in the system installer or run the following from the delivery directory, replacing SERIAL with the intended test device. The debug signer SHA-256 is 945a34c5fdef798eee9719265f2e16838c3faeefd0ddb69abbd9fb3c1633df36. Package app.ragpdf.debug advances to versionCode 5, versionName 1.0.4. An upgrade requires a matching signer. Stop on a signature conflict. Uninstalling or clearing app data deletes the local library.
+Use Android 14 or newer. Choose ARM64 for a compatible phone and x86_64 for the tested emulator. Transfer the matching APK and open it in the system installer or run the following from the delivery directory, replacing SERIAL with the intended test device. The debug signer SHA-256 is 945a34c5fdef798eee9719265f2e16838c3faeefd0ddb69abbd9fb3c1633df36. Package app.ragpdf.debug advances to versionCode 6, versionName 1.0.5. An upgrade requires a matching signer. Stop on a signature conflict. Uninstalling or clearing app data deletes the local library.
 
 ```powershell
 Get-FileHash .\RAG-PDF-arm64-debug.apk -Algorithm SHA256
@@ -92,6 +98,6 @@ adb shell am instrument -w -e visual true app.ragpdf.debug.test/app.ragpdf.Check
 adb shell am start -W app.ragpdf.debug/app.ragpdf.Reader
 ```
 
-Under `evidence/`, see before-after.png, comparison.png, desktop, before, light, dark and sizes. The new source-sheet, source-reader, restored-question and archive-reader stills supplement the redesign walkthrough. The three retained emulator recordings cover the survey in both themes (android.mp4), a retry and long import (import.mp4), and saving to Notebook (save.mp4). The earlier and later fixtures differ. All captures use synthetic data. Variable frame rate clips are unsuitable for benchmarking. See `benchmarks/` for the measurements.
+Under `evidence/`, see before-after.png, comparison.png, desktop, before, light, dark and sizes. The new source-sheet, source-reader, restored-question and archive-reader stills supplement the redesign walkthrough. The three retained emulator recordings cover the survey in both themes (android.mp4), a retry and long import (import.mp4), and saving to Notebook (save.mp4). The earlier and later fixtures differ. The mobile redesign walkthrough uses synthetic data. The later paper captures use the public Attention paper. Variable frame rate clips are unsuitable for benchmarking. See `benchmarks/` for the measurements.
 
 **Physical acceptance remains open.** Upgrade a matching test install with a known library. Verify stored passages and conversations, open a PDF via Files and Share, zoom a chart, search, rotate on results, select a passage, return from its highlight and repeat after process death. Check TalkBack order, enlarged text, gesture Back, dark mode, keyboard, scrolling and heat on a long document. Use synthetic data in this debuggable package. No new provider calls are authorized by this procedure. The Windows installation, redistribution, signing and provider gates in the earlier report remain unchanged.
