@@ -37,8 +37,15 @@ public final class PdfWorker extends Service {
                         int count = reader.getPageCount();
                         if (count < 1 || count > 500) throw new IOException();
                         out.writeInt(count);
-                        if (index < 0) extract(reader,out);
-                        else try (PdfRenderer.Page p = reader.openPage(index)) { draw(p,boxes,cover,out); }
+                        boolean legacy=Build.VERSION.SDK_INT<35;
+                        if (index<0) {
+                            if (legacy) LegacyText.extract(input,reader,out);
+                            else extract(reader,out);
+                        } else {
+                            if (legacy && boxes.startsWith("match:"))
+                                boxesForPage(reader,input,index,boxes,cover,out);
+                            else try (PdfRenderer.Page p=reader.openPage(index)) { draw(p,boxes,cover,out); }
+                        }
                         out.writeInt(END);
                     } catch (Exception ignored) {
                         // The receiver treats truncated frames as a failed operation.
@@ -49,6 +56,21 @@ public final class PdfWorker extends Service {
         };
     }
 
+    private static void boxesForPage(PdfRenderer reader,ParcelFileDescriptor pdf,int index,String match,
+                                     boolean cover,DataOutputStream out) throws IOException {
+        try (PdfRenderer.Page p=reader.openPage(index)) {
+            draw(p,LegacyText.find(pdf,p,match.substring(6)),cover,out);
+        }
+    }
+
+    static void passage(DataOutputStream out,String text,String boxes) throws IOException {
+        out.writeBoolean(true);
+        out.writeUTF(text);
+        out.writeUTF(boxes);
+        if (out.size()>MAX_BYTES) throw new IOException();
+    }
+
+    @android.annotation.TargetApi(35)
     private static void extract(PdfRenderer renderer, DataOutputStream out) throws IOException {
         for (int i=0;i<renderer.getPageCount();i++) {
             try (PdfRenderer.Page p = renderer.openPage(i)) {
@@ -61,10 +83,7 @@ public final class PdfWorker extends Service {
                         if (boxes.length()>12000) { boxes.setLength(0); break; }
                     }
                     for (int start=0;start<text.length();start+=3000) {
-                        out.writeBoolean(true);
-                        out.writeUTF(text.substring(start,Math.min(start+3000,text.length())));
-                        out.writeUTF(boxes.toString());
-                        if (out.size()>MAX_BYTES) throw new IOException();
+                        passage(out,text.substring(start,Math.min(start+3000,text.length())),boxes.toString());
                     }
                 }
             }
@@ -73,7 +92,9 @@ public final class PdfWorker extends Service {
     }
 
     private static void draw(PdfRenderer.Page p,String boxes,boolean cover,DataOutputStream out) throws IOException {
-        float scale = Math.min(3f,(cover?300f:2048f)/Math.max(p.getWidth(),p.getHeight()));
+        // The pipe requires a second pixel buffer in both processes.
+        int edge=Runtime.getRuntime().maxMemory()<192L*1024*1024?1536:2048;
+        float scale = Math.min(3f,(cover?300f:edge)/Math.max(p.getWidth(),p.getHeight()));
         int width = Math.max(1,Math.round(p.getWidth()*scale));
         int height = Math.max(1,Math.round(p.getHeight()*scale));
         Bitmap bitmap = Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
@@ -91,7 +112,7 @@ public final class PdfWorker extends Service {
             paint.setStrokeWidth(3);
             canvas.drawRect(Float.parseFloat(parts[0])*width/scale,Float.parseFloat(parts[1])*height/scale,
                 Float.parseFloat(parts[2])*width/scale,Float.parseFloat(parts[3])*height/scale,paint);
-        } else if (boxes.startsWith("match:")) {
+        } else if (Build.VERSION.SDK_INT>=35 && boxes.startsWith("match:")) {
             for (android.graphics.pdf.models.PageMatchBounds match : p.searchText(boxes.substring(6)))
                 for (RectF r : match.getBounds()) {
                     if (focus<0) focus=r.centerY()/p.getHeight();

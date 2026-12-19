@@ -14,10 +14,11 @@ import org.json.*;
 
 
 public final class CheckReader extends Instrumentation {
-    private boolean rotate,visual;
+    private boolean rotate,visual,paper;
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
         rotate=args!=null && "true".equals(args.getString("rotate"));
+        paper=args!=null && "true".equals(args.getString("paper"));
         visual=args!=null && "true".equals(args.getString("visual"));
         start();
     }
@@ -233,6 +234,33 @@ public final class CheckReader extends Instrumentation {
                 finish(Activity.RESULT_OK,report);
                 return;
             }
+            if (paper) {
+                File paperFile=new File(context.getFilesDir(),"paper.pdf");
+                TextView[] status=new TextView[1];
+                runOnMainSync(()->status[0]=new TextView(reader));
+                long started=System.nanoTime();
+                String key=reader.ingest(Uri.fromFile(paperFile),status[0]);
+                long elapsed=(System.nanoTime()-started)/1000000;
+                View root=reader.getWindow().getDecorView();
+                runOnMainSync(()->{
+                    reader.open(key,0,"");
+                    reader.matches("Attention",false);
+                });
+                Thread.sleep(900);
+                capture(root,"paper-search");
+                PdfWorker.read(context,paperFile,0,"match:Attention",(in,count)->{
+                    Bitmap page=PdfWorker.bitmap(in);
+                    float focus=in.readFloat();
+                    if (count!=15 || !(focus>0 && focus<1)) throw new AssertionError("paper match");
+                    page.recycle();
+                });
+                runOnMainSync(()->reader.open(key,0,"match:Attention"));
+                Thread.sleep(1600);
+                capture(root,"paper-reader");
+                report.putString("stream","PASS 15-page paper, first page match, ingest "+elapsed+" ms");
+                finish(Activity.RESULT_OK,report);
+                return;
+            }
             File file = new File(context.getCacheDir(),"sample.pdf");
             PdfDocument pdf = new PdfDocument();
             try (FileOutputStream out = new FileOutputStream(file)) {
@@ -442,7 +470,7 @@ public final class CheckReader extends Instrumentation {
             report.putString("stream","PASS share, Compare, viewport and draft, "+(rotate?"rotation":"activity recreation")+", mocked text/image/embedding, quota, disconnect, Notebook, Study, 100 pages "+manyMs+" ms, previous key recovered "+restart+", import, deduplication, FTS, highlight geometry, selectable text, zoom, pinch, key storage, corrupt PDF. Import "+(indexed-start)/1000000+" ms. MiniLM "+semantic);
             finish(Activity.RESULT_OK,report);
         } catch (Throwable t) {
-            report.putString("stream","FAIL " + t);
+            report.putString("stream","FAIL " + android.util.Log.getStackTraceString(t));
             finish(Activity.RESULT_CANCELED,report);
         }
     }

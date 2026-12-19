@@ -13,6 +13,14 @@ import android.widget.*;
 
 /** Native elements on the desk and sheet used by the React reader. */
 abstract class Folio extends Activity {
+    @SuppressWarnings("deprecation")
+    private void edgeToEdge() {
+        Window window=getWindow();
+        window.setDecorFitsSystemWindows(false);
+        window.setStatusBarColor(Color.TRANSPARENT);
+        window.setNavigationBarColor(Color.TRANSPARENT);
+    }
+
     static final int FILL=-1, WRAP=-2;
     int desk,sheet,sub,tint,ink,secondary,muted,line,edge,accent,onAccent,lime,wash,olive,paper,danger,raised;
     int small,radius,round,gutter,head,fast,duration;
@@ -67,6 +75,8 @@ abstract class Folio extends Activity {
         bold=font("InstrumentSans",670);
         serif=font("Newsreader",450);
         mono=Typeface.createFromAsset(getAssets(),"IBM-Plex-Mono-Regular.ttf");
+        // On 14 the decor otherwise pads the content before our inset listener.
+        if (android.os.Build.VERSION.SDK_INT < 35) edgeToEdge();
         getWindow().setBackgroundDrawable(new ColorDrawable(desk));
         deskView=column();
         deskView.setBackgroundColor(desk);
