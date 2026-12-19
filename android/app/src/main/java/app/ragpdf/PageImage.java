@@ -18,6 +18,19 @@ final class PageImage extends ImageView {
     float focusY;
     boolean fitWidth;
     private float zoom = 1;
+    private float[] pending;
+
+    // Relative zoom and page coordinates survive density, insets and aspect changes.
+    float[] viewport() {
+        if (pending!=null) return pending;
+        RectF region=visiblePage();
+        return region==null?null:new float[]{zoom,region.centerX(),region.centerY()};
+    }
+
+    void restore(float[] position) {
+        pending=position;
+        fit();
+    }
     java.util.function.IntConsumer turn;
     private boolean doubleTap,multi;
 
@@ -42,7 +55,8 @@ final class PageImage extends ImageView {
             @Override public boolean onFling(MotionEvent first,MotionEvent last,float vx,float vy) {
                 if (first==null || multi || zoom>1 || turn==null) return false;
                 float distance=last.getX()-first.getX();
-                if (Math.abs(distance)<getWidth()*.18f || Math.abs(vx)<Math.abs(vy)*2) return false;
+                if (Math.abs(distance)<getWidth()*.18f || Math.abs(distance)<Math.abs(last.getY()-first.getY())*2 ||
+                     Math.abs(vx)<Math.abs(vy)*2) return false;
                 turn.accept(distance<0?1:-1);
                 return true;
             }
@@ -65,6 +79,9 @@ final class PageImage extends ImageView {
     @Override public boolean onTouchEvent(MotionEvent event) {
         if (event.getActionMasked()==MotionEvent.ACTION_DOWN) multi=false;
         if (event.getPointerCount()>1) multi=true;
+        if (getDrawable()==null) return false;
+        if (event.getPointerCount()>1 || zoom>1 || fitWidth)
+            getParent().requestDisallowInterceptTouchEvent(true);
         pinch.onTouchEvent(event);
         gestures.onTouchEvent(event);
         if (doubleTap) {
@@ -81,15 +98,21 @@ final class PageImage extends ImageView {
     }
 
     @Override protected void onSizeChanged(int w,int h,int oldWidth,int oldHeight) {
+        if (pending==null && getDrawable()!=null && oldWidth>0 && oldHeight>0) {
+            RectF old=visiblePage(oldWidth,oldHeight);
+            if (old!=null) pending=new float[]{zoom,old.centerX(),old.centerY()};
+        }
         super.onSizeChanged(w,h,oldWidth,oldHeight);
         fit();
     }
 
     /** Only visible pixels are shared. Return a normalized region for replay at any density. */
-    RectF visiblePage() {
+    RectF visiblePage() { return visiblePage(getWidth(),getHeight()); }
+
+    private RectF visiblePage(int width,int height) {
         Matrix inverse = new Matrix();
         if (getDrawable()==null || !transform.invert(inverse)) return null;
-        RectF r = new RectF(0,0,getWidth(),getHeight());
+        RectF r = new RectF(0,0,width,height);
         inverse.mapRect(r);
         int w=getDrawable().getIntrinsicWidth(), h=getDrawable().getIntrinsicHeight();
         if (!r.intersect(0,0,w,h)) return null;
@@ -107,11 +130,18 @@ final class PageImage extends ImageView {
             if (height*scale>getHeight()) {
                 transform.setScale(scale,scale);
                 transform.postTranslate(0,getHeight()/2f-height*scale*focusY);
-                constrain();
-                return;
             }
         }
-        setImageMatrix(transform);
+        if (pending!=null) {
+            zoom=pending[0];
+            transform.postScale(zoom,zoom);
+            bounds.set(0,0,getDrawable().getIntrinsicWidth(),getDrawable().getIntrinsicHeight());
+            transform.mapRect(bounds);
+            transform.postTranslate(getWidth()/2f-bounds.left-bounds.width()*pending[1],
+                                    getHeight()/2f-bounds.top-bounds.height()*pending[2]);
+            pending=null;
+        }
+        constrain();
     }
 
     private void focus(float requested, float x, float y) {

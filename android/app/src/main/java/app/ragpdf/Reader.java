@@ -29,9 +29,64 @@ public final class Reader extends Folio {
     private boolean resultAsk;
     private long[] resultRows;
     private View resultList;
+    private PageImage currentPage;
+    private EditText filterInput,composer,draft;
+    private Dialog draftPanel;
+    private Bundle draftInfo;
+    private String questionDraft="";
+    private float[] readerPosition,returnPosition;
+
+    // Only explicitly registered, non-credential fields participate in saved state.
+    private Bundle track(Dialog panel,EditText input,String kind) {
+        draftPanel=panel;
+        draft=input;
+        draftInfo=new Bundle();
+        draftInfo.putString("kind",kind);
+        panel.setOnDismissListener(d->{
+            if (draftPanel==panel) { draftPanel=null; draft=null; draftInfo=null; }
+        });
+        return draftInfo;
+    }
+
+    private void restoreDraft(Bundle info) {
+        if (info==null || doc==null) return;
+        String value=info.getString("value","");
+        switch (info.getString("kind","")) {
+            case "find": prompt(info.getBoolean("ask")); break;
+            case "save":
+                saveExcerpt(doc,info.getInt("page"),info.getString("text"),info.getString("boxes"),value,()->{
+                    if ("matches".equals(mode)) {
+                        int scroll=resultList.getScrollY();
+                        matches(resultQuery,resultAsk,false,resultRows);
+                        View list=resultList;
+                        list.post(()->list.scrollTo(0,scroll));
+                    } else notice("Saved to Notebook.");
+                });
+                break;
+            case "image":
+                if (currentPage!=null) pendingCrop=info;
+                return;
+            default: return;
+        }
+        draft.setText(value);
+        draft.setSelection(value.length());
+    }
 
     @Override void screen(LinearLayout navigation,boolean canBack) {
+        if (currentPage!=null) readerPosition=currentPage.viewport();
+        if (composer!=null) questionDraft=composer.getText().toString();
+        if (doc==null) {
+            readerPosition=null;
+            questionDraft="";
+            worker.execute(()->lastRender=null);
+        }
+        previousPage=nextPage=pageNumber=null;
+        loading=null;
+        pendingCrop=null;
         resultList=null;
+        currentPage=null;
+        filterInput=null;
+        composer=null;
         super.screen(navigation,canBack);
     }
     private int returnPage=-1;
@@ -63,6 +118,9 @@ public final class Reader extends Folio {
         vision = getSharedPreferences("vision",MODE_PRIVATE);
         embedding = getSharedPreferences("embedding",MODE_PRIVATE);
         if (state!=null) {
+            questionDraft=state.getString("composer","");
+            readerPosition=state.getFloatArray("viewport");
+            returnPosition=state.getFloatArray("returnViewport");
             returnPage=state.getInt("returnPage",-1);
             returnBoxes=state.getString("returnBoxes","");
             revealed=state.getBoolean("revealed");
@@ -72,17 +130,27 @@ public final class Reader extends Folio {
             first=state.getLong("first");
             second=state.getLong("second");
         }
-        if (state != null && state.getString("id") != null) open(state.getString("id"),state.getInt("page"),state.getString("boxes",""));
+        if (state!=null && state.getString("id")!=null) {
+            doc=state.getString("id");
+            page=state.getInt("page");
+            highlightBoxes=state.getString("boxes","");
+            boolean results="matches".equals(state.getString("mode")) && state.containsKey("query");
+            if ("history".equals(state.getString("mode"))) history();
+            else if (!results) open(doc,page,highlightBoxes);
+        }
         else if (state != null && state.getInt("notebook",-1)>=0)
             notebook(state.getInt("notebook"),state.getBoolean("studying"));
         else if (state!=null && "settings".equals(state.getString("mode"))) settings();
         else library();
-        if (state!=null && doc!=null && "history".equals(state.getString("mode"))) history();
         if (state!=null && doc!=null && "matches".equals(state.getString("mode")) && state.containsKey("query")) {
             // Reopen exactly the displayed evidence without repeating a metered query.
             matches(state.getString("query"),state.getBoolean("ask"),false,state.getLongArray("rows"));
             View list=resultList;
             if (list!=null) list.post(()->list.scrollTo(0,state.getInt("scroll")));
+        }
+        if (state!=null) {
+            if (filterInput!=null) filterInput.setText(state.getString("filter",""));
+            restoreDraft(state.getBundle("draft"));
         }
         Intent incoming = getIntent();
         if (state!=null && doc==null) worker.execute(()->runOnUiThread(()->{
@@ -114,6 +182,16 @@ public final class Reader extends Folio {
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
+        if (draftPanel!=null && draftPanel.isShowing()) {
+            Bundle info=new Bundle(draftInfo);
+            info.putString("value",draft.getText().toString());
+            out.putBundle("draft",info);
+        }
+        if (filterInput!=null) out.putString("filter",filterInput.getText().toString());
+        out.putString("composer",composer==null?questionDraft:composer.getText().toString());
+        out.putFloatArray("viewport",currentPage==null?readerPosition:currentPage.viewport());
+        out.putFloatArray("returnViewport",returnPosition);
+        if (pendingCrop!=null) out.putBundle("draft",pendingCrop);
         out.putBoolean("sharePending",importConfirmation!=null && importConfirmation.isShowing());
         out.putString("mode",mode);
         if (mode.equals("matches") && resultRows!=null && resultList!=null) {
@@ -212,8 +290,9 @@ public final class Reader extends Folio {
             gap(items,8);
             heading(items,"Library",30);
             gap(items,14);
-            EditText filter=field(items,"Filter by title");
+            EditText filter=filterInput=field(items,"Filter by title");
             filter.setSingleLine();
+            filter.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(500)});
             glyph(filter,R.drawable.folio_search,muted,19);
             gap(items,12);
             java.util.List<View> rows=new ArrayList<>();
@@ -231,6 +310,7 @@ public final class Reader extends Folio {
                     surface(resume,sub,round,line);
                     pad(resume,14,16);
                     buttonRole(resume);
+                    resume.setContentDescription("Continue reading "+clean(title)+", page "+(place+1)+" of "+pages);
                     resume.setOnClickListener(v->open(id,place,""));
                     ImageView cover=new ImageView(this);
                     cover.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
@@ -281,12 +361,10 @@ public final class Reader extends Folio {
         worker.execute(()->{
             if (ticket!=revision) return;
             try {
-                PdfWorker.read(getApplicationContext(),new File(getFilesDir(),id+".pdf"),index,"",(in,count)->{
-                    Bitmap page=PdfWorker.bitmap(in);
-                    in.readFloat(); // No evidence target on a cover.
-                    float k=300f/Math.max(page.getWidth(),page.getHeight());
-                    Bitmap small=Bitmap.createScaledBitmap(page,Math.max(1,(int)(page.getWidth()*k)),
-                        Math.max(1,(int)(page.getHeight()*k)),true);
+                PdfWorker.read(getApplicationContext(),new File(getFilesDir(),id+".pdf"),index,"",true,(in,count)->{
+                    Bitmap small=PdfWorker.bitmap(in);
+                    in.readFloat();
+                    small.prepareToDraw();
                     runOnUiThread(()->{ if (ticket==revision) target.setImageBitmap(small); });
                 });
             } catch (Exception e) {
@@ -402,11 +480,13 @@ public final class Reader extends Folio {
                         else second=entry;
                         notebook(offset,false);
                     });
+                    choice.setSelected(chosen);
                     if (chosen) glyph(choice,R.drawable.folio_check,olive,18);
                     TextView snippet=quote(item,body,18);
                     snippet.setMaxLines(4);
                     snippet.setEllipsize(android.text.TextUtils.TruncateAt.END);
                     snippet.setTextIsSelectable(false);
+                    snippet.setSelected(chosen);
                     snippet.setOnClickListener(v->choice.performClick());
                     gap(item,12);
                     continue;
@@ -465,7 +545,7 @@ public final class Reader extends Folio {
                 gap(item,20);
             }
         }
-        if (!paired && (offset>0 || more)) {
+        if (!paired && (study || offset>0 || more)) {
             divider(root);
             LinearLayout nav=row(root);
             pad(nav,8,5);
@@ -857,13 +937,105 @@ public final class Reader extends Folio {
         }
     }
 
+    // Serialize access on worker. A source sheet and its reader use exactly the same pixels.
+    private static final class Render {
+        String id,boxes;
+        int page,count;
+        Bitmap bitmap;
+        float focus;
+    }
+    private Render lastRender;
+
+    private Render render(String id,int index,String boxes) throws Exception {
+        Render old=lastRender;
+        if (old!=null && old.page==index && old.id.equals(id) && old.boxes.equals(boxes)) return old;
+        lastRender=null;
+        Render result=new Render();
+        result.id=id;
+        result.page=index;
+        result.boxes=boxes;
+        PdfWorker.read(getApplicationContext(),new File(getFilesDir(),id+".pdf"),index,boxes,(in,count)->{
+            result.count=count;
+            result.bitmap=PdfWorker.bitmap(in);
+            float target=in.readFloat();
+            if (!Float.isFinite(target)) throw new IOException();
+            result.focus=Math.max(0,Math.min(1,target));
+        });
+        result.bitmap.prepareToDraw();
+        lastRender=result;
+        return result;
+    }
+
+    private TextView loading;
+    private Button previousPage,nextPage,pageNumber;
+    private Bundle pendingCrop;
+
     void open(String id,int index,String boxes) {
-        int ticket=++revision;
+        if (doc!=null && (!doc.equals(id) || page!=index || !highlightBoxes.equals(boxes))) readerPosition=null;
+        boolean reuse=currentPage!=null && id.equals(doc);
         doc=id;
         page=index;
         mode="reader";
         highlightBoxes=boxes;
         prefs.edit().putInt(id,returnPage<0?index:returnPage).putString("recent",id).apply();
+        if (!reuse) readerLayout(id);
+        int ticket=++revision;
+        PageImage image=currentPage;
+        image.animate().cancel();
+        image.setTranslationY(0);
+        image.setAlpha(1f);
+        image.turn=null;
+        image.setImageDrawable(null);
+        image.setVisibility(View.VISIBLE);
+        image.restore(readerPosition);
+        image.setContentDescription("PDF page "+(index+1));
+        loading.setText(R.string.opening);
+        loading.setVisibility(View.INVISIBLE);
+        // Short reads should never flash a loading message.
+        image.postDelayed(()->{
+            if (ticket==revision && image.getDrawable()==null) loading.setVisibility(View.VISIBLE);
+        },180);
+        previousPage.setEnabled(index>0);
+        previousPage.setAlpha(index>0?1f:.35f);
+        nextPage.setEnabled(false);
+        nextPage.setAlpha(.35f);
+        pageNumber.setEnabled(false);
+        pageNumber.setText(String.format(Locale.getDefault(),"%d",index+1));
+        worker.execute(()->{
+            if (ticket!=revision) return;
+            try {
+                Render result=render(id,index,boxes);
+                runOnUiThread(()->{
+                    if (ticket!=revision) return;
+                    loading.setVisibility(View.INVISIBLE);
+                    image.focusY=result.focus;
+                    image.setImageBitmap(result.bitmap);
+                    int count=result.count;
+                    pageNumber.setText(getString(R.string.page_position,index+1,count));
+                    pageNumber.setContentDescription("Page "+(index+1)+" of "+count+". Go to page");
+                    pageNumber.setOnClickListener(v->goTo(id,count));
+                    pageNumber.setEnabled(true);
+                    nextPage.setEnabled(index+1<count);
+                    nextPage.setAlpha(nextPage.isEnabled()?1:.35f);
+                    image.turn=by->{ if (index+by>=0 && index+by<count) open(id,index+by,""); };
+                    if (!boxes.isEmpty()) enter(image);
+                    if (pendingCrop!=null) {
+                        Bundle info=pendingCrop;
+                        pendingCrop=null;
+                        preview(image,id,index,info.getParcelable("region",RectF.class),info.getString("value",""));
+                    }
+                });
+            } catch (Exception e) {
+                runOnUiThread(()->{ if (ticket==revision) {
+                    loading.setText(R.string.cannot_read);
+                    loading.setVisibility(View.VISIBLE);
+                    image.setVisibility(View.INVISIBLE);
+                }});
+            }
+        });
+    }
+
+    private void readerLayout(String id) {
         screen(null,true);
         String backTo=returnPage>=0?"Conversation":notebookOffset>=0?
             comparing?"Compare":studying?"Study":"Notebook":"Library";
@@ -872,12 +1044,15 @@ public final class Reader extends Folio {
                 page=returnPage;
                 highlightBoxes=returnBoxes;
                 returnPage=-1;
+                readerPosition=returnPosition;
+                returnPosition=null;
+                currentPage=null;
                 history();
             } else if (notebookOffset>=0) notebook(notebookOffset,studying);
             else library();
         };
         LinearLayout top=bar(title(id),backTo,up);
-        icon(top,R.drawable.folio_text,"Page text",()->pageText(id,index));
+        icon(top,R.drawable.folio_text,"Page text",()->pageText(id,page));
         icon(top,R.drawable.folio_search,"Find",()->prompt(false));
         icon(top,R.drawable.folio_layers,"Index",()->index(id));
         divider(root);
@@ -885,65 +1060,32 @@ public final class Reader extends Folio {
         canvas.setBackgroundColor(paper);
         pad(canvas,10,10);
         flex(root,canvas);
-        TextView loading=new TextView(this);
+        loading=new TextView(this);
         loading.setText(R.string.opening);
         loading.setTextColor(muted);
         loading.setTypeface(regular);
         loading.setGravity(Gravity.CENTER);
         canvas.addView(loading,FILL,FILL);
-        PageImage image=new PageImage(this);
-        image.setContentDescription("PDF page "+(index+1));
+        PageImage image=currentPage=new PageImage(this);
         image.setTooltipText("Double-tap or pinch to zoom");
         canvas.addView(image,FILL,FILL);
         divider(root);
         LinearLayout nav=row(root);
         pad(nav,4,5);
-        Button prev=icon(nav,R.drawable.folio_left,"Previous",()->open(id,index-1,""));
-        prev.setEnabled(index>0);
-        if (index==0) prev.setAlpha(.35f);
-        Button number=button(nav,""+(index+1));
-        number.setTypeface(mono);
-        number.setTextSize(13);
-        number.setContentDescription("Go to page");
-        pad(number,4,0);
-        Button next=icon(nav,R.drawable.folio_right,"Next",()->open(id,index+1,""));
-        next.setEnabled(false);
-        next.setAlpha(.35f);
+        previousPage=icon(nav,R.drawable.folio_left,"Previous",()->open(id,page-1,""));
+        pageNumber=button(nav,"");
+        pageNumber.setTypeface(mono);
+        pageNumber.setTextSize(13);
+        pageNumber.setContentDescription("Go to page");
+        pad(pageNumber,4,0);
+        nextPage=icon(nav,R.drawable.folio_right,"Next",()->open(id,page+1,""));
         flex(nav,new Space(this));
-        icon(nav,R.drawable.folio_crop,"Ask about visible area",()->preview(image,id,index));
+        icon(nav,R.drawable.folio_crop,"Ask about visible area",()->preview(image,id,page,image.visiblePage(),""));
         if (returnPage<0) {
             Button ask=primary(nav,"Ask",this::history);
             pad(ask,14,6);
             glyph(ask,R.drawable.folio_chat,onAccent,18);
         } else icon(nav,R.drawable.folio_chat,"Return to conversation",up);
-        worker.execute(()->{
-            if (ticket!=revision) return;
-            try {
-                PdfWorker.read(getApplicationContext(),new File(getFilesDir(),id+".pdf"),index,boxes,(in,count)->{
-                    Bitmap bitmap=PdfWorker.bitmap(in);
-                    float target=in.readFloat();
-                    if (!Float.isFinite(target)) throw new IOException();
-                    runOnUiThread(()->{
-                        if (ticket!=revision) return;
-                        loading.setVisibility(View.GONE);
-                        image.focusY=Math.max(0,Math.min(1,target));
-                        image.setImageBitmap(bitmap);
-                        number.setText(getString(R.string.page_position,index+1,count));
-                        number.setContentDescription("Page "+(index+1)+" of "+count+". Go to page");
-                        number.setOnClickListener(v->goTo(id,count));
-                        next.setEnabled(index+1<count);
-                        next.setAlpha(next.isEnabled()?1:.35f);
-                        image.turn=by->{ if (index+by>=0 && index+by<count) open(id,index+by,""); };
-                        if (!boxes.isEmpty()) enter(image);
-                    });
-                });
-            } catch (Exception e) {
-                runOnUiThread(()->{ if (ticket==revision) {
-                    loading.setText(R.string.cannot_read);
-                    image.setVisibility(View.GONE);
-                }});
-            }
-        });
     }
 
     private void goTo(String id,int count) {
@@ -965,34 +1107,45 @@ public final class Reader extends Folio {
         });
     }
 
-    private void preview(PageImage image,String id,int index) {
-        RectF r=image.visiblePage();
+    private void preview(PageImage image,String id,int index,RectF r,String initial) {
         if (r==null) { notice("Wait for the page to open."); return; }
         Bitmap pageBitmap=((android.graphics.drawable.BitmapDrawable)image.getDrawable()).getBitmap();
         int w=pageBitmap.getWidth(), h=pageBitmap.getHeight();
         int x=Math.round(r.left*w), y=Math.round(r.top*h);
-        Bitmap crop=Bitmap.createBitmap(pageBitmap,x,y,Math.round(r.right*w)-x,Math.round(r.bottom*h)-y);
-        float factor=Math.min(1,1024f/Math.max(crop.getWidth(),crop.getHeight()));
-        Bitmap preview=Bitmap.createScaledBitmap(crop,Math.max(1,Math.round(crop.getWidth()*factor)),
-            Math.max(1,Math.round(crop.getHeight()*factor)),true);
+        Rect source=new Rect(x,y,Math.max(x+1,Math.round(r.right*w)),Math.max(y+1,Math.round(r.bottom*h)));
         String boxes="view:"+r.left+" "+r.top+" "+r.right+" "+r.bottom;
         LinearLayout form=form();
         ImageView sample=new ImageView(this);
-        sample.setImageBitmap(preview);
+        sample.setScaleType(ImageView.ScaleType.FIT_CENTER);
         sample.setContentDescription("Selected area of page "+(index+1));
         form.addView(sample,new LinearLayout.LayoutParams(-1,dp(180)));
         gap(form,12);
         EditText query=field(form,"Question about this image");
+        query.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(500)});
         Dialog d=panel("Page "+(index+1),form,false);
+        worker.execute(()->{
+            if (!d.isShowing()) return;
+            float factor=Math.min(1,1024f/Math.max(source.width(),source.height()));
+            Bitmap crop=Bitmap.createBitmap(Math.max(1,Math.round(source.width()*factor)),
+                Math.max(1,Math.round(source.height()*factor)),Bitmap.Config.ARGB_8888);
+            new Canvas(crop).drawBitmap(pageBitmap,source,new Rect(0,0,crop.getWidth(),crop.getHeight()),
+                new Paint(Paint.FILTER_BITMAP_FLAG));
+            crop.prepareToDraw();
+            runOnUiThread(()->{ if (d.isShowing()) sample.setImageBitmap(crop); });
+        });
         if (!vision.contains("key")) {
             query.setVisibility(View.GONE);
             label(form,"Pinch to crop in the reader before sending an image.",15);
             primary(form,"Set up images",()->{d.dismiss(); configure(2);});
             return;
         }
+        track(d,query,"image").putParcelable("region",r);
+        query.setText(initial);
         String provider=Answers.provider(vision);
         label(form,"Send this area and question to "+provider+"? Charges may apply.",15);
         primary(form,"Send image",()->{
+                if (sample.getDrawable()==null) { notice("Wait for the preview."); return; }
+                Bitmap preview=((android.graphics.drawable.BitmapDrawable)sample.getDrawable()).getBitmap();
                 String question=query.getText().toString().trim();
                 if (question.isEmpty() || question.length()>500) { notice("Enter a question up to 500 characters."); return; }
                 d.dismiss();
@@ -1019,15 +1172,23 @@ public final class Reader extends Folio {
 
     private void evidence(String id,int index,String boxes) {
         LinearLayout form=form();
-        TextView status=label(form,"Opening evidence…",15);
+        FrameLayout frame=new FrameLayout(this);
+        form.addView(frame,FILL,dp(wide?160:290));
+        TextView status=new TextView(this);
+        status.setText(R.string.opening);
+        status.setTextColor(muted);
+        status.setGravity(Gravity.CENTER);
         PageImage preview=new PageImage(this);
         preview.setContentDescription("Evidence on page "+(index+1)+". Double-tap to zoom.");
         preview.setBackgroundColor(paper);
-        form.addView(preview,FILL,dp(wide?160:290));
+        frame.addView(preview,FILL,FILL);
+        frame.addView(status,FILL,FILL);
         gap(form,12);
         Dialog d=panel("Source · p. "+(index+1),form,false);
         primary(form,"Open in reader",()->{
             d.dismiss();
+            returnPosition=readerPosition;
+            readerPosition=null;
             returnPage=page;
             returnBoxes=highlightBoxes;
             open(id,index,boxes);
@@ -1035,18 +1196,14 @@ public final class Reader extends Folio {
         worker.execute(()->{
             if (!d.isShowing()) return;
             try {
-                PdfWorker.read(getApplicationContext(),new File(getFilesDir(),id+".pdf"),index,boxes,(in,n)->{
-                    Bitmap bitmap=PdfWorker.bitmap(in);
-                    float target=in.readFloat();
-                    if (!Float.isFinite(target)) throw new IOException();
-                    runOnUiThread(()->{
-                        if (!d.isShowing()) return;
-                        status.setVisibility(View.GONE);
-                        preview.focusY=Math.max(0,Math.min(1,target));
-                        preview.fitWidth=true;
-                        preview.setImageBitmap(bitmap);
-                        enter(preview);
-                    });
+                Render result=render(id,index,boxes);
+                runOnUiThread(()->{
+                    if (!d.isShowing()) return;
+                    status.setVisibility(View.INVISIBLE);
+                    preview.focusY=result.focus;
+                    preview.fitWidth=true;
+                    preview.setImageBitmap(result.bitmap);
+                    enter(preview);
                 });
             } catch (Exception e) { runOnUiThread(()->status.setText(R.string.cannot_read)); }
         });
@@ -1101,6 +1258,10 @@ public final class Reader extends Folio {
         question.setText(initial);
         gap(form,16);
         Dialog d=panel("Save to Notebook",form,false);
+        Bundle info=track(d,question,"save");
+        info.putInt("page",index);
+        info.putString("text",text);
+        info.putString("boxes",boxes);
         Button submit=primary(form,"Save",()->{
             try {
                 db.execSQL("INSERT OR IGNORE INTO saved VALUES(?,?,?,?,?)",
@@ -1197,7 +1358,10 @@ public final class Reader extends Folio {
             Button choose=primary(compose,"Set up answers",()->configure(0));
             choose.setLayoutParams(new LinearLayout.LayoutParams(FILL,WRAP));
         } else {
-            EditText input=field(compose,"Ask about this PDF");
+            EditText input=composer=field(compose,"Ask about this PDF");
+            input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(500)});
+            input.setText(questionDraft);
+            input.setSelection(input.length());
             LinearLayout bottom=row(compose);
             TextView provider=text(bottom,Answers.provider(prefs)+" · "+prefs.getString("model",""),medium,14,muted);
             ellipsis(provider);
@@ -1215,12 +1379,17 @@ public final class Reader extends Folio {
         glyph(input,R.drawable.folio_search,muted,18);
         gap(form,14);
         Dialog dialog=panel(ask?"Ask this PDF":"Find a passage",form,false);
+        track(dialog,input,"find").putBoolean("ask",ask);
         Runnable go=()->{
             if (input.getText().toString().isBlank()) {input.setError("Enter a search term."); return;}
             dialog.dismiss();
             submit(input,ask);
         };
-        input.setOnEditorActionListener((v,action,e)->{ go.run(); return true; });
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(500)});
+        input.setOnEditorActionListener((v,action,e)->{
+            if (e==null || e.getAction()==KeyEvent.ACTION_DOWN) go.run();
+            return true;
+        });
         primary(form,"Find passages",go);
         showKeyboard(input);
     }

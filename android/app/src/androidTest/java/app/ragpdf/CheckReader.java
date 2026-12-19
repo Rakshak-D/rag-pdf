@@ -70,6 +70,15 @@ public final class CheckReader extends Instrumentation {
         image.performClick();
     }
 
+    private EditText dialogInput(View root) {
+        for (View window:android.view.inspector.WindowInspector.getGlobalWindowViews()) {
+            if (window==root) continue;
+            View field=find(window,"input");
+            if (field!=null) return (EditText)field;
+        }
+        return null;
+    }
+
     private void checkPageText(View root) {
         press(root,"Page text");
         waitForIdleSync();
@@ -262,6 +271,7 @@ public final class CheckReader extends Instrumentation {
                 runOnMainSync(() -> {
                     ImageView image = (ImageView)find(root,null);
                     if (image == null || !"PDF page 2".contentEquals(image.getContentDescription())) return;
+                    if (image.getImageAlpha()!=255) return;
                     Bitmap bitmap = ((BitmapDrawable)image.getDrawable()).getBitmap();
                     for (int y=260;y<306;y++) for (int x=150;x<400;x++) {
                         int pixel = bitmap.getPixel(x,y);
@@ -374,6 +384,23 @@ public final class CheckReader extends Instrumentation {
                     semantic="load+build "+(built-begin)/1000000+" ms, cancel+rank "+(queried-cancellation)/1000000+" ms, loaded PSS "+modelPss+" KiB";
                 }
             }
+            for (int i=0;i<50 && find(root,null)==null;i++) Thread.sleep(100);
+            if (find(root,null)==null) throw new AssertionError("source not ready");
+            RectF[] before=new RectF[1];
+            runOnMainSync(()->{
+                PageImage page=(PageImage)find(root,null);
+                page.performClick();
+                long now=android.os.SystemClock.uptimeMillis();
+                for (int i=0;i<3;i++) {
+                    int action=i==0?MotionEvent.ACTION_DOWN:i==1?MotionEvent.ACTION_MOVE:MotionEvent.ACTION_UP;
+                    MotionEvent event=MotionEvent.obtain(now,now+i*100,action,500-i*86,800-i*72,0);
+                    page.onTouchEvent(event);
+                    event.recycle();
+                }
+                before[0]=page.visiblePage();
+            });
+            press(root,"Find");
+            runOnMainSync(()->dialogInput(root).setText("unsent quartz"));
             ActivityMonitor monitor=addMonitor(Reader.class.getName(),null,false);
             if (rotate) runOnMainSync(()->reader.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE));
             else runOnMainSync(reader::recreate);
@@ -384,9 +411,35 @@ public final class CheckReader extends Instrumentation {
             for (int i=0;i<50 && find(rotated,null)==null;i++) Thread.sleep(100);
             if (find(rotated,null)==null || !"PDF page 2".contentEquals(find(rotated,null).getContentDescription()))
                 throw new AssertionError("lost source after rotation");
+            waitForIdleSync();
+            String[] failure={null};
+            runOnMainSync(()->{
+                Reader activity=(Reader)landscape;
+                if (((View)activity.root.getParent()).getPaddingLeft()<activity.dp(activity.gutter))
+                    failure[0]="lost gutter";
+                RectF after=((PageImage)find(rotated,null)).visiblePage();
+                EditText draft=dialogInput(rotated);
+                if (after.width()>=.99f || Math.abs(after.centerX()-before[0].centerX())>.025f ||
+                        Math.abs(after.centerY()-before[0].centerY())>.025f)
+                    failure[0]="viewport "+before[0]+" -> "+after;
+                if (draft==null || !"unsent quartz".contentEquals(draft.getText()))
+                    failure[0]="search draft lost, "+failure[0];
+                if (draft!=null) find(draft.getRootView(),"Close").performClick();
+            });
+            if (failure[0]!=null) throw new AssertionError(failure[0]);
             capture(rotated,rotate?"landscape":"recreated");
+            if (rotate) {
+                // A new Share activity follows the device orientation. Let the rotation
+                // finish first so we never poll a detached window for the imported page.
+                ActivityMonitor portrait=addMonitor(Reader.class.getName(),null,false);
+                runOnMainSync(()->landscape.setRequestedOrientation(android.content.pm.ActivityInfo.SCREEN_ORIENTATION_PORTRAIT));
+                Activity restored=waitForMonitorWithTimeout(portrait,5000);
+                removeMonitor(portrait);
+                if (restored==null) throw new AssertionError("return to portrait");
+                waitForIdleSync();
+            }
             share(context,other);
-            report.putString("stream","PASS share, Compare, "+(rotate?"rotation":"activity recreation")+", mocked text/image/embedding, quota, disconnect, Notebook, Study, 100 pages "+manyMs+" ms, previous key recovered "+restart+", import, deduplication, FTS, highlight geometry, selectable text, zoom, pinch, key storage, corrupt PDF. Import "+(indexed-start)/1000000+" ms. MiniLM "+semantic);
+            report.putString("stream","PASS share, Compare, viewport and draft, "+(rotate?"rotation":"activity recreation")+", mocked text/image/embedding, quota, disconnect, Notebook, Study, 100 pages "+manyMs+" ms, previous key recovered "+restart+", import, deduplication, FTS, highlight geometry, selectable text, zoom, pinch, key storage, corrupt PDF. Import "+(indexed-start)/1000000+" ms. MiniLM "+semantic);
             finish(Activity.RESULT_OK,report);
         } catch (Throwable t) {
             report.putString("stream","FAIL " + t);

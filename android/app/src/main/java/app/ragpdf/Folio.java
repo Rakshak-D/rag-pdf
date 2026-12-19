@@ -70,6 +70,8 @@ abstract class Folio extends Activity {
         getWindow().setBackgroundDrawable(new ColorDrawable(desk));
         deskView=column();
         deskView.setBackgroundColor(desk);
+        // A theme recreation can reuse a decor window without another inset dispatch.
+        pad(deskView,gutter,gutter);
         deskView.setOnApplyWindowInsetsListener((v,insets)->{
             Insets pad=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.ime()|WindowInsets.Type.displayCutout());
             int g=dp(gutter);
@@ -77,6 +79,7 @@ abstract class Folio extends Activity {
             return insets;
         });
         setContentView(deskView);
+        if (state!=null) deskView.post(deskView::requestApplyInsets);
         int bars=WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS|WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
         getWindow().getInsetsController().setSystemBarsAppearance(dark?0:bars,bars);
     }
@@ -136,6 +139,8 @@ abstract class Folio extends Activity {
             else getOnBackInvokedDispatcher().unregisterOnBackInvokedCallback(backHandler);
             handlingBack=canBack;
         }
+        if (getCurrentFocus() instanceof EditText)
+            getWindow().getInsetsController().hide(WindowInsets.Type.ime());
         deskView.removeAllViews();
         deskView.setOrientation(wide?LinearLayout.HORIZONTAL:LinearLayout.VERTICAL);
         root=column();
@@ -352,8 +357,8 @@ abstract class Folio extends Activity {
         dialog.setCanceledOnTouchOutside(true);
         dialog.setOwnerActivity(this);
         panels.add(dialog);
-        dialog.show();
         win.setLayout(Math.min(dp(520),getResources().getDisplayMetrics().widthPixels-dp(16)),WRAP);
+        dialog.show();
         enter(wrap);
         return dialog;
     }

@@ -25,6 +25,7 @@ public final class PdfWorker extends Service {
                 ParcelFileDescriptor pipe = data.readFileDescriptor();
                 int index = data.readInt();
                 String boxes = data.readString();
+                boolean cover = data.readInt()!=0;
                 new Thread(() -> {
                     Handler handler = new Handler(Looper.getMainLooper());
                     Runnable abort = () -> android.os.Process.killProcess(android.os.Process.myPid());
@@ -37,7 +38,7 @@ public final class PdfWorker extends Service {
                         if (count < 1 || count > 500) throw new IOException();
                         out.writeInt(count);
                         if (index < 0) extract(reader,out);
-                        else try (PdfRenderer.Page p = reader.openPage(index)) { draw(p,boxes,out); }
+                        else try (PdfRenderer.Page p = reader.openPage(index)) { draw(p,boxes,cover,out); }
                         out.writeInt(END);
                     } catch (Exception ignored) {
                         // The receiver treats truncated frames as a failed operation.
@@ -71,8 +72,8 @@ public final class PdfWorker extends Service {
         }
     }
 
-    private static void draw(PdfRenderer.Page p,String boxes,DataOutputStream out) throws IOException {
-        float scale = Math.min(3f,2048f/Math.max(p.getWidth(),p.getHeight()));
+    private static void draw(PdfRenderer.Page p,String boxes,boolean cover,DataOutputStream out) throws IOException {
+        float scale = Math.min(3f,(cover?300f:2048f)/Math.max(p.getWidth(),p.getHeight()));
         int width = Math.max(1,Math.round(p.getWidth()*scale));
         int height = Math.max(1,Math.round(p.getHeight()*scale));
         Bitmap bitmap = Bitmap.createBitmap(width,height,Bitmap.Config.ARGB_8888);
@@ -124,6 +125,10 @@ public final class PdfWorker extends Service {
     }
 
     static void read(Context context,File file,int index,String boxes,Sink sink) throws Exception {
+        read(context,file,index,boxes,false,sink);
+    }
+
+    static void read(Context context,File file,int index,String boxes,boolean cover,Sink sink) throws Exception {
         CompletableFuture<IBinder> ready = new CompletableFuture<>();
         ServiceConnection connection = new ServiceConnection() {
             public void onServiceConnected(ComponentName name,IBinder service) { ready.complete(service); }
@@ -144,6 +149,7 @@ public final class PdfWorker extends Service {
                         args.writeFileDescriptor(write.getFileDescriptor());
                         args.writeInt(index);
                         args.writeString(boxes);
+                        args.writeInt(cover?1:0);
                         if (!binder.transact(READ,args,null,IBinder.FLAG_ONEWAY)) throw new IOException();
                     } finally { args.recycle(); }
                 }
