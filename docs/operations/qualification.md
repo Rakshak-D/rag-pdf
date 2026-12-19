@@ -80,7 +80,7 @@ No real-provider requests or credit consumption. The configured model must accep
 
 ## Qualification evidence
 
-All artifacts and screenshots from this run are in the ignored local directory `.local-temp/v1-evidence/`. They are not part of Git history.
+The original packages and intermediate screenshots were retired. See [current artifacts](v1-final.md#local-artifacts) and the retained desktop baselines under `.local-temp/delivery/evidence/before/`.
 
 | Area | Classification | Evidence or next gate |
 |---|---|---|
@@ -100,7 +100,7 @@ All artifacts and screenshots from this run are in the ignored local directory `
 
 * Before changes, 427 product tests passed and the POSIX-only test skipped. 66 UI tests passed and production build succeeded. After changes, 445 passed, one POSIX skip and a Starlette TestClient deprecation warning. UI 66 passed, build successful, 37 browser journeys passed. Ruff comparison unchanged at 164 recorded findings. Runtime pip-audit and npm audit --omit=dev reported no known vulnerabilities. These exclude historical research and do not establish overall security.
 * Intermediate failures included a shared pytest scratch path, an Ollama transport call that broke a keyword-only test double, a checkbox reverting before the async save, and an outline indicator preceding page movement. Isolated temporary directories, restored call semantics, immediate feedback with rollback and coordinated scroll targeting fixed them. Android returned empty text bounds on the emulator. The fallback now checks actual rendered match pixels in instrumentation. Android lintDebug reports no issues. Gradle reports deprecations ahead of Gradle 10.
-* Before screenshots include before-settings1366.png and before-library390.png. After screenshots include cloud-settings1366.png, cloud-settings390.png, windows-current.png and android-match.png. Android capture is the Activity decor drawn during instrumentation, not an OS screenshot. Browser logs record the interaction runs.
+* The early Android capture used the activity decor. The latest [Android evidence](android-design.md) includes device screenshots.
 
 **Performance probe.** Run `python scripts/product_probe.py` in the development environment with psutil installed. For comparison export backend/product and tests/support from 4ebacc1 to a temporary directory using git archive. Invoke the same script by absolute path from that directory, then from this checkout. Three alternating pairs on this Windows machine, fresh storage each time, concurrent test load and uncontrolled filesystem caches. Medians below. A deterministic fake supplies embeddings. This is a smoke measurement, not a speedup claim.
 
@@ -115,7 +115,7 @@ All artifacts and screenshots from this run are in the ignored local directory `
 
 An isolated first baseline run before implementation took 1.047 s to health and 328 ms to ready, illustrating load variance. The extracted Windows engine reached health in 1.147 s in a separate run. Android emulator cold Activity launch reported 229 ms after reinstall. No controlled warm/cold breakdown, peak RAM, GPU, real generation latency, multilingual retrieval, model cost, physical battery or thermal results.
 
-**Local builds.** Verify with `Get-FileHash` in PowerShell. The ZIP contained 1,477 files and 124,201,653 extracted bytes. No PDF, database, credential blob, keystore or model-weight files were found in the extension scan. Android apksigner verified the debug signature.
+**Historical hashes.** The ZIP contained 1,477 files and 124,201,653 extracted bytes. No PDF, database, credential blob, keystore or model-weight files were found in the extension scan. Android apksigner verified the debug signature.
 
 | File | Bytes | SHA-256 |
 |---|---:|---|

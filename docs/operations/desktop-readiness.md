@@ -2,7 +2,7 @@
 
 The [optional hosted interface](hosted.md) runs in a browser tab. Use the local launcher for offline reading and desktop installation.
 
-The supported local entry point is a loopback web application. The [experimental Windows bundle](qualification.md) uses a WebView2 host and embedded CPython. Its launcher starts one Starlette server and serves the existing React and PDF.js interface. Ollama runs separately. An installed Edge site window can give the browser interface a standalone window while the Python launcher remains responsible for the server.
+The supported local entry point is a loopback web application. The [experimental Windows bundle](v1-final.md) uses a WebView2 host and embedded CPython. Its launcher starts one Starlette server and serves the existing React and PDF.js interface. Ollama runs separately. An installed Edge site window can give the browser interface a standalone window while the Python launcher remains responsible for the server.
 
 ## Native host options
 

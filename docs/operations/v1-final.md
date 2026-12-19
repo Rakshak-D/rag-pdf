@@ -4,15 +4,15 @@
 
 ## Local artifacts
 
-Files are under `.local-temp/v1-final` in this checkout and excluded from Git. Check `Get-FileHash -Algorithm SHA256 <path>` before installation. Compare against a trusted copy of these hashes. Local checksums alone do not establish publisher identity.
+Use `.local-temp/delivery/` in this checkout. It contains the unchanged Windows ZIP, the [current Android APKs and device checks](android-design.md#installation-and-reproduction), `SHA256SUMS.txt`, `benchmarks/` and `evidence/`. Compare the digests in Git with the local files before installation. Local hashes alone cannot establish publisher identity.
 
 | File | Bytes | SHA-256 |
 |---|---:|---|
 | RAG-PDF-Windows-x64.zip | 61,201,116 | a7d4a056be14e646249c09cefde5da9a3ec589f3abae8b125f4c7beb447a1460 |
-| RAG-PDF-arm64-debug.apk | 22,223,565 | c760d060f602906162021b4d4afaf4eface43e37f271a4345fb2a781457000e2 |
-| RAG-PDF-x86_64-debug.apk | 26,047,495 | f54cdb5b82ae2286764ed86d9582083dc7f43169223e209acaaaae25affc04e9 |
 
-Both APKs pass apksigner v2 verification and zipalign with 16 KiB page alignment. The debug signer SHA-256 fingerprint is `945a34c5fdef798eee9719265f2e16838c3faeefd0ddb69abbd9fb3c1633df36`. The bytecode in all four DEX entries matches across builds. Native code differs. The verifier checks CRCs, safe member names, unwanted files, packaged notice hashes, ABI membership and ELF LOAD alignment. The APKs contain 19,448,264 and 23,272,344 bytes of native runtime libraries respectively. Selecting the intended ABI reduced the earlier 45.54 MB universal package to 22.22 MB for ARM64. No model weights or evaluation PDFs are packaged.
+The superseded versionCode 3 builds established the ABI split. ARM64 dropped from 45.54 MB universal to 22.22 MB. Neither APK included model weights or test PDFs. Both passed the signature, archive, notice and native alignment checks.
+
+On 19 December the preserved ZIP passed 37 notice hash checks and extracted engine probes for both keyword search and MiniLM across restarts. The product suite passed 464 tests with one skip and a Starlette warning. The frontend build, 66 Vitest tests and 38 Edge journeys passed. The normal Windows executable, clean-machine install, physical Android and live-provider gates remain open. The matrix and measurements below record the 18 December checkpoint.
 
 ## Acceptance matrix
 
@@ -84,7 +84,7 @@ The web synthetic engine reached health in 1.56 s. Ten pages reached ready in 69
 
 The 1080 × 2340 Android 15 software-rendered emulator reported 17 janky frames of 53 across launches and resumes, median 24 ms and p95 121 ms. This small sample includes window transitions. Smoothness on hardware remains an open gate. API 37 Google ATD repeatedly aborted Android system_server in the graphics mapper while freezing the display for rotation. Changing emulator graphics backends did not resolve the assertion. The same APK and explicit rotation check passed on Android 15 AOSP, including page 2 geometry in landscape. Both emulators passed activity recreation. We used private pre-seeded MiniLM weights, a synthetic share grant to the app, a broken file, duplicate imports, cancellation, mock quota and connection failures. Repeated instrumentation recovered a synthetic Keystore value across processes. Six pre-existing synthetic PDFs survived the upgrade from versionCode 2 on API 37. No destructive downgrade was attempted. Interrupting a live request, provider-side cancellation and arbitrary process death during a database commit remain unqualified.
 
-Evidence in the local folder includes windows.png, windows-reader.png, preview.png, source.png, search.png, android-*.png, preview.webm and android.mp4. The recordings decoded fully, 213 and 326 frames respectively. The Android stills are activity decor captures. Repeated synthetic imports can produce the same text from distinct fixture PDFs. The reader returns from a source to the active comparison or study list. The MP4 is emulator screen recording. The browser recording uses the synthetic Orbit fixture. See retrieval.jsonl for per-question ranks.
+See `evidence/desktop/` for the Windows host and web captures, `evidence/web-preview.webm` for the synthetic Orbit journey and `benchmarks/retrieval.jsonl` for per-question ranks. The archived Android pass used activity decor stills and a 326-frame emulator clip. The retained Android workflow recording supersedes that clip. Repeated synthetic imports can produce the same text from distinct fixture PDFs.
 
 ## Security assessment
 
@@ -112,7 +112,7 @@ Automatic approval review previously rejected launching the ordinary RAG-PDF.exe
 
 ### Android physical evaluation
 
-1. Use an Android 15 or later ARM64 test device with space for the APK, document copies and indexes. Verify the ARM64 hash. Install the local debug build using the package installer or `adb -s SERIAL install -r RAG-PDF-arm64-debug.apk`. It is app.ragpdf.debug, versionCode 3, versionName 1.0.2. Retaining data requires the same package and signing key. Stop on a signature mismatch. Uninstall removes the private library. There is no supported mobile export. Use synthetic fixtures.
+1. Use an Android 15 or later ARM64 test device with space for the APK, document copies and indexes. Verify the ARM64 hash. Install the local debug build using the package installer or `adb -s SERIAL install -r RAG-PDF-arm64-debug.apk`. See the [current package and signer](android-design.md#installation-and-reproduction). Retaining data requires the same package and signing key. Stop on a signature mismatch. Uninstall removes the private library. There is no supported mobile export. Use synthetic fixtures.
 2. In airplane mode, import the sample with the picker and through a file manager's Share action. Remove the original test copy from the source provider and confirm that the app-owned copy still opens after restart. Verify duplicate detection, page count, pinch, double-tap, pan, rotation, system Back, keyboard, insets, large text and TalkBack.
 3. Use Find → Save, enter a study question, open Notebook → Study and reveal the quote. Save a second document's passage, choose Compare and select both. Follow each source and return. Confirm the highlight and page. Verify removal only after confirmation. Compare presents saved text without making a provider call.
 4. With explicit download consent choose Index → MiniLM. Disconnect and compare exact and synonym searches. Cancel a rebuild and check the previous search space. Interrupt import, repeat it and verify recovery. Test a corrupt PDF, a scanned document, a long book and low storage. The app bounds imports to 64 MiB and 500 pages, and vector builds to 5,000 passages. No OCR guarantee.
@@ -138,10 +138,10 @@ python -m scripts.desktop_probe EXTRACTED_DIRECTORY --encoders .local-temp/encod
 python -m scripts.desktop_probe EXTRACTED_DIRECTORY
 gradle -p android -PtargetAbi=x86_64 :app:lintDebug :app:assembleDebug :app:assembleDebugAndroidTest
 gradle -p android -PtargetAbi=arm64-v8a :app:lintDebug :app:assembleDebug
-python scripts/verify_distribution.py (Get-ChildItem .local-temp/v1-final/RAG-PDF*).FullName
+python scripts/verify_distribution.py (Get-ChildItem .local-temp/delivery/RAG-PDF*).FullName
 ```
 
-Start `python scripts/observe_smoke.py` in a second terminal just before the smoke build. The hosted build uses the same Vite assets and retains the existing [pairing boundary](hosted.md). Recording the browser flow requires an existing .local-temp/v1-final directory, Playwright video support and RAG_PDF_RECORD=1 for the focused test with `-- --grep "fresh library"`. No files are deployed. The offline evaluator expects preinstalled model folders and the paper with SHA-256 bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697. Only the hash and relevance judgments are tracked.
+Start `python scripts/observe_smoke.py` in a second terminal just before the smoke build. The hosted build uses the same Vite assets and retains the existing [pairing boundary](hosted.md). Recording the browser flow requires Playwright video support and RAG_PDF_RECORD=1 for the focused test with `-- --grep "fresh library"`. Stills and video go to the Playwright test output directory. No files are deployed. The offline evaluator expects preinstalled model folders and the paper with SHA-256 bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697. Only the hash and relevance judgments are tracked.
 
 For Android use JDK 17, Gradle 9.9.4 and SDK 37.2. Each ABI build writes app-debug.apk in android/app/build/outputs/apk/debug. Copy and rename it before building the next ABI. Install the x86_64 APK and the corresponding androidTest/debug/app-debug-androidTest.apk on a disposable emulator. Run `adb shell am instrument -w app.ragpdf.debug.test/app.ragpdf.CheckReader` and repeat with `-e rotate true` before the component on a rotation-capable image. Require PASS and MiniLM timings for semantic coverage. The instrumentation imports synthetic files into the debug library. Keep it off personal devices. Use apksigner verify --verbose, zipalign -c -P 16 4 and the archive checks above for each build.
 

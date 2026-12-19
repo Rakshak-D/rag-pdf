@@ -57,7 +57,7 @@ test("fresh library: upload, ask with citations, inspect the original page", asy
   await expect(preview).toBeVisible();
   if (record) {
     await preview.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished.then(() => undefined))));
-    await page.screenshot({ path: "../.local-temp/v1-final/preview.png" });
+    await page.screenshot({ path: test.info().outputPath("preview.png") });
   }
   await expect(page.getByRole("complementary")).toHaveCount(0);
   await page.keyboard.press("Escape");
@@ -74,7 +74,7 @@ test("fresh library: upload, ask with citations, inspect the original page", asy
   await expect(splitter).toHaveAttribute("aria-valuenow", "360");
   await page.keyboard.press("ArrowLeft");
   await expect(splitter).toHaveAttribute("aria-valuenow", "400");
-  if (record) await page.screenshot({ path: "../.local-temp/v1-final/source.png" });
+  if (record) await page.screenshot({ path: test.info().outputPath("source.png") });
   await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
   await panel.getByRole("button", { name: "Copy with reference" }).click();
   const copied = await page.evaluate(() => navigator.clipboard.readText());
