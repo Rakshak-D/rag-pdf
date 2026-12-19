@@ -157,7 +157,7 @@ export function TableDraft() {
         onChange={(event) => setTitle(event.target.value)} />}
         back={location.pathname === "/compare/new" ? <button type="button" className="icon-button" aria-label="Back to Compare" onClick={() => navigate("/compare")}><Icon name="left" /></button> : undefined}
         meta={fields.length && chosen.length ? `${fields.length} × ${chosen.length}` : null}
-        actions={<button type="button" className="button button--primary" disabled={!chosen.length || !fields.length || busy || !canRun}
+        actions={<button type="button" className="button button--primary" disabled={!chosen.length || columns.length !== chosen.length || !fields.length || busy || !canRun}
           data-tip={!canRun ? "Needs a chat model in Ollama" : undefined} onClick={() => void create()}>
           <Icon name="play" size={14} />{fields.length && chosen.length ? `Fill ${fields.length * chosen.length} ${fields.length * chosen.length === 1 ? "cell" : "cells"}` : "Fill table"}
         </button>} />
@@ -167,14 +167,14 @@ export function TableDraft() {
             <p className="draft__empty">Comparing needs documents. <Link to="/library">Add PDFs to the library</Link>.</p>
           ) : (
             <section className="draft__docs" aria-labelledby="draft-docs">
-              <h2 id="draft-docs" className="section-label">Documents <span>{chosen.length ? `${chosen.length} of up to ${MAX_DOCUMENTS}` : "choose two or more"}</span></h2>
+              <h2 id="draft-docs" className="section-label">Documents <span>{chosen.length === 1 ? "Select another to compare" : chosen.length ? `${chosen.length} of up to ${MAX_DOCUMENTS}` : "choose two or more"}</span></h2>
               <ul className="draft__shelf">
                 {documents.map((doc) => {
                   const on = chosen.includes(doc.id);
                   const usable = ready.includes(doc);
                   return (
                     <li key={doc.id}>
-                      <button type="button" className={on ? "scope-doc scope-doc--on" : "scope-doc"} aria-pressed={on} disabled={!usable}
+                      <button type="button" className={on ? "scope-doc scope-doc--on" : "scope-doc"} aria-pressed={on} disabled={!on && (!usable || chosen.length >= MAX_DOCUMENTS)}
                         onClick={() => toggle(doc.id)} data-tip={usable ? undefined : documentState(doc).label}>
                         <span className="scope-doc__cover"><Cover document={doc} size="small" />{on ? <span className="scope-doc__tick"><Icon name="check" size={12} /></span> : null}</span>
                         <span className="scope-doc__title">{doc.title}</span>

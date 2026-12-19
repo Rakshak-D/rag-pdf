@@ -3,12 +3,17 @@ import { Link, useNavigate } from "react-router-dom";
 import { api } from "../api/client";
 import type { Note, NoteColor, NoteKind } from "../api/types";
 import { useAppData } from "../AppData";
+import { clearDraft, getDraft, setDraft } from "../chat/drafts";
 import { errorText } from "../format";
 import { Cover } from "../ui/Cover";
 import { download } from "../ui/download";
 import { Header } from "../ui/Header";
 import { Icon, type IconName } from "../ui/Icon";
 import { COLORS, NoteCard } from "../viewer/ReaderPanels";
+
+// Follow chat's in-memory retention policy, including in paired mode.
+const NOTE_DRAFT = "notebook:new";
+let savingNote: Promise<unknown> | null = null;
 
 const KINDS: Array<{ value: NoteKind; label: string; icon: IconName }> = [
   { value: "highlight", label: "Highlights", icon: "highlight" }, { value: "figure", label: "Figures", icon: "crop" }, { value: "passage", label: "Saved passages", icon: "bookmark" },
@@ -24,10 +29,17 @@ export function NotebookScreen() {
   const [color, setColor] = useState<NoteColor | null>(null);
   const [documentId, setDocumentId] = useState<string | null>(null);
   const [query, setQuery] = useState("");
-  const [writing, setWriting] = useState(false);
+  const [writing, setWriting] = useState(() => Boolean(getDraft(NOTE_DRAFT).text));
 
+  const request = useRef(0);
   const load = useCallback(async () => {
-    try { setNotes(await api.notes()); } catch (error) { notify(errorText(error), "error"); setNotes([]); }
+    const sequence = ++request.current;
+    try {
+      const result = await api.notes();
+      if (request.current === sequence) setNotes(result);
+    } catch (error) {
+      if (request.current === sequence) { notify(errorText(error), "error"); setNotes([]); }
+    }
   }, [notify]);
   useEffect(() => { void load(); }, [load]);
   useEffect(() => {
@@ -142,7 +154,7 @@ export function NotebookScreen() {
         ) : null}
 
         <div className="notebook__stream">
-          {writing ? <NoteWriter onSaved={() => { setWriting(false); void load(); }} onCancel={() => setWriting(false)} /> : null}
+          {writing ? <NoteWriter onSaved={() => { setWriting(false); void load(); }} onCancel={() => { clearDraft(NOTE_DRAFT); setWriting(false); }} /> : null}
           {notes === null ? <p className="muted-state" role="status"><span className="spinner" aria-hidden="true" />Loading…</p> : null}
           {notes && !notes.length && !writing ? (
             <div className="notebook__empty">
@@ -190,8 +202,9 @@ export function NotebookScreen() {
 /** A note of your own: it grows as you type; Ctrl+Enter keeps it, Escape puts it away. */
 function NoteWriter({ onSaved, onCancel }: { onSaved: () => void; onCancel: () => void }) {
   const { notify } = useAppData();
-  const [text, setText] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [text, setText] = useState(() => getDraft(NOTE_DRAFT).text);
+  const [pending, setPending] = useState(() => savingNote);
+  const busy = pending !== null;
   const field = useRef<HTMLTextAreaElement>(null);
   useEffect(() => { field.current?.focus(); }, []);
   useEffect(() => {
@@ -200,25 +213,35 @@ function NoteWriter({ onSaved, onCancel }: { onSaved: () => void; onCancel: () =
     element.style.height = "0px";
     element.style.height = `${Math.max(88, Math.min(element.scrollHeight, 420))}px`;
   }, [text]);
-  const save = async () => {
-    if (!text.trim() || busy) return;
-    setBusy(true);
-    try {
-      await api.createNote({ kind: "note", body: text.trim() });
-      onSaved();
-    } catch (error) { notify(errorText(error), "error"); setBusy(false); }
+  const save = () => {
+    if (!text.trim() || savingNote) return;
+    savingNote = api.createNote({ kind: "note", body: text.trim() }).then(() => {
+      clearDraft(NOTE_DRAFT);
+    }).finally(() => { savingNote = null; });
+    setPending(savingNote);
   };
+  useEffect(() => {
+    if (!pending) return;
+    let current = true;
+    pending.then(() => { if (current) onSaved(); }, (error) => {
+      if (current) { notify(errorText(error), "error"); setPending(null); }
+    });
+    return () => { current = false; };
+  }, [pending, onSaved, notify]);
   return (
     <form className="writer" onSubmit={(event) => { event.preventDefault(); void save(); }}>
       <label className="visually-hidden" htmlFor="notebook-new">New note</label>
-      <textarea id="notebook-new" ref={field} value={text} onChange={(event) => setText(event.target.value)} placeholder="Write a note…"
+      <textarea id="notebook-new" ref={field} value={text} readOnly={busy} onChange={(event) => {
+        setDraft(NOTE_DRAFT, { text: event.target.value });
+        setText(event.target.value);
+      }} placeholder="Write a note…"
         onKeyDown={(event) => {
           if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); void save(); }
           if (event.key === "Escape" && !text.trim()) { event.preventDefault(); onCancel(); }
         }} />
       <div className="writer__bar">
         <span className="writer__hint"><kbd>Ctrl</kbd><kbd>Enter</kbd> to keep</span>
-        <button type="button" className="button button--small button--ghost" onClick={onCancel}>Cancel</button>
+        <button type="button" className="button button--small button--ghost" disabled={busy} onClick={onCancel}>Cancel</button>
         <button type="submit" className="button button--small button--primary" disabled={!text.trim() || busy}>Keep note</button>
       </div>
     </form>

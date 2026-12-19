@@ -41,7 +41,9 @@ function ScopeShelf({ attached, tools }: { attached: LibraryDocument[]; tools: E
   const chosen = new Set(attached.map((doc) => doc.id));
   const recent = [...documents].sort((a, b) => b.updated_at - a.updated_at);
   // Chosen documents stay on the shelf even when they are not among the most recent.
-  const shown = [...attached.filter((doc) => !recent.slice(0, SHELF).some((item) => item.id === doc.id)), ...recent].slice(0, SHELF);
+  const extra = recent.filter((doc) => !chosen.has(doc.id)).slice(0, Math.max(0, SHELF - chosen.size));
+  const visible = new Set([...chosen, ...extra.map((doc) => doc.id)]);
+  const shown = recent.filter((doc) => visible.has(doc.id));
   const hidden = documents.length - shown.length;
   return (
     <section className="scope" aria-labelledby="scope-label">

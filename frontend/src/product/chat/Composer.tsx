@@ -171,7 +171,7 @@ export function Composer(props: ComposerProps) {
   const placeholder = props.placeholder ?? (quote ? quote.kind === "figure" ? "Ask about this figure"
     : quote.kind === "set" ? "Ask about these selections" : "Ask about the selected passage"
     : documents.length
-      ? documents.length === 1 ? `Ask about “${documents[0]?.title ?? "this document"}”` : `Ask about these ${documents.length} documents`
+      ? documents.length === 1 ? (documents[0]?.title.length ?? 0) > 25 ? "Ask about this PDF" : `Ask about “${documents[0]?.title ?? "this document"}”` : `Ask about these ${documents.length} documents`
       : "Ask anything");
   const hintId = `composer-hint-${props.focusKey ?? "main"}`;
 

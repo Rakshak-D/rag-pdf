@@ -174,6 +174,7 @@ function usePdf(url: string): LoadState {
 }
 
 interface PageProps {
+  density: number;
   pdf: PDFDocumentProxy;
   page: number;
   scale: number;
@@ -193,7 +194,7 @@ interface PageProps {
   current: boolean;
 }
 
-function PdfPage({ pdf, page, scale, base, render, highlight, pageCount, marks, onMarkClick, viewports, highlightFigure, highlightSearched, highlightShape, collected, regions, current }: PageProps) {
+function PdfPage({ density, pdf, page, scale, base, render, highlight, pageCount, marks, onMarkClick, viewports, highlightFigure, highlightSearched, highlightShape, collected, regions, current }: PageProps) {
   const sectionRef = useRef<HTMLElement>(null);
   const [found, setFound] = useState<PageRegion[]>([]);
   const [wanted, setWanted] = useState(false);
@@ -220,6 +221,7 @@ function PdfPage({ pdf, page, scale, base, render, highlight, pageCount, marks, 
 
   useEffect(() => {
     if (!render) return undefined;
+    setFailed(false);
     let active = true;
     let task: RenderTask | null = null;
     let layer: TextLayer | null = null;
@@ -235,11 +237,15 @@ function PdfPage({ pdf, page, scale, base, render, highlight, pageCount, marks, 
         const canvas = canvasRef.current;
         const text = textRef.current;
         if (!canvas || !text) return;
-        const ratio = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(MAX_CANVAS_PIXELS / Math.max(1, viewport.width * viewport.height)));
-        canvas.width = Math.floor(viewport.width * ratio);
-        canvas.height = Math.floor(viewport.height * ratio);
-        canvas.style.width = `${Math.floor(viewport.width)}px`;
-        canvas.style.height = `${Math.floor(viewport.height)}px`;
+        const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+        const budget = memory && memory <= 4 ? MAX_CANVAS_PIXELS / 2 : MAX_CANVAS_PIXELS;
+        const ratio = Math.min(density, 8192 / Math.max(viewport.width, viewport.height),
+          Math.sqrt(budget / Math.max(1, viewport.width * viewport.height)));
+        canvas.width = Math.max(1, Math.round(viewport.width * ratio));
+        canvas.height = Math.max(1, Math.round(viewport.height * ratio));
+        // Keep CSS and evidence in viewport coordinates. Round only the backing store.
+        canvas.style.width = `${viewport.width}px`;
+        canvas.style.height = `${viewport.height}px`;
         const context = canvas.getContext("2d", { alpha: false });
         if (!context) throw new Error("canvas unavailable");
         task = pdfPage.render({
@@ -247,7 +253,7 @@ function PdfPage({ pdf, page, scale, base, render, highlight, pageCount, marks, 
           canvasContext: context,
           viewport,
           annotationMode: AnnotationMode.DISABLE,
-          ...(ratio === 1 ? {} : { transform: [ratio, 0, 0, ratio, 0, 0] }),
+          transform: [canvas.width / viewport.width, 0, 0, canvas.height / viewport.height, 0, 0],
         });
         await task.promise;
         if (!active) return;
@@ -255,7 +261,9 @@ function PdfPage({ pdf, page, scale, base, render, highlight, pageCount, marks, 
         text.style.setProperty("--total-scale-factor", String(scale));
         text.style.setProperty("--scale-round-x", "1px");
         text.style.setProperty("--scale-round-y", "1px");
-        layer = new TextLayer({ textContentSource: await pdfPage.getTextContent(), container: text, viewport });
+        const textContentSource = await pdfPage.getTextContent();
+        if (!active) return;
+        layer = new TextLayer({ textContentSource, container: text, viewport });
         await layer.render();
         if (!active) return;
         unbind = bindTextSelection(text);
@@ -273,7 +281,7 @@ function PdfPage({ pdf, page, scale, base, render, highlight, pageCount, marks, 
       if (canvas) { canvas.width = 0; canvas.height = 0; }
       textRef.current?.replaceChildren();
     };
-  }, [pdf, page, scale, render, viewports]);
+  }, [pdf, page, scale, render, viewports, density]);
 
   useEffect(() => {
     if (!highlight || !highlight.length) { setBoxes([]); return; }
@@ -284,7 +292,10 @@ function PdfPage({ pdf, page, scale, base, render, highlight, pageCount, marks, 
       const viewport = pdfPage.getViewport({ scale });
       setBoxes(highlight.filter((rect) => rect.length >= 4).map((rect) => {
         const box = toViewportRect(viewport, rect);
-        return { left: box.left - 2, top: box.top - 2, width: box.width + 4, height: box.height + 4 };
+        const left = Math.max(0, box.left);
+        const top = Math.max(0, box.top);
+        return { left, top, width: Math.max(0, Math.min(viewport.width, box.left + box.width) - left),
+          height: Math.max(0, Math.min(viewport.height, box.top + box.height) - top) };
       }));
     });
     return () => { active = false; };
@@ -494,6 +505,14 @@ export const PdfView = forwardRef<PdfViewHandle, PdfViewProps>(function PdfView(
 ) {
   const [inView, setInView] = useState(initialPage);
   const state = usePdf(url);
+  const [density, setDensity] = useState(() => window.devicePixelRatio || 1);
+  useEffect(() => {
+    // A monitor move can change the raster scale without changing the layout.
+    const query = window.matchMedia?.(`(resolution: ${density}dppx)`);
+    const sync = () => setDensity(window.devicePixelRatio || 1);
+    query?.addEventListener?.("change", sync);
+    return () => query?.removeEventListener?.("change", sync);
+  }, [density]);
   const viewports = useRef(new Map<number, Viewport>()).current;
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -755,6 +774,7 @@ export const PdfView = forwardRef<PdfViewHandle, PdfViewProps>(function PdfView(
         <div className="pdf-view__pages">
           {Array.from({ length: pageCount }, (_, index) => index + 1).map((page) => (
             <PdfPage
+              density={density}
               key={page}
               pdf={state.pdf}
               page={page}
