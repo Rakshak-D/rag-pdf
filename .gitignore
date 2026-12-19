@@ -22,6 +22,8 @@ share/python-wheels/
 *.egg
 MANIFEST
 *.manifest
+!/desktop/app.manifest
+/Screenshots from user/
 *.spec
 pip-log.txt
 pip-delete-this-directory.txt

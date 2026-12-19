@@ -1,4 +1,5 @@
-param([switch]$Smoke)
+param([switch]$Smoke, [string]$InstallerCompiler, [string]$RuntimeArchive, [string]$RuntimeSha256)
+if ($Smoke -and $InstallerCompiler) { throw 'Build the installer from the portable payload only' }
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot)
 $cache = New-Item -Force -ItemType Directory .local-temp
@@ -14,15 +15,24 @@ Get-VerifiedArchive wv https://api.nuget.org/v3-flatcontainer/microsoft.web.webv
 Expand-Archive "$cache/py.zip" "$out/runtime"
 Expand-Archive "$cache/wv.zip" "$cache/wv" -Force
 Set-Content "$out/runtime/python313._pth" -Encoding ascii -Value @('python313.zip','.','Lib/site-packages','..')
-python -m pip install -r requirements.txt -r requirements-compact.txt --only-binary=:all: --no-deps --python-version 3.13 --no-compile --target "$out/runtime/Lib/site-packages"
-if ($LASTEXITCODE) { throw 'Runtime install failed' }
-# Only the library is used. Exclude the CLI affected by CVE-2026-82035 and
-# generated console shims which refer to the build machine's interpreter.
-$site = Join-Path $out 'runtime/Lib/site-packages'
-Remove-Item -LiteralPath "$site/pymupdf/__main__.py"
-foreach ($shim in 'f2py','httpx','idna','numpy-config','onnxruntime_test','pymupdf','uvicorn') {
-    $file = Join-Path $site "bin/$shim.exe"
-    if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
+if ($RuntimeArchive) {
+    # Reuse only pinned, previously verified runtime packages for an offline host rebuild.
+    if (!$RuntimeSha256 -or (Get-FileHash -LiteralPath $RuntimeArchive).Hash -ne $RuntimeSha256) {
+        throw 'Runtime archive hash mismatch'
+    }
+    python desktop/reuse_runtime.py $RuntimeArchive $out
+    if ($LASTEXITCODE) { throw 'Cached runtime verification failed' }
+} else {
+    python -m pip install -r requirements.txt -r requirements-compact.txt --only-binary=:all: --no-deps --python-version 3.13 --no-compile --target "$out/runtime/Lib/site-packages"
+    if ($LASTEXITCODE) { throw 'Runtime install failed' }
+    # Only the library is used. Exclude the CLI affected by CVE-2026-82035 and
+    # generated console shims which refer to the build machine's interpreter.
+    $site = Join-Path $out 'runtime/Lib/site-packages'
+    Remove-Item -LiteralPath "$site/pymupdf/__main__.py"
+    foreach ($shim in 'f2py','httpx','idna','numpy-config','onnxruntime_test','pymupdf','uvicorn') {
+        $file = Join-Path $site "bin/$shim.exe"
+        if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
+    }
 }
 Copy-Item "$cache/wv/lib/net462/*.Core.dll","$cache/wv/lib/net462/*.WinForms.dll","$cache/wv/runtimes/win-x64/native/WebView2Loader.dll" $out
 Copy-Item "$cache/wv/LICENSE.txt" "$out/WebView2-LICENSE.txt"
@@ -38,17 +48,23 @@ foreach ($name in 'react','react-dom','react-router','react-router-dom','pdfjs-d
 Copy-Item backend/product "$out/backend" -Recurse -Exclude __pycache__,*.pyc
 npm.cmd --prefix frontend run build -- --outDir "$out/frontend/dist"
 if ($LASTEXITCODE) { throw 'Frontend build failed' }
-& "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe /platform:x64 /win32icon:frontend\public\favicon.ico "/out:$out/RAG-PDF.exe" "/reference:$out/Microsoft.Web.WebView2.Core.dll" "/reference:$out/Microsoft.Web.WebView2.WinForms.dll" desktop\Host.cs
+& "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:winexe /platform:x64 /win32manifest:desktop\app.manifest /win32icon:frontend\public\favicon.ico "/out:$out/RAG-PDF.exe" "/reference:$out/Microsoft.Web.WebView2.Core.dll" "/reference:$out/Microsoft.Web.WebView2.WinForms.dll" desktop\Host.cs
 if ($LASTEXITCODE) { throw 'Host build failed' }
+Copy-Item desktop/app.config "$out/RAG-PDF.exe.config"
 python desktop/inventory.py $out
 if ($LASTEXITCODE) { throw 'Distribution inventory failed' }
 if ($Smoke) {
     Copy-Item examples/demo/Orbit_Field_Notes.pdf "$out/fixture.pdf"
-    & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:exe /define:SMOKE /platform:x64 /win32icon:frontend\public\favicon.ico "/out:$out/Smoke.exe" "/reference:$out/Microsoft.Web.WebView2.Core.dll" "/reference:$out/Microsoft.Web.WebView2.WinForms.dll" desktop\Host.cs
+    & "$env:WINDIR/Microsoft.NET/Framework64/v4.0.30319/csc.exe" /nologo /target:exe /define:SMOKE /platform:x64 /win32manifest:desktop\app.manifest /win32icon:frontend\public\favicon.ico "/out:$out/Smoke.exe" "/reference:$out/Microsoft.Web.WebView2.Core.dll" "/reference:$out/Microsoft.Web.WebView2.WinForms.dll" desktop\Host.cs
     if ($LASTEXITCODE) { throw 'Smoke build failed' }
+    Copy-Item desktop/app.config "$out/Smoke.exe.config"
     & "$out/Smoke.exe"
     if ($LASTEXITCODE) { throw 'Window smoke test failed' }
 } else {
+    if ($InstallerCompiler) {
+        & $InstallerCompiler "/DPayload=$out" "/O$cache" "/F$(Split-Path $out -Leaf)-setup" desktop/setup.iss
+        if ($LASTEXITCODE) { throw 'Installer build failed' }
+    }
     Compress-Archive "$out/*" "$out.zip"
     Get-FileHash "$out.zip" | Format-List
 }

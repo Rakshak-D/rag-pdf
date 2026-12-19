@@ -38,17 +38,18 @@ def verify(file):
                 abi = "arm64-v8a"
             require(abi in {"arm64-v8a", "x86_64"}, "Unknown ABI")
             libs = [x for x in names if x.endswith(".so")]
-            require(len(libs) == 2 and all(x.startswith(f"lib/{abi}/") for x in libs), "Unexpected native set")
+            expected = ("onnxruntime", "onnxruntime4j_jni", "pdfium", "pdfiumandroid")
+            require(set(libs) == {f"lib/{abi}/lib{name}.so" for name in expected}, "Unexpected native set")
             for lib in libs:
                 verify_elf(archive.read(lib))
-            for notice in ("RAG-PDF", "ONNX-Runtime", "ThirdPartyNotices"):
+            for notice in ("RAG-PDF", "ONNX-Runtime", "ThirdPartyNotices", "PdfiumAndroid", "PDFium", "Apache-2.0"):
                 require(archive.read(f"assets/notices/{notice}.txt"), "Missing Android notice")
             fonts = Path(__file__).resolve().parents[1] / "frontend/public/fonts"
             for asset in (*fonts.glob("*.ttf"), *fonts.glob("OFL-*.txt")):
                 require(archive.read(f"assets/{asset.name}") == asset.read_bytes(),
                         f"Android font or notice differs from desktop: {asset.name}")
         else:
-            require({"RAG-PDF.exe", "runtime/python.exe", "LICENSE", "frontend/dist/THIRD-PARTY.txt"} <= names,
+            require({"RAG-PDF.exe", "RAG-PDF.exe.config", "runtime/python.exe", "LICENSE", "frontend/dist/THIRD-PARTY.txt"} <= names,
                     "Missing portable components")
             require(not any(n.endswith(("pymupdf/__main__.py", "pymupdf.exe", "Smoke.exe")) for n in names),
                     "Unexpected executable tool")

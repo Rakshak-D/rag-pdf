@@ -29,6 +29,10 @@ def check(package, home, compact, first):
     try:
         token = engine.stdout.readline().decode().strip()
         assert token
+        # A redirected .NET writer can flush a preamble before any app data.
+        if first:
+            engine.stdin.write(b"\xef\xbb\xbf")
+            engine.stdin.flush()
         result["ready_ms"] = round(1000*(time.perf_counter()-start))
         result["ready_rss"] = process.memory_info().rss
         with httpx.Client(base_url="http://127.0.0.1:5197", trust_env=False, timeout=20) as client:

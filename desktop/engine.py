@@ -39,7 +39,13 @@ async def main():
 
         server = Server(uvicorn.Config(authenticated, access_log=False, log_level="warning", ws="none"))
         task = asyncio.create_task(server.serve(sockets=[listener]))
-        await asyncio.to_thread(sys.stdin.buffer.read, 1)
+        # Framework StreamWriter can emit a UTF-8 preamble on the redirected
+        # pipe. Only EOF means that the parent closed the window or exited.
+        def wait_for_parent():
+            while sys.stdin.buffer.read1(4096):
+                pass
+
+        await asyncio.to_thread(wait_for_parent)
         services = app.app_state.services
         services.chat.request_shutdown()
         services.studio.jobs.request_shutdown()

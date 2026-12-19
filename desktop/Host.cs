@@ -2,12 +2,16 @@ using System;
 using System.Diagnostics;
 using System.Drawing;
 using System.IO;
+using System.Runtime.InteropServices;
+using Microsoft.Win32;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
+[assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
+[assembly: System.Reflection.AssemblyFileVersion("1.0.5.0")]
 [assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
 [assembly: System.Reflection.AssemblyProduct("RAG-PDF")]
 
@@ -26,17 +30,104 @@ class Host : Form {
                 Environment.SetEnvironmentVariable(key, null);
         bool first;
         using (var gate = new Mutex(true, @"Local\RAG-PDF.Desktop", out first)) {
-            if (!first) return;
+            if (!first) {
+#if SMOKE
+                Console.Error.WriteLine("Close the existing RAG-PDF instance before the isolated smoke run.");
+                Environment.ExitCode = 1;
+#endif
+                return;
+            }
             Application.EnableVisualStyles();
             Application.Run(new Host());
         }
     }
 
+    [DllImport("dwmapi.dll")]
+    static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
+    [DllImport("user32.dll")]
+    static extern uint GetDpiForWindow(IntPtr hwnd);
+
+#if SMOKE
+    [DllImport("user32.dll")]
+    static extern bool PrintWindow(IntPtr window, IntPtr target, uint flags);
+    [DllImport("user32.dll")]
+    static extern IntPtr GetWindowDpiAwarenessContext(IntPtr window);
+    [DllImport("user32.dll")]
+    static extern bool AreDpiAwarenessContextsEqual(IntPtr left, IntPtr right);
+    static void TraceSmoke(string line) {
+        File.AppendAllText(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "smoke.log"),
+                           DateTime.UtcNow.ToString("O") + " " + line + Environment.NewLine);
+    }
+    void CaptureFrame(string path) {
+        if (!AreDpiAwarenessContextsEqual(GetWindowDpiAwarenessContext(Handle), new IntPtr(-4)))
+            throw new InvalidOperationException("Per-monitor v2 awareness missing");
+        using (var image = new Bitmap(Width, Height, System.Drawing.Imaging.PixelFormat.Format24bppRgb)) {
+            using (var canvas = Graphics.FromImage(image)) {
+                var dc = canvas.GetHdc();
+                try { if (!PrintWindow(Handle, dc, 2)) throw new InvalidOperationException("Window capture failed"); }
+                finally { canvas.ReleaseHdc(dc); }
+            }
+            image.Save(path, System.Drawing.Imaging.ImageFormat.Png);
+        }
+    }
+#endif
+
+    // Only accept a pair of opaque CSS hex colours from our own top-level document.
+    const string ThemeObserver = @"if (self === top && location.origin + '/' === '" + Origin + @"') {
+        addEventListener('DOMContentLoaded', () => {
+            const root = document.documentElement;
+            function sync() {
+                const css = getComputedStyle(root);
+                const color = key => css.getPropertyValue(key).trim();
+                chrome.webview.postMessage(color('--desk') + ',' + color('--ink'));
+            }
+            new MutationObserver(sync).observe(root, {attributes:true, attributeFilter:['data-theme']});
+            matchMedia('(prefers-color-scheme: dark)').addEventListener('change', sync);
+            sync();
+        });
+    }";
+    string palette;
+    readonly string paletteFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+                                                "RAG-PDF", "frame.txt");
+
+    void ApplyPalette(string value) {
+        if (String.IsNullOrEmpty(value) || !System.Text.RegularExpressions.Regex.IsMatch(value,
+                @"\A#[0-9a-fA-F]{6},#[0-9a-fA-F]{6}\z")) return;
+        palette = value;
+        bool contrast = SystemInformation.HighContrast;
+        Color desk = contrast ? SystemColors.Window : ColorTranslator.FromHtml(value.Substring(0,7));
+        BackColor = desk;
+        view.DefaultBackgroundColor = desk;
+        if (!IsHandleCreated) return;
+        int dark = !contrast && desk.GetBrightness() < 0.5f ? 1 : 0;
+        int background = contrast ? -1 : ColorTranslator.ToWin32(desk);
+        int ink = contrast ? -1 : ColorTranslator.ToWin32(ColorTranslator.FromHtml(value.Substring(8)));
+        // Older DWM versions ignore unsupported attributes. Keep the OS-owned frame.
+        DwmSetWindowAttribute(Handle, 20, ref dark, 4);
+        DwmSetWindowAttribute(Handle, 35, ref background, 4);
+        DwmSetWindowAttribute(Handle, 36, ref ink, 4);
+    }
+
     Host() {
         Text = "RAG-PDF";
         Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath);
-        Size = new Size(1240, 840);
-        MinimumSize = new Size(400, 480);
+        bool dark = Object.Equals(0, Registry.GetValue(
+            @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme", 1));
+        ApplyPalette(dark ? "#0b0b0d,#ededf0" : "#e7e5df,#18181b");
+#if !SMOKE
+        try { if (File.Exists(paletteFile)) ApplyPalette(File.ReadAllText(paletteFile)); }
+        catch (IOException) {} catch (UnauthorizedAccessException) {}
+#endif
+        HandleCreated += (s,e) => ApplyPalette(palette);
+        SystemColorsChanged += (s,e) => ApplyPalette(palette);
+        StartPosition = FormStartPosition.CenterScreen;
+        Load += (s,e) => {
+            double scale = GetDpiForWindow(Handle) / 96.0;
+            var area = Screen.FromHandle(Handle).WorkingArea;
+            MinimumSize = new Size((int)(360 * scale), (int)(400 * scale));
+            Size = new Size(Math.Min(area.Width, (int)(1240 * scale)), Math.Min(area.Height, (int)(840 * scale)));
+            CenterToScreen();
+        };
         Controls.Add(view);
         Shown += Start;
         FormClosing += Stop;
@@ -53,6 +144,8 @@ class Host : Form {
             var sandbox = Path.Combine(folder, "smoke-" + Guid.NewGuid().ToString("N"));
             Directory.CreateDirectory(sandbox);
             info.EnvironmentVariables["LOCALAPPDATA"] = sandbox;
+            Environment.ExitCode = 1;
+            TraceSmoke("Starting isolated engine");
             var elapsed = Stopwatch.StartNew();
 #endif
             engine = Process.Start(info);
@@ -66,16 +159,43 @@ class Host : Form {
 #if SMOKE
             profile = Path.Combine(sandbox, "WebView");
 #endif
+#if SMOKE
+            TraceSmoke("Creating isolated WebView");
+#endif
             var environment = await CoreWebView2Environment.CreateAsync(null, profile);
             await view.EnsureCoreWebView2Async(environment);
             if (closing) return;
             var web = view.CoreWebView2;
             web.Settings.AreHostObjectsAllowed = false;
-            web.Settings.IsWebMessageEnabled = false;
+            web.Settings.IsStatusBarEnabled = false;
+            web.ContextMenuRequested += (s,e) => {
+                // Preserve native editing shortcuts and selection actions, including accessibility.
+                var menu = e.MenuItems;
+                for (int i = menu.Count - 1; i >= 0; --i) {
+                    switch (menu[i].Name) {
+                        case "cut": case "copy": case "paste": case "selectAll": case "undo": case "redo": break;
+                        default: menu.RemoveAt(i); break;
+                    }
+                }
+                if (menu.Count == 0) e.Handled = true;
+            };
+            web.WebMessageReceived += (s,e) => {
+                if (!e.Source.StartsWith(Origin, StringComparison.Ordinal)) return;
+                string value = e.WebMessageAsJson;
+                if (value.Length == 17) ApplyPalette(value.Substring(1,15));
+            };
+            await web.AddScriptToExecuteOnDocumentCreatedAsync(ThemeObserver);
             web.Settings.AreDevToolsEnabled = false;
             web.Settings.IsPasswordAutosaveEnabled = false;
             web.Settings.IsGeneralAutofillEnabled = false;
-            web.NewWindowRequested += (s, e) => e.Handled = true;
+            web.NewWindowRequested += (s, e) => {
+                e.Handled = true;
+                Uri url;
+                if (!e.IsUserInitiated || !Uri.TryCreate(e.Uri, UriKind.Absolute, out url)
+                    || url.Scheme != Uri.UriSchemeHttps || url.IsLoopback || url.UserInfo.Length != 0) return;
+                try { Process.Start(new ProcessStartInfo(url.AbsoluteUri) { UseShellExecute = true }); }
+                catch (System.ComponentModel.Win32Exception) { MessageBox.Show("Could not open the default browser."); }
+            };
             web.NavigationStarting += (s, e) => e.Cancel = !e.Uri.StartsWith(Origin, StringComparison.Ordinal);
             web.AddWebResourceRequestedFilter(Origin + "*", CoreWebView2WebResourceContext.All);
             web.WebResourceRequested += (s, e) => {
@@ -83,15 +203,28 @@ class Host : Form {
                     e.Request.Headers.SetHeader("X-RAG-Desktop", token);
             };
             engine.Exited += (s, e) => {
-                if (!closing && IsHandleCreated) BeginInvoke((Action)Close);
+                if (!closing && IsHandleCreated) {
+#if SMOKE
+                    TraceSmoke("Unexpected engine exit " + engine.ExitCode);
+#endif
+                    BeginInvoke((Action)Close);
+                }
             };
             engine.EnableRaisingEvents = true;
 #if SMOKE
+            TraceSmoke("Opening Settings");
             web.Navigate(Origin + "settings");
             for (int i = 0; i < 100; ++i) {
                 await Task.Delay(100);
                 if (await web.ExecuteScriptAsync("document.body.innerText.includes('Answer provider')") == "true") {
                     Console.WriteLine("Settings ms " + elapsed.ElapsedMilliseconds);
+                    await web.ExecuteScriptAsync("document.documentElement.dataset.theme='dark'");
+                    await Task.Delay(600);
+                    Console.WriteLine("Window DPI " + GetDpiForWindow(Handle) + " DPR " +
+                        await web.ExecuteScriptAsync("devicePixelRatio") + " frame " + palette);
+                    if (BackColor.GetBrightness() > 0.5f || web.Settings.IsStatusBarEnabled)
+                        throw new InvalidOperationException("Window theme or status bar");
+                    CaptureFrame(Path.Combine(sandbox, "frame.png"));
                     using (var capture = File.Create(Path.Combine(sandbox, "settings.png")))
                         await web.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, capture);
                     var pdf = Convert.ToBase64String(File.ReadAllBytes(Path.Combine(folder, "fixture.pdf")));
@@ -104,6 +237,7 @@ class Host : Form {
                         const upload = await fetch('/api/documents', {method:'POST', body:data,
                             headers:{'X-RAG-PDF':'1','Content-Type':'application/pdf','X-Filename':'Orbit.pdf'}});
                         if (!upload.ok) return;
+                        localStorage.setItem('rag-pdf.theme','light');
                         location.href='/library';
                     })()");
                     for (int j = 0; j < 150; ++j) {
@@ -112,9 +246,12 @@ class Host : Form {
                             "document.querySelector('.doc-card[data-state=ready] a')?.click();" +
                             "!!document.querySelector('.pdf-page .textLayer span')") != "true") continue;
                         Console.WriteLine("Reader ms " + elapsed.ElapsedMilliseconds);
-                        await Task.Delay(15000);
+                        await Task.Delay(1200);
+                        if (BackColor.GetBrightness() < 0.5f)
+                            throw new InvalidOperationException("System theme did not restore");
                         using (var capture = File.Create(Path.Combine(sandbox, "reader.png")))
                             await web.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png, capture);
+                        Environment.ExitCode = 0;
                         Close();
                         return;
                     }
@@ -125,9 +262,12 @@ class Host : Form {
 #else
             web.Navigate(Origin);
 #endif
-        } catch {
+        } catch (Exception error) {
             if (closing) return;
+            Debug.WriteLine(error.GetType().Name);
 #if SMOKE
+            TraceSmoke(error.ToString());
+            Console.Error.WriteLine(error);
             Environment.ExitCode = 1;
 #else
             MessageBox.Show("Could not start RAG-PDF. Check WebView2 and whether port 5197 is in use.");
@@ -137,10 +277,17 @@ class Host : Form {
     }
 
     async void Stop(object sender, FormClosingEventArgs e) {
+#if SMOKE
+        TraceSmoke("Closing " + e.CloseReason + " result " + Environment.ExitCode);
+#endif
         if (engine == null || engine.HasExited) return;
         e.Cancel = true;
         if (closing) return;
         closing = true;
+#if !SMOKE
+        try { File.WriteAllText(paletteFile, palette); }
+        catch (IOException) {} catch (UnauthorizedAccessException) {}
+#endif
         view.Dispose();
         engine.StandardInput.Close();
         await Task.Run(() => engine.WaitForExit());
