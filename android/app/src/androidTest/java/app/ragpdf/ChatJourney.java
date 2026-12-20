@@ -32,6 +32,41 @@ final class ChatJourney {
         return result.getJSONArray("choices").getJSONObject(0).getJSONObject("message").getString("content");
     }
 
+    private static final String TECHNICAL=
+        "## Softmax and its gradient\n"+
+        "\n"+
+        "Softmax turns scores $z_i$ into probabilities that sum to $1$. It costs about $0.002 per call in this example.\n"+
+        "\n"+
+        "$$\\text{softmax}(z)_i = \\frac{e^{z_i}}{\\sum_j e^{z_j}}$$\n"+
+        "\n"+
+        "For a loss $L$, the gradient flows back through the Jacobian:\n"+
+        "\n"+
+        "$$J = \\begin{pmatrix} p_1(1-p_1) & -p_1 p_2 \\\\ -p_2 p_1 & p_2(1-p_2) \\end{pmatrix}$$\n"+
+        "\n"+
+        "Things to check:\n"+
+        "\n"+
+        "- Subtract $\\max_i z_i$ first, so $e^{z_i}$ cannot overflow\n"+
+        "  - Use `float32` unless the range is huge\n"+
+        "  - Keep the subtraction inside the function\n"+
+        "- Log-softmax is more stable than `log(softmax(z))`\n"+
+        "\n"+
+        "```python\n"+
+        "import numpy as np\n"+
+        "\n"+
+        "def softmax(z, axis=-1):\n"+
+        "    z = z - z.max(axis=axis, keepdims=True)  # stability\n"+
+        "    e = np.exp(z)\n"+
+        "    return e / e.sum(axis=axis, keepdims=True)\n"+
+        "```\n"+
+        "\n"+
+        "| Function | Output range | Gradient at 0 |\n"+
+        "| --- | --- | --- |\n"+
+        "| Sigmoid | $(0, 1)$ | $1/4$ |\n"+
+        "| Softmax | simplex | depends on the other scores |\n"+
+        "| ReLU | $[0, \\infty)$ | undefined |\n"+
+        "\n"+
+        "Longer reading: https://example.org/references/numerical-stability/softmax-and-log-sum-exp-in-practice";
+
     private static void check(boolean good,String label) {
         if (!good) throw new AssertionError(label);
     }
@@ -101,7 +136,7 @@ final class ChatJourney {
             return "Cancelled";
         }
         if (q.equals("Disconnect")) { text.accept("Saved fragment"); throw new EOFException(); }
-        String reply=q.contains("evidence")?"The survey recorded 184 watts at noon.":
+        String reply=q.contains("softmax")?TECHNICAL:q.contains("evidence")?"The survey recorded 184 watts at noon.":
             q.contains("second")?"Another thread.":q.contains("unit")?"Energy is measured in joules.":"Power is energy transferred per second.";
         text.accept(reply.substring(0,8));
         Thread.sleep(demo?550:90);
@@ -116,6 +151,24 @@ final class ChatJourney {
         until(()->!store.busy() && calls.get()>n,"completion");
         until(()->locate("Send message")!=null,"composer restored");
         check(state.equals(latest("state")) && calls.get()==n+1,"status or duplicate "+q);
+    }
+
+    private void scrollThread(int by) throws Exception {
+        test.runOnMainSync(()->{
+            List<View> windows=WindowInspector.getGlobalWindowViews();
+            ScrollView[] hit={null};
+            for (View w:windows) if (hit[0]==null) hit[0]=scroller(w);
+            if (hit[0]!=null) hit[0].scrollBy(0,by);
+        });
+        test.waitForIdleSync();
+    }
+    private ScrollView scroller(View v) {
+        if (v instanceof ScrollView) return (ScrollView)v;
+        if (v instanceof ViewGroup) for (int i=0;i<((ViewGroup)v).getChildCount();i++) {
+            ScrollView hit=scroller(((ViewGroup)v).getChildAt(i));
+            if (hit!=null) return hit;
+        }
+        return null;
     }
 
     private void capture(String name) throws Exception {
@@ -213,6 +266,16 @@ final class ChatJourney {
         ask("What is the energy unit?",false,"Complete");
         check(sent.contains("Define power") && sent.contains("transferred"),"follow-up");
         capture("direct");
+        // A technical answer is typeset natively: math, code, a table and a long URL, all inside the screen.
+        ask("Explain softmax",false,"Complete");
+        check(latest("answer").contains("\\frac"),"technical answer kept as written");
+        waitFor("softmax(z)ᵢ = (e^(zᵢ))/(∑ⱼ e^(zⱼ))");
+        waitFor("Copy code");
+        capture("technical-end");
+        scrollThread(-Integer.MAX_VALUE/4);
+        capture("technical-start");
+        scrollThread(1500);
+        capture("technical-mid");
         tap("New chat"); ask("A second chat",false,"Complete");
         check(!sent.contains("Define power") && first!=a.chat,"isolated");
         tap("Conversation history"); capture("history"); tap("Define power");
@@ -230,7 +293,9 @@ final class ChatJourney {
             waitFor("Missing evidence. Nothing sent.");
             check(calls.get()==initial,"no evidence was sent");
         }
-        ask("What was produced at noon?",true,"Complete");
+        // Consent covers one chat, provider and document set. The rejected send above already confirmed it,
+        // so the next send in this context is not asked again; a changed set (below) is.
+        ask("What was produced at noon?",demo,"Complete");
         check(sent.contains("184") && !sent.contains("energy unit"),"grounding");
         String label=sql("SELECT title||' · p. '||(page+1) FROM sources ORDER BY rowid DESC LIMIT 1");
         tap(label); waitFor("@page"); capture("citation"); tap("Open in reader"); waitFor("@page");

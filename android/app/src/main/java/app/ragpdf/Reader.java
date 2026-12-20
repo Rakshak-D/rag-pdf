@@ -1430,8 +1430,9 @@ public final class Reader extends ChatDesk {
         frame.addView(preview,FILL,FILL);
         frame.addView(status,FILL,FILL);
         gap(form,12);
-        Dialog d=panel("Source · p. "+(index+1),form,false);
-        primary(form,"Open in reader",()->{
+        String heading=title(id);
+        Dialog d=panel(heading==null || heading.isEmpty()?"Source · p. "+(index+1):heading+" · p. "+(index+1),form,false);
+        Button openIt=primary(form,"Open in reader",()->{
             d.dismiss();
             if ("notebook".equals(mode)) { open(id,index,boxes); return; }
             if ("chat".equals(mode)) {
@@ -1445,6 +1446,7 @@ public final class Reader extends ChatDesk {
             returnBoxes=highlightBoxes;
             open(id,index,boxes);
         });
+        openIt.setLayoutParams(new LinearLayout.LayoutParams(FILL,dp(52)));
         worker.execute(()->{
             if (!d.isShowing()) return;
             try {

@@ -140,12 +140,27 @@ abstract class Folio extends Activity {
         if (stroke!=0) box.setStroke(Math.max(1,dp(1)/2),stroke);
         return box;
     }
-    void surface(View v,int fill,int corners,int border) {
+    Drawable pill(int fill,int corners,int border) {
         StateListDrawable states=new StateListDrawable();
         states.addState(new int[]{android.R.attr.state_focused},shape(fill,corners,muted));
         states.addState(new int[]{},shape(fill,corners,border));
-        v.setBackground(new RippleDrawable(ColorStateList.valueOf(dark?0x30ffffff:0x2418181b),
-            states,shape(Color.WHITE,corners,0)));
+        return new RippleDrawable(ColorStateList.valueOf(dark?0x30ffffff:0x2418181b),states,shape(Color.WHITE,corners,0));
+    }
+    void surface(View v,int fill,int corners,int border) { v.setBackground(pill(fill,corners,border)); }
+
+    /** Presses give a little: the control settles under the finger and springs back. Skipped when animations are off. */
+    @SuppressWarnings("ClickableViewAccessibility")
+    void press(View v) {
+        v.setOnTouchListener((view,event)->{
+            if (!ValueAnimator.areAnimatorsEnabled()) return false;
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN: view.animate().scaleX(.96f).scaleY(.96f).setDuration(70).start(); break;
+                case MotionEvent.ACTION_UP: case MotionEvent.ACTION_CANCEL:
+                    view.animate().scaleX(1).scaleY(1).setDuration(220).setInterpolator(new android.view.animation.OvershootInterpolator(2.2f)).start(); break;
+                default: break;
+            }
+            return false;
+        });
     }
 
     /** Destination navigation sits outside the sheet. Document tools stay local to the page. */
@@ -352,32 +367,97 @@ abstract class Folio extends Activity {
     }
 
     // The dialog owns system Back and IME dismissal. All content remains scrollable with a keyboard.
-    Dialog panel(String title,LinearLayout body,boolean secure) {
+    Dialog panel(String title,LinearLayout body,boolean secure) { return sheet(title,body,null,0,secure); }
+
+    /** A bottom sheet on phones and a centred card on tablets. It rises with the same easing as the rest of the
+     *  app, can be pulled down to dismiss, and may carry a footer that stays in view while the body scrolls. */
+    Dialog sheet(String title,LinearLayout body,LinearLayout footer,int footerDp,boolean secure) {
         Dialog dialog=new Dialog(this,dark?android.R.style.Theme_Material_Dialog_NoActionBar:
             android.R.style.Theme_Material_Light_Dialog_NoActionBar);
         Window win=dialog.getWindow();
         if (secure) win.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
         LinearLayout wrap=column();
         wrap.setBackground(shape(raised,round,0));
+        if (!wide) {
+            View grab=new View(this);
+            grab.setBackground(shape(edge,2,0));
+            LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(dp(36),dp(4));
+            lp.gravity=Gravity.CENTER_HORIZONTAL;
+            lp.topMargin=dp(8);
+            wrap.addView(grab,lp);
+            grab.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        }
         LinearLayout header=row(wrap);
-        header.setPadding(dp(20),dp(6),dp(6),0);
+        header.setPadding(dp(20),dp(wide?6:0),dp(6),0);
         flex(header,heading(header,title,20));
         icon(header,R.drawable.folio_close,"Close",dialog::dismiss);
-        ScrollView scroll=new ScrollView(this);
+        int screen=getResources().getDisplayMetrics().heightPixels;
+        int cap=(int)(screen*.88)-dp(64)-(footer==null?0:dp(footerDp));
+        ScrollView scroll=new CappedScroll(this,Math.max(dp(160),cap));
         scroll.addView(body);
         wrap.addView(scroll,FILL,WRAP);
+        if (footer!=null) wrap.addView(footer,FILL,WRAP);
         win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         win.setGravity(wide?Gravity.CENTER:Gravity.BOTTOM);
         win.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+        win.setDimAmount(dark?.55f:.32f);
         dialog.setTitle(title);
         dialog.setContentView(wrap);
         dialog.setCanceledOnTouchOutside(true);
         dialog.setOwnerActivity(this);
         panels.add(dialog);
         win.setLayout(Math.min(dp(520),getResources().getDisplayMetrics().widthPixels-dp(16)),WRAP);
+        pullDown(header,wrap,dialog);
         dialog.show();
-        enter(wrap);
+        rise(wrap);
         return dialog;
+    }
+
+    /** Pulling the header down carries the sheet with it; letting go past a third of its height (or flicking) closes it. */
+    @SuppressWarnings("ClickableViewAccessibility")
+    private void pullDown(View handle,View sheetView,Dialog dialog) {
+        if (wide) return;
+        float[] start={0};
+        VelocityTracker[] velocity={null};
+        handle.setOnTouchListener((v,e)->{
+            switch (e.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN:
+                    start[0]=e.getRawY();
+                    velocity[0]=VelocityTracker.obtain();
+                    velocity[0].addMovement(e);
+                    return false;
+                case MotionEvent.ACTION_MOVE: {
+                    if (velocity[0]==null) return false;
+                    velocity[0].addMovement(e);
+                    float dy=e.getRawY()-start[0];
+                    if (dy<=dp(6) && sheetView.getTranslationY()==0) return false;
+                    sheetView.setTranslationY(Math.max(0,dy));
+                    return true;
+                }
+                case MotionEvent.ACTION_UP: case MotionEvent.ACTION_CANCEL: {
+                    float moved=sheetView.getTranslationY();
+                    float fling=0;
+                    if (velocity[0]!=null) { velocity[0].computeCurrentVelocity(1000); fling=velocity[0].getYVelocity(); velocity[0].recycle(); velocity[0]=null; }
+                    if (moved<=0) return false;
+                    if (e.getActionMasked()==MotionEvent.ACTION_UP && (moved>sheetView.getHeight()/3f || fling>1400)) dialog.dismiss();
+                    else sheetView.animate().translationY(0).setDuration(fast+80).setInterpolator(new PathInterpolator(.22f,1,.36f,1)).start();
+                    return true;
+                }
+                default: return false;
+            }
+        });
+    }
+
+    /** Sheets rise from the bottom edge on phones and settle in place on tablets. */
+    void rise(View v) {
+        if (!ValueAnimator.areAnimatorsEnabled()) return;
+        v.setAlpha(0);
+        v.post(()->{
+            v.setTranslationY(wide?dp(14):v.getHeight()*.55f);
+            v.setAlpha(wide?0:1);
+            v.animate().translationY(0).alpha(1).setDuration(wide?duration:duration+90)
+                .setInterpolator(new PathInterpolator(.22f,1,.36f,1)).start();
+        });
     }
     Dialog confirm(String title,String message,String yes,Runnable run) {
         LinearLayout form=form();
