@@ -1,11 +1,11 @@
 # Pair a browser with the Windows engine
 
-Use [fully local mode](../../README.md#quick-start) for sensitive documents. Hosting changes who supplies the software that can read your library. Installation, indexing and model execution still happen on your computer.
+Use [fully local mode](../../README.md#run-from-source) for sensitive documents. Hosting changes who supplies the software that can read your library. Installation, indexing and model execution still happen on your computer.
 
 1. Install the Python dependencies and local models as in the quick start. Stop the local app before switching modes. Keep Ollama on loopback and use only local models.
 2. Run `.\start-hosted.cmd` in PowerShell from the checkout. The launcher uses rag-env and opens [the production origin](https://rag-pdf-rakshak.vercel.app/). Keep the terminal open.
 3. Check the address before typing the one-use code. It expires in five minutes. Clicking **Connect** initiates the local request. Permit local network access in the browser. A denial leaves the interface disconnected.
-4. Use **Local engine · Disconnect** to revoke the session. Pair again with the new terminal code. Stop the engine with Ctrl+C to invalidate all credentials, including after network failure. Restart for a new code if the previous code expired.
+4. Use **Local engine · Disconnect** to revoke the session. Pair again with the new terminal code. Stop the engine with Ctrl+C to invalidate all credentials, including after network failure. A reload clears the browser session. Browsers may cancel the disconnect request during navigation. If the terminal has no new code, stop the engine and start it again.
 
 ## Trust and limits
 

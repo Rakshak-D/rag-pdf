@@ -75,14 +75,9 @@ The versionCode 6 repeat on the same API 35 host and library gave reader p95 of 
 
 ## Installation and reproduction
 
-In `.local-temp/delivery/`, verify SHA-256 against this table and SHA256SUMS.txt. Both APKs passed v2 debug signature, 16 KiB zipalign, distribution and ELF checks, and lint. Four DEX entries match. Only x86_64 ran on the emulator.
+In `.local-temp/delivery/` compare the APKs against SHA256SUMS.txt. Both evaluation APKs use the debug identity. VersionCode 7 adds independent protected provider profiles including xAI answers. VersionCode 6 device and rendering results above are historical. Production requires a separately authorized signing identity.
 
-| File | Bytes | SHA-256 |
-| --- | ---: | --- |
-| RAG-PDF-arm64-debug.apk | 32,758,751 | 1c9903f4ee9e74c7ed295fee2865f04c4e4b143416f976f40fec6020d92ac585 |
-| RAG-PDF-x86_64-debug.apk | 42,319,617 | 475511af9f76e9fe3831bf60a2aa0c794c20fc7448fab7dc451b1e340d30b005 |
-
-Use Android 14 or newer. Choose ARM64 for a compatible phone and x86_64 for the tested emulator. Transfer the matching APK and open it in the system installer or run the following from the delivery directory, replacing SERIAL with the intended test device. The debug signer SHA-256 is 945a34c5fdef798eee9719265f2e16838c3faeefd0ddb69abbd9fb3c1633df36. Package app.ragpdf.debug advances to versionCode 6, versionName 1.0.5. An upgrade requires a matching signer. Stop on a signature conflict. Uninstalling or clearing app data deletes the local library.
+Use Android 14 or newer. Choose ARM64 for a compatible phone and x86_64 for the tested emulator. Transfer the matching APK and open it in the system installer or run the following from the delivery directory, replacing SERIAL with the intended test device. The debug signer SHA-256 is 945a34c5fdef798eee9719265f2e16838c3faeefd0ddb69abbd9fb3c1633df36. Package app.ragpdf.debug advances to versionCode 7, versionName 1.0.6. An upgrade requires a matching signer. Stop on a signature conflict. Uninstalling or clearing app data deletes the local library.
 
 ```powershell
 Get-FileHash .\RAG-PDF-arm64-debug.apk -Algorithm SHA256

@@ -1,17 +1,26 @@
 # RAG-PDF V1 qualification
 
-19 December 2026 · Local evaluation from db610fb through 6de390a. **Public release remains on hold.** The [earlier review](v1-review.md) preserves authorized live Gemini and Groq results, migration context, API scopes and recovery procedures. No new live provider tests, paid calls, deployment, licensing change or signing purchase.
+**Evaluation only.** Use the four local packages in `.local-temp/delivery/` with the accompanying SHA256SUMS.txt. Hashes establish integrity, not publisher identity. The [Android guide](android-design.md) covers native testing. The [earlier review](v1-review.md) records authorized live Gemini and Groq calls. The following compatibility and measurement tables describe the 19 December checkpoint unless explicitly dated.
 
-## Local artifacts
+## 20 December evaluation
 
-Use `.local-temp/delivery/` in this checkout. Check `SHA256SUMS.txt` and the digests here and in the [Android installation guide](android-design.md#installation-and-reproduction) before installation. Local hashes alone cannot establish publisher identity.
+| Area | Status and limits |
+|---|---|
+| Provider settings | Fixed the single overwritten credential per capability. Active selection, model preference and protected value now have distinct roles. Settings updates check consent inside the write transaction. Legacy DPAPI data migrates only when provider and slot match. A key overwritten before this fix must be entered again. See [recovery](local-storage.md). |
+| Windows 11 x64 | **Verified in isolation.** A WebView2 smoke host showed the themed frame at 120 DPI and opened the reader. The bundled engine retained xAI and Gemini credentials across a restart, returned page 7 in both keyword and MiniLM runs, and refused requests without host authorization. Both packages are unsigned. The Windows file and installer versions advance to 1.0.6 with the same AppId. Ordinary executable, clean install, upgrade, uninstall, shell icons and mixed-monitor behavior still require manual verification. |
+| Android 15 x86_64 | **Emulator verified.** Installed debug code 6, updated to 7, then ran CheckReader twice with MiniLM. Rotation and process restart passed. The second run recovered the synthetic active and inactive keys. The 100-page fixture took 187 and 322 ms under variable load. Both ABI splits passed v2 signature, 16 KiB ZIP and ELF alignment and notice checks. Android 14 was verified on code 6 only. Physical ARM64 remains open. |
+| Web | **Automated Edge.** 41 local journeys passed, including failed discovery, provider switching, keyboard selection, citation navigation and recovery from a missing reader chunk. The hosted origin was simulated with local assets. Explicit disconnect and re-pair passed. Reload did not reliably issue a new code. See [recovery](hosted.md). No production deployment or live pairing check. |
+| Regression and integrity | **Verified locally.** Final product run 472 passed, POSIX-only worker case skipped on Windows. Frontend 66 passed. Clean Python install and npm ci succeeded. Python runtime and npm audits found no known advisories after the Vite and ws updates. Ruff had no new findings. Android lint reported four warnings, no errors. Windows ZIP verified 29 inventory components and 37 notice hashes. The Windows version resource changed after the isolated host check. The packaged engine and web files were identical. |
+| Release | **Hold.** Owner action is required on redistribution, production signing and the installation and device acceptance below. CI YAML and local checks do not establish a successful GitHub-hosted run. Extra providers, resource-constrained devices and accessibility coverage remain partial. No new paid or live provider requests. |
 
-| File | Bytes | SHA-256 |
-|---|---:|---|
-| RAG-PDF-Windows-x64.zip | 61,244,314 | a2b834a7ba1462510cf1e25308752938220754c0a878448f0b0807ea8ab7bdfd |
-| RAG-PDF-Windows-x64-Setup.exe | 42,492,762 | d1db270620bb8d3fb3eec5e896aeb82be08346463eab407f9134cf2bede2ca64 |
+## Preparing a stable release
 
-The superseded versionCode 3 builds established the ABI split. ARM64 dropped from 45.54 MB universal to 22.22 MB. Neither APK included model weights or test PDFs. Both passed the signature, archive, notice and native alignment checks.
+Use the first stable successor to the existing v1.1.0-beta.1 prerelease, provisionally v1.1.0. Do not reuse an existing tag. See [draft notes](release-notes.md) and the [redistribution decision](redistribution.md). Publication is blocked until rights, notices and any corresponding source are cleared. Preserve the existing MIT notice. The automated build does not construct a corresponding-source bundle. If required, prepare and validate it before authorizing a draft and attach it before publication.
+
+1. Review the exact main commit, run both CI workflows and complete the device and install checks below. The Windows build is unsigned. Require an explicit owner decision on unsigned distribution or arrange trusted signing before publication.
+2. Authorize a durable Android release key, keep two independently secured backups and verify restore and signer SHA-256. Never use the debug key. Keep the release application ID and certificate stable for upgrades. The debug application is separate.
+3. Restrict a GitHub environment named `release` to protected stable tags and required reviewers. Configure secrets ANDROID_KEYSTORE_BASE64, ANDROID_STORE_PASSWORD, ANDROID_KEY_PASSWORD and ANDROID_KEY_ALIAS. Set ANDROID_CERT_SHA256 (lowercase hex) and CLEARED_RELEASE_SHA (full approved commit) as environment variables in GitHub. Keep secrets out of ordinary CI.
+4. Only after authorization, push the reviewed commit and approved stable tag. Dispatch Native qualification and draft against that tag with prepare enabled. It builds on Windows, signs the non-debug APKs in the protected job and creates a draft only. Review the four assets and checksums, re-test the exact signed and packaged files, attach any required additional notices or source and obtain separate approval to publish. Clear CLEARED_RELEASE_SHA afterwards.
 
 ## Current compatibility and defects
 
@@ -137,7 +146,7 @@ The unsigned Inno Setup installer was compiled from the portable payload. Its pr
 
 ### Reproduction
 
-Use the [source setup](../../README.md#quick-start), test environment, compact requirements and psutil. Keep disposable fixtures and browser recordings separate from the real library. Run these commands individually from the repository root on Windows. Do not run the Windows smoke and extracted-engine checks concurrently.
+Use the [source setup](../../README.md#run-from-source), test environment, compact requirements and psutil. Keep disposable fixtures and browser recordings separate from the real library. Run these commands individually from the repository root on Windows. Do not run the Windows smoke and extracted-engine checks concurrently.
 
 ```powershell
 python -m pytest -q tests/product
@@ -158,7 +167,7 @@ gradle -p android -PtargetAbi=arm64-v8a :app:lintDebug :app:assembleDebug
 python scripts/verify_distribution.py (Get-ChildItem .local-temp/delivery/RAG-PDF* -Exclude *.exe).FullName
 ```
 
-Close the running desktop app before using the isolated smoke test. Use PowerShell 7. Add `-InstallerCompiler "<path to Inno Setup 6.4.3 ISCC.exe>"` to the portable build to create setup. The package index failed to supply httpcore during this run. The rebuild reused the pinned Python packages from the previously qualified archive after verifying its hash. For a repeat with unchanged pins, add `-RuntimeArchive .local-temp/delivery/RAG-PDF-Windows-x64.zip -RuntimeSha256 <verified digest above>`. Keep the cached Python and WebView2 archives and install frontend dependencies first. The hosted build uses the same Vite assets and retains the existing [pairing boundary](hosted.md). Recording the browser flow requires Playwright video support and RAG_PDF_RECORD=1 for the focused test with `-- --grep "fresh library"`. Stills and video go to the Playwright test output directory. No files are deployed. The offline evaluator expects preinstalled model folders and the paper with SHA-256 bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697. Only the hash and relevance judgments are tracked.
+Close the running desktop app before using the isolated smoke test. Use PowerShell 7. Add `-InstallerCompiler "<path to Inno Setup 6.4.3 ISCC.exe>"` to the portable build to create setup. The earlier package index request for httpcore failed. The rebuild reused the pinned Python packages from the previously qualified archive after verifying its hash. For a repeat with unchanged pins, add `-RuntimeArchive .local-temp/delivery/RAG-PDF-Windows-x64.zip -RuntimeSha256 <verified digest above>`. Keep the cached Python and WebView2 archives and install frontend dependencies first. The hosted build uses the same Vite assets and retains the existing [pairing boundary](hosted.md). Recording the browser flow requires Playwright video support and RAG_PDF_RECORD=1 for the focused test with `-- --grep "fresh library"`. Stills and video go to the Playwright test output directory. No files are deployed. The offline evaluator expects preinstalled model folders and the paper with SHA-256 bdfaa68d8984f0dc02beaca527b76f207d99b666d31d1da728ee0728182df697. Only the hash and relevance judgments are tracked.
 
 For Android use JDK 21, Gradle 9.9.4 and SDK 37.2. Each ABI build writes app-debug.apk in android/app/build/outputs/apk/debug. Copy and rename it before building the next ABI. Install the x86_64 APK and the corresponding androidTest/debug/app-debug-androidTest.apk on a disposable emulator. Run `adb shell am instrument -w app.ragpdf.debug.test/app.ragpdf.CheckReader` and repeat with `-e rotate true` before the component on a rotation-capable image. Require PASS and MiniLM timings for semantic coverage. The instrumentation imports synthetic files into the debug library. Keep it off personal devices. Use apksigner verify --verbose, zipalign -c -P 16 4 and the archive checks above for each build.
 

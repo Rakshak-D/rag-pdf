@@ -2,7 +2,9 @@
 
 Both interfaces use the same local storage. The [paired browser](hosted.md) receives document content during use. Only the ordinary launcher serves the interface locally.
 
-RAG-PDF keeps its data, caches and temporary files inside the checkout. Paths are derived from the code's own location, never from a machine-specific absolute path.
+The source launcher defaults to the checkout. Packaged Windows uses `%LOCALAPPDATA%\RAG-PDF` for Library and State, independent of the installation path. Stop the engine before copying both together. Android uses private app storage. Uninstalling it can destroy local documents and keys.
+
+The state database includes provider and model preferences and, on Windows, account-protected DPAPI blobs. A matching legacy slot file migrates at startup. Keep any remaining protected files with the backup. Protect backups like the originals. Restore the whole matching state with the same Windows account. Lost or previously overwritten credentials require replacement. Android preferences use Keystore encryption. Provider keys are separate for answers, embeddings and vision. Saving one does not grant access to another capability.
 
 ## Application (RAG-PDF)
 

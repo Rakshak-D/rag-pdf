@@ -2,11 +2,11 @@
 
 For current packages, compatibility and installation, use the [latest qualification](v1-final.md).
 
-Windows checkout, 18 December 2026. **Release on hold.** This supersedes the [first qualification checkpoint](qualification.md). No release, deployment, signing purchase or repository push. The review used the working tree, Git diff, existing tests, official documentation, local builds, live synthetic tests and emulator observations. It was a second pass by the implementing agent. Independent human review and comprehensive accessibility and device testing remain outstanding.
+Windows checkout, 18 December 2026. **Release on hold.** This supersedes the first qualification checkpoint (Git 16133ff). No release, deployment, signing purchase or repository push. The review used the working tree, Git diff, existing tests, official documentation, local builds, live synthetic tests and emulator observations. It was a second pass by the implementing agent. Independent human review and comprehensive accessibility and device testing remain outstanding.
 
 ## Install and recover
 
-This is a historical checkpoint. Its packages have been retired. Use [current installation checks and hashes](v1-final.md#local-artifacts). The recovery steps and live observations below still apply.
+This is a historical checkpoint. Its packages have been retired. Use [current installation checks and hashes](v1-final.md). The recovery steps and live observations below still apply.
 
 * **Windows x64** requires .NET Framework 4.8 and WebView2 Runtime. Extract the entire ZIP into a new folder and launch RAG-PDF.exe. Keep the runtime, frontend, backend and DLLs together. No development tools or model weights are required at launch. This unsigned build can trigger Windows warnings. Respect operating system blocks. For upgrade, exit the old host, back up the application data, extract alongside the old version and test the copy before removing the old program folder. No installer, automatic update, uninstaller or verified clean-machine launch. To remove the portable program, exit it and remove only that extracted program folder.
 * **Android 15+** now uses separate [evaluation APKs](android-design.md#installation-and-reproduction). The original universal versionCode 2 build shipped without MiniLM weights.
@@ -50,7 +50,7 @@ Only the two approved free organizations were used. The operator confirmed billi
 
 ## Developer integration and safety
 
-The original read-only listener is documented in [the checkpoint](qualification.md#developer-access). For the integrated API, set `$env:RAG_PDF_DEVELOPER_API = '1'` in PowerShell before running the local source launcher. Keep the research workbench disabled. This option reuses the running UI engine on port 5173. The desktop host still requires its private IPC header. Do not run competing engines on a shared state directory.
+For the historical read-only listener see Git 16133ff, docs/operations/qualification.md. For the integrated API, set `$env:RAG_PDF_DEVELOPER_API = '1'` in PowerShell before running the local source launcher. Keep the research workbench disabled. This option reuses the running UI engine on port 5173. The desktop host still requires its private IPC header. Do not run competing engines on a shared state directory.
 
 After initialization use `python -m backend.product.developer issue documents generate` in a private terminal. Run `python examples/answer.py` and enter the token at the hidden prompt. Revoke it with `python -m backend.product.developer revoke TOKEN_ID` using the portion before the dot. [OpenAPI](developer-api.yaml) lists the versioned endpoints. Each scope spans the whole library. Grant delete only for deliberate irreversible removal. Ingest, jobs, hybrid and generate can cause provider charges. Tokens do not grant settings or key access. The limiter counts up to four concurrent requests including streams and 60 attempts per minute. Revocation affects subsequent requests. An abrupt process exit can leave a temporary developer conversation.
 
@@ -106,7 +106,7 @@ A separate headless Edge run at 1366 × 840 took 1,333 ms from library click to 
 
 The extracted Windows runtime took 1,805 ms to start and 1,388 ms to restart with MiniLM selected. Ready RSS was 61,919,232 B. Indexing ten pages took 1,363 ms. A paraphrase took 7.15 ms, then 199.92 ms after a restart that loaded the encoder lazily. The next exact search took 4.59 ms. Engine peak working set during import was 330,600,448 B. Keyword-only startup took 1,434 ms and indexing took 1,074 ms. Peak working set was 330,797,056 B. The keyword query took 2.86 ms. Both runs found page 7 again after restart. These exclude WebView and child process memory.
 
-The Android 17 API 37 x86-64 emulator installed the new debug build with adb install -r and preserved earlier synthetic files. Cold launch took 431 ms and hot resume 64 ms. Library process PSS was 39,867 KiB. A fresh two-page PDF took 576 ms to import, MiniLM load and build took 485 ms and a cancellation plus semantic lookup took 8 ms. Weights were copied into the disposable app sandbox for testing. The device download path, live API path, battery, thermal behavior, ARM hardware, low-storage handling and full upgrade matrix remain unverified. Use the [instrumentation commands](qualification.md) after installing MiniLM. Require a MiniLM timing in the output for the vector check.
+The Android 17 API 37 x86-64 emulator installed the new debug build with adb install -r and preserved earlier synthetic files. Cold launch took 431 ms and hot resume 64 ms. Library process PSS was 39,867 KiB. A fresh two-page PDF took 576 ms to import, MiniLM load and build took 485 ms and a cancellation plus semantic lookup took 8 ms. Weights were copied into the disposable app sandbox for testing. The device download path, live API path, battery, thermal behavior, ARM hardware, low-storage handling and full upgrade matrix remain unverified. Use the [instrumentation commands](android-design.md#installation-and-reproduction) after installing MiniLM. Require a MiniLM timing in the output for the vector check.
 
 ## Licensing and distribution
 
