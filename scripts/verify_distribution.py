@@ -7,6 +7,14 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 
+# Three sub-kilobyte example graphs are part of the pinned ONNX Runtime wheel.
+ORT_EXAMPLES = {
+    "logreg_iris.onnx": "8224784c98d73412d9fd99abcd57a38568bd590980d0fbe5916464531c52e8fc",
+    "mul_1.onnx": "71f431c4e9321ec6fbeb158d02ed240459a7dcc98673fa79a4f439ce42efaf10",
+    "sigmoid.onnx": "5340aba67a7e3475162ad794378af55f1718f55f9a5d74b4af60ecc7f7a624b6"
+}
+
+
 def require(ok, message):
     if not ok:
         raise ValueError(message)
@@ -30,10 +38,17 @@ def verify(file):
             path = PurePosixPath(name)
             require(not path.is_absolute() and ".." not in path.parts and ":" not in name and "\\" not in name,
                     "Unexpected path")
-            require(path.suffix.lower() not in {".pdf", ".sqlite", ".db", ".dpapi", ".pfx", ".jks", ".keystore"}
-                    and path.name != ".env", "Unexpected data in distribution")
+            if path.suffix.lower() == ".onnx":
+                require(file.suffix == ".zip" and str(path.parent) == "runtime/Lib/site-packages/onnxruntime/datasets"
+                        and archive.getinfo(name).file_size < 1024
+                        and hashlib.sha256(archive.read(name)).hexdigest() == ORT_EXAMPLES.get(path.name),
+                        "Unexpected model in distribution")
+            require(path.suffix.lower() not in {".pdf", ".sqlite", ".sqlite3", ".db", ".dpapi", ".pfx", ".jks",
+                                                ".keystore", ".p12", ".key", ".gguf", ".safetensors"}
+                    and not path.name.lower().startswith(".env")
+                    and not path.name.lower().endswith(("-wal", "-shm")), "Unexpected data in distribution")
         if file.suffix == ".apk":
-            abi = file.name.split("-")[2]
+            abi = file.stem.split("-")[2]
             if abi == "arm64":
                 abi = "arm64-v8a"
             require(abi in {"arm64-v8a", "x86_64"}, "Unknown ABI")

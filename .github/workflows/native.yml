@@ -1,0 +1,162 @@
+name: Native qualification and draft
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      prepare:
+        description: "Prepare a private release draft for an existing approved stable tag"
+        type: boolean
+        default: false
+        required: true
+permissions:
+  contents: read
+jobs:
+  packages:
+    runs-on: windows-2025
+    timeout-minutes: 55
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065
+        with:
+          python-version: '3.13'
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '22.23.4'
+      - name: Compile portable host and installer
+        shell: pwsh
+        run: |
+          npm.cmd --prefix frontend ci --ignore-scripts --no-audit --no-fund
+          if ($LASTEXITCODE) { throw 'npm ci' }
+          Invoke-WebRequest https://api.nuget.org/v3-flatcontainer/tools.innosetup/6.4.3/tools.innosetup.6.4.3.nupkg -OutFile inno.zip
+          if ((Get-FileHash inno.zip).Hash -ne '9D67A2B1155CA5BC825475CEB907AA357C5FEB42E474CFD5347EDDEEF5AD92A5') {
+            throw 'Installer compiler checksum'
+          }
+          Expand-Archive inno.zip inno
+          $compiler = (Resolve-Path inno/tools/ISCC.exe).Path
+          ./desktop/build.ps1 -InstallerCompiler $compiler
+          New-Item -ItemType Directory assets
+          Copy-Item .local-temp/windows-*.zip assets/RAG-PDF-Windows-x64.zip
+          Copy-Item .local-temp/windows-*-setup.exe assets/RAG-PDF-Windows-x64-Setup.exe
+          python scripts/verify_distribution.py assets/RAG-PDF-Windows-x64.zip
+      - name: Build both ABI splits, instrumented test APK and lint
+        shell: pwsh
+        run: |
+          $env:JAVA_HOME = $env:JAVA_HOME_21_X64
+          & "$env:ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager.bat" "platforms;android-37.2" "build-tools;37.0.0"
+          if ($LASTEXITCODE) { throw 'SDK setup' }
+          $url = 'https://services.gradle.org/distributions/gradle-9.9.4-bin.zip'
+          Invoke-WebRequest $url -OutFile gradle.zip
+          if ((Get-FileHash gradle.zip).Hash -ne (Invoke-RestMethod "$url.sha256").Trim()) { throw 'Gradle checksum' }
+          Expand-Archive gradle.zip .tools
+          $draft = '${{ github.event_name == 'workflow_dispatch' && inputs.prepare }}' -eq 'true'
+          foreach ($abi in 'x86_64','arm64-v8a') {
+            $extra = @()
+            if ($abi -eq 'x86_64') { $extra += ':app:assembleDebugAndroidTest',':app:lintDebug' }
+            if ($draft) { $extra += ':app:assembleRelease' }
+            & .tools/gradle-9.9.4/bin/gradle.bat -p android "-PtargetAbi=$abi" :app:assembleDebug @extra
+            if ($LASTEXITCODE) { throw "Gradle $abi" }
+            $base = 'RAG-PDF-' + $abi.Replace('-v8a','')
+            Copy-Item android/app/build/outputs/apk/debug/app-debug.apk "$base-debug.apk"
+            python scripts/verify_distribution.py "$base-debug.apk"
+            if ($LASTEXITCODE) { throw "APK $abi" }
+            if ($draft) { Copy-Item android/app/build/outputs/apk/release/app-release-unsigned.apk "assets/$base-unsigned.apk" }
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: github.event_name == 'workflow_dispatch' && inputs.prepare && startsWith(github.ref, 'refs/tags/v1.')
+        with:
+          name: unsigned
+          path: assets/
+          retention-days: 1
+          if-no-files-found: error
+  instrumentation:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [34, 35]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - name: Check both PDF implementations on disposable emulators
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          image="system-images;android-${{ matrix.api }};google_apis;x86_64"
+          sdkmanager "platforms;android-37.2" "build-tools;37.0.0" "emulator" "$image"
+          url=https://services.gradle.org/distributions/gradle-9.9.4-bin.zip
+          curl -fsSL "$url" -o gradle.zip
+          echo "$(curl -fsSL "$url.sha256")  gradle.zip" | sha256sum -c -
+          unzip -q gradle.zip
+          gradle-9.9.4/bin/gradle --no-daemon -p android -PtargetAbi=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest
+          echo no | avdmanager create avd -n test -k "$image" -d pixel_6
+          sudo setfacl -m "u:$USER:rw" /dev/kvm
+          "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader &
+          timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'
+          adb shell input keyevent 82
+          adb install android/app/build/outputs/apk/debug/app-debug.apk
+          adb install android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          for rotate in false true; do
+            adb shell am force-stop app.ragpdf.debug
+            adb shell am instrument -w -e rotate "$rotate" app.ragpdf.debug.test/app.ragpdf.CheckReader | tee result.txt
+            grep -F "PASS share" result.txt
+          done
+          grep -F "previous key recovered true" result.txt
+
+  draft:
+    needs: [packages, instrumentation]
+    if: github.event_name == 'workflow_dispatch' && inputs.prepare && startsWith(github.ref, 'refs/tags/v1.')
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093
+        with:
+          name: unsigned
+          path: assets
+      - name: Verify release authorization
+        env:
+          APPROVED: ${{ vars.CLEARED_RELEASE_SHA }}
+        run: |
+          set -euo pipefail
+          [[ "$GITHUB_REF_NAME" =~ ^v1\.[0-9]+\.[0-9]+$ && "$APPROVED" == "$GITHUB_SHA" ]]
+          test -s docs/operations/release-notes.md
+          sdkmanager "build-tools;37.0.0"
+      - name: Sign non-debug Android builds and verify signer
+        env:
+          KEYSTORE: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          STORE_PASS: ${{ secrets.ANDROID_STORE_PASSWORD }}
+          KEY_PASS: ${{ secrets.ANDROID_KEY_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          FINGERPRINT: ${{ vars.ANDROID_CERT_SHA256 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          tools="$ANDROID_HOME/build-tools/37.0.0"
+          [[ "$FINGERPRINT" =~ ^[a-f0-9]{64}$ ]]
+          printf '%s' "$KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
+          for abi in arm64 x86_64; do
+            target="assets/RAG-PDF-$abi.apk"
+            "$tools/apksigner" sign --ks "$RUNNER_TEMP/release.jks" --ks-key-alias "$KEY_ALIAS" --ks-pass env:STORE_PASS --key-pass env:KEY_PASS --out "$target" "assets/RAG-PDF-$abi-unsigned.apk"
+            "$tools/apksigner" verify --verbose --print-certs "$target" | grep -Fx "Signer #1 certificate SHA-256 digest: $FINGERPRINT"
+            "$tools/zipalign" -c -P 16 4 "$target"
+          done
+      - name: Validate the exact four assets and create a draft only
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd assets
+          files=(RAG-PDF-{arm64,x86_64}.apk RAG-PDF-Windows-x64{.zip,-Setup.exe})
+          python ../scripts/verify_distribution.py "${files[@]:0:3}"
+          sha256sum "${files[@]}" > SHA256SUMS.txt
+          sha256sum -c SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "RAG-PDF V1" --notes-file ../docs/operations/release-notes.md "${files[@]}" SHA256SUMS.txt

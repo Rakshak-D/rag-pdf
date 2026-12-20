@@ -1,0 +1,15 @@
+# Synthetic research suite. No model loaders or checkpoints.
+-r requirements-dev.txt
+chromadb==1.5.0
+langchain-core==1.3.3
+nltk==3.9.2
+pandas==2.3.3
+psutil==7.2.2
+pydantic==2.12.5
+pydantic-core==2.41.5
+PyYAML==6.0.3
+rank-bm25==0.2.2
+scikit-learn==1.7.2
+scipy==1.15.3
+SQLAlchemy==2.0.46
+tiktoken==0.12.0

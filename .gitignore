@@ -158,3 +158,23 @@ embedding.pending
 /android/signing.properties
 /android/.idea/
 /delivery/
+
+# Local builds, exported state and secrets
+/.local/
+/.cache/
+*.exe
+*.msi
+*.log
+*.sqlite-journal
+*.sqlite3-journal
+*.dpapi.*
+.env.*
+!.env.example
+*.mobileprovision
+*.der
+*.bundle
+*.tar.gz
+*.7z
+*.bak
+*.backup
+*.bin
