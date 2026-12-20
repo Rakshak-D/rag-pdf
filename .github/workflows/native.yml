@@ -100,6 +100,11 @@ jobs:
           adb shell input keyevent 82
           adb install downloads/Android/RAG-PDF-x86_64-debug.apk
           adb install android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          for flow in fresh ci resume; do
+            adb shell am force-stop app.ragpdf.debug
+            adb shell am instrument -w -e chat "$flow" app.ragpdf.debug.test/app.ragpdf.CheckReader | tee result.txt
+            grep -F "PASS chat $flow" result.txt
+          done
           for rotate in false true; do
             adb shell am force-stop app.ragpdf.debug
             adb shell am instrument -w -e rotate "$rotate" app.ragpdf.debug.test/app.ragpdf.CheckReader | tee result.txt

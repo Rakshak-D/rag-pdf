@@ -12,4 +12,5 @@
     <string name="expand">Full passage</string>
     <string name="collapse">Show less</string>
     <string name="replace_key">Replace API key</string>
+    <string name="include_memory">Include in requests</string>
 </resources>

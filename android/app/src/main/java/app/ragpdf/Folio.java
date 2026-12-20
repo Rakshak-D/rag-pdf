@@ -77,6 +77,9 @@ abstract class Folio extends Activity {
         mono=Typeface.createFromAsset(getAssets(),"IBM-Plex-Mono-Regular.ttf");
         // On 14 the decor otherwise pads the content before our inset listener.
         if (android.os.Build.VERSION.SDK_INT < 35) edgeToEdge();
+        WindowManager.LayoutParams layout=getWindow().getAttributes();
+        layout.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS;
+        getWindow().setAttributes(layout);
         getWindow().setBackgroundDrawable(new ColorDrawable(desk));
         deskView=column();
         deskView.setBackgroundColor(desk);
@@ -84,8 +87,11 @@ abstract class Folio extends Activity {
         pad(deskView,gutter,gutter);
         deskView.setOnApplyWindowInsetsListener((v,insets)->{
             Insets pad=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.ime()|WindowInsets.Type.displayCutout());
+            Insets safe=insets.getInsets(WindowInsets.Type.mandatorySystemGestures());
             int g=dp(gutter);
-            v.setPadding(pad.left+g,pad.top+g,pad.right+g,pad.bottom+g);
+            v.setPadding(Math.max(pad.left,safe.left)+g,pad.top+g,Math.max(pad.right,safe.right)+g,Math.max(pad.bottom,safe.bottom)+g);
+            if (deskView.getChildCount()>1 && !wide)
+                deskView.getChildAt(1).setVisibility(insets.isVisible(WindowInsets.Type.ime())?View.GONE:View.VISIBLE);
             return insets;
         });
         setContentView(deskView);
@@ -159,6 +165,7 @@ abstract class Folio extends Activity {
         if (wide && navigation!=null) deskView.addView(navigation,WRAP,FILL);
         deskView.addView(root,new LinearLayout.LayoutParams(wide?0:FILL,wide?FILL:0,1));
         if (!wide && navigation!=null) deskView.addView(navigation,FILL,WRAP);
+        deskView.requestApplyInsets();
     }
 
     LinearLayout list() {

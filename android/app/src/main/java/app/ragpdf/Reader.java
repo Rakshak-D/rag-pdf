@@ -17,23 +17,18 @@ import java.security.MessageDigest;
 import java.util.*;
 import java.util.concurrent.*;
 
-public final class Reader extends Folio {
+public final class Reader extends ChatDesk {
     private static final ExecutorService worker = Executors.newSingleThreadExecutor();
-    private SQLiteDatabase db;
-    private SharedPreferences prefs;
-    private Runnable up;
     private Dialog importConfirmation;
-    private String mode="library";
+    private boolean immersive;
     private boolean revealed;
     private String resultQuery;
-    private boolean resultAsk;
     private long[] resultRows;
     private View resultList;
     private PageImage currentPage;
-    private EditText filterInput,composer,draft;
+    private EditText filterInput,draft;
     private Dialog draftPanel;
     private Bundle draftInfo;
-    private String questionDraft="";
     private float[] readerPosition,returnPosition;
 
     // Only explicitly registered, non-credential fields participate in saved state.
@@ -52,12 +47,12 @@ public final class Reader extends Folio {
         if (info==null || doc==null) return;
         String value=info.getString("value","");
         switch (info.getString("kind","")) {
-            case "find": prompt(info.getBoolean("ask")); break;
+            case "find": prompt(); break;
             case "save":
                 saveExcerpt(doc,info.getInt("page"),info.getString("text"),info.getString("boxes"),value,()->{
                     if ("matches".equals(mode)) {
                         int scroll=resultList.getScrollY();
-                        matches(resultQuery,resultAsk,false,resultRows);
+                        matches(resultQuery,false,resultRows);
                         View list=resultList;
                         list.post(()->list.scrollTo(0,scroll));
                     } else notice("Saved to Notebook.");
@@ -73,11 +68,10 @@ public final class Reader extends Folio {
     }
 
     @Override void screen(LinearLayout navigation,boolean canBack) {
+        if (immersive) fullScreen(false);
         if (currentPage!=null) readerPosition=currentPage.viewport();
-        if (composer!=null) questionDraft=composer.getText().toString();
         if (doc==null) {
             readerPosition=null;
-            questionDraft="";
             worker.execute(()->lastRender=null);
         }
         previousPage=nextPage=pageNumber=null;
@@ -86,7 +80,6 @@ public final class Reader extends Folio {
         resultList=null;
         currentPage=null;
         filterInput=null;
-        composer=null;
         super.screen(navigation,canBack);
     }
     private int returnPage=-1;
@@ -102,23 +95,24 @@ public final class Reader extends Folio {
     private volatile int revision;
     private SharedPreferences embedding;
     private SharedPreferences vision;
-    private void notice(String message) {
+    @Override void notice(String message) {
         if (!isDestroyed()) Toast.makeText(this,message,Toast.LENGTH_LONG).show();
     }
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = getSharedPreferences("reader", MODE_PRIVATE);
-        db = openOrCreateDatabase("library.db",MODE_PRIVATE | MODE_ENABLE_WRITE_AHEAD_LOGGING,null);
+        db = Conversations.database(this);
         db.execSQL("CREATE TABLE IF NOT EXISTS books(id TEXT PRIMARY KEY,title TEXT,pages INTEGER)");
         db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS passages USING fts4(book,page,body,boxes,notindexed=book,notindexed=page,notindexed=boxes,tokenize=unicode61)");
         db.execSQL("CREATE TABLE IF NOT EXISTS answers(book TEXT,question TEXT,answer TEXT,page INTEGER,boxes TEXT)");
         db.execSQL("CREATE TABLE IF NOT EXISTS saved(book TEXT,page INTEGER,body TEXT,boxes TEXT,question TEXT,UNIQUE(book,page,body,boxes))");
         Vectors.schema(db);
+        chats=Conversations.open(this,db);
+        restoreChat(state);
         vision = getSharedPreferences("vision",MODE_PRIVATE);
         embedding = getSharedPreferences("embedding",MODE_PRIVATE);
         if (state!=null) {
-            questionDraft=state.getString("composer","");
             readerPosition=state.getFloatArray("viewport");
             returnPosition=state.getFloatArray("returnViewport");
             returnPage=state.getInt("returnPage",-1);
@@ -141,10 +135,11 @@ public final class Reader extends Folio {
         else if (state != null && state.getInt("notebook",-1)>=0)
             notebook(state.getInt("notebook"),state.getBoolean("studying"));
         else if (state!=null && "settings".equals(state.getString("mode"))) settings();
-        else library();
+        else if (state!=null && "library".equals(state.getString("mode"))) library();
+        else conversation();
         if (state!=null && doc!=null && "matches".equals(state.getString("mode")) && state.containsKey("query")) {
             // Reopen exactly the displayed evidence without repeating a metered query.
-            matches(state.getString("query"),state.getBoolean("ask"),false,state.getLongArray("rows"));
+            matches(state.getString("query"),false,state.getLongArray("rows"));
             View list=resultList;
             if (list!=null) list.post(()->list.scrollTo(0,state.getInt("scroll")));
         }
@@ -188,15 +183,15 @@ public final class Reader extends Folio {
             out.putBundle("draft",info);
         }
         if (filterInput!=null) out.putString("filter",filterInput.getText().toString());
-        out.putString("composer",composer==null?questionDraft:composer.getText().toString());
         out.putFloatArray("viewport",currentPage==null?readerPosition:currentPage.viewport());
         out.putFloatArray("returnViewport",returnPosition);
         if (pendingCrop!=null) out.putBundle("draft",pendingCrop);
         out.putBoolean("sharePending",importConfirmation!=null && importConfirmation.isShowing());
+        out.putLong("chat",chat);
+        out.putBoolean("fromChat",fromChat);
         out.putString("mode",mode);
         if (mode.equals("matches") && resultRows!=null && resultList!=null) {
             out.putString("query",resultQuery);
-            out.putBoolean("ask",resultAsk);
             out.putLongArray("rows",resultRows);
             out.putInt("scroll",resultList.getScrollY());
         }
@@ -217,8 +212,17 @@ public final class Reader extends Folio {
 
     @Override protected void onDestroy() {
         revision++;
-        worker.execute(db::close);
         super.onDestroy();
+    }
+
+    @Override void startChatScreen() {
+        revision++;
+        doc=null;
+        comparing=studying=false;
+        notebookOffset=returnPage=-1;
+        mode="chat";
+        up=this::finish;
+        screen(navigation(3),false);
     }
 
     private LinearLayout navigation(int active) {
@@ -227,11 +231,16 @@ public final class Reader extends Folio {
         nav.setGravity(Gravity.CENTER);
         if (wide) nav.setPadding(0,0,dp(8),0);
         else nav.setPadding(0,dp(6),0,0);
-        String[] labels={"Library","Notebook","Settings"};
-        int[] icons={R.drawable.folio_library,R.drawable.folio_book,R.drawable.folio_settings};
-        Runnable[] destinations={this::library,()->notebook(0,false),this::settings};
-        for (int i=0;i<3;i++) {
-            Button b=action(nav,labels[i],destinations[i]);
+        String[] labels={"Library","Notebook","Settings","Chat"};
+        int[] icons={R.drawable.folio_library,R.drawable.folio_book,R.drawable.folio_settings,R.drawable.folio_chat};
+        Runnable[] destinations={this::library,()->notebook(0,false),this::settings,this::conversation};
+        for (int i:new int[]{3,0,1,2}) {
+            Button b=action(nav,labels[i],()->{ fromChat=false; destinations[i].run(); });
+            if (!wide && getResources().getConfiguration().screenWidthDp<355*getResources().getConfiguration().fontScale) {
+                b.setText("");
+                b.setContentDescription(labels[i]);
+                b.setTooltipText(labels[i]);
+            }
             b.setTextSize(13);
             b.setTypeface(i==active?bold:medium);
             b.setSelected(i==active);
@@ -257,6 +266,7 @@ public final class Reader extends Folio {
         comparing=false;
         studying=false;
         notebookOffset=-1;
+        fromChat=false;
         mode="library";
         up=this::finish;
         screen(navigation(0),false);
@@ -383,7 +393,7 @@ public final class Reader extends Folio {
         box.addView(progress,FILL,dp(5));
     }
 
-    private void notebook(int offset,boolean study) {
+    @Override void notebook(int offset,boolean study) {
         revision++;
         returnPage=-1;
         doc=null;
@@ -408,6 +418,11 @@ public final class Reader extends Folio {
         try (Cursor c=db.rawQuery("SELECT count(*),count(nullif(question,'')) FROM saved",null)) {
             if (c.moveToFirst()) { count=c.getInt(0); questions=c.getInt(1); }
         }
+        if (!focus) {
+            icon(top,R.drawable.folio_cards,"Create study cards",this::studyCards);
+            icon(top,R.drawable.folio_plus,"New note",()->editMemo(0));
+            icon(top,R.drawable.folio_table,"Build fact table",()->new Comparison(this,worker).pick());
+        }
         if (!focus && (questions>0 || count>1)) {
             LinearLayout tools=row(root);
             pad(tools,10,4);
@@ -424,6 +439,24 @@ public final class Reader extends Folio {
             meter(root,offset+1,questions);
         }
         LinearLayout items=list();
+        if (!focus && offset==0) {
+            try (Cursor notes=db.rawQuery("SELECT id,body,draft,turn FROM memos ORDER BY id DESC",null)) {
+                while (notes.moveToNext()) {
+                    long note=notes.getLong(0);
+                    String text=notes.isNull(2)?notes.getString(1):notes.getString(2);
+                    TextView value=quote(items,text,18);
+                    value.setMaxLines(6);
+                    value.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                    LinearLayout actions=row(items);
+                    action(actions,notes.isNull(2)?"Edit note":"Resume draft",()->editMemo(note));
+                    if (!notes.isNull(3)) {
+                        String origin=chats.value("SELECT chat FROM turns WHERE id=?",notes.getString(3));
+                        if (origin!=null) action(actions,"Conversation",()->choose(Long.parseLong(origin)));
+                    }
+                    divider(items);
+                }
+            }
+        }
         if (count==0 || (study && questions==0)) {
             gap(items,30);
             text(items,"No saved passages",serif,26,ink);
@@ -437,7 +470,7 @@ public final class Reader extends Folio {
             heading(items,first==0?"Choose a passage":"Choose another passage",19);
         }
         int limit=study?1:12;
-        String select="SELECT s.rowid,s.book,s.page,s.body,s.boxes,s.question,b.title FROM saved s JOIN books b ON s.book=b.id ";
+        String select="SELECT s.rowid,s.book,s.page,s.body,s.boxes,s.question,coalesce(b.title,'Removed PDF'),b.id FROM saved s LEFT JOIN books b ON s.book=b.id ";
         String sql=select+(study?"WHERE s.question<>'' ":"")+"ORDER BY s.rowid DESC LIMIT ? OFFSET ?";
         String[] args={""+(limit+1),""+offset};
         if (paired) {
@@ -517,13 +550,22 @@ public final class Reader extends Folio {
                 TextView excerpt=quote(item,body,study?23:19);
                 LinearLayout actions=row(item);
                 Button jump=source(actions,paired || study?"Open p. "+(source+1):reference,()->open(book,source,boxes));
+                jump.setEnabled(!c.isNull(7));
                 jump.setContentDescription(reference);
                 jump.setLayoutParams(new LinearLayout.LayoutParams(WRAP,WRAP));
                 jump.setMaxWidth(dp(Math.max(170,getResources().getConfiguration().screenWidthDp-132)));
                 flex(actions,new Space(this));
                 jump.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
                 if (study) {
+                    String progress=chats.value("SELECT known FROM review WHERE entry=?",""+entry);
+                    if (progress!=null) label(item,progress.equals("1")?"Known":"Review again",14);
+                    LinearLayout rate=row(item);
+                    for (int score:new int[]{0,1}) action(rate,score==1?"Known":"Again",()->{
+                        db.execSQL("INSERT OR REPLACE INTO review VALUES(?,?)",new Object[]{entry,score});
+                        notebook(more?offset+1:offset,true);
+                    });
                     if (!revealed) {
+                        rate.setVisibility(View.GONE);
                         excerpt.setVisibility(View.GONE);
                         actions.setVisibility(View.GONE);
                         Button reveal=button(item,"Reveal passage");
@@ -532,6 +574,7 @@ public final class Reader extends Folio {
                             revealed=true;
                             v.setVisibility(View.GONE);
                             actions.setVisibility(View.VISIBLE);
+                            rate.setVisibility(View.VISIBLE);
                             excerpt.setVisibility(View.VISIBLE);
                             excerpt.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
                             enter(excerpt);
@@ -558,9 +601,92 @@ public final class Reader extends Folio {
         }
     }
 
+    private void studyCards() {
+        LinearLayout form=form();
+        Dialog picker=panel("Create study cards",form,false);
+        label(form,"Choose a PDF to preview fill-in-the-blank cards. Generated locally from its text.",15);
+        try (Cursor c=db.rawQuery("SELECT id,title FROM books ORDER BY rowid DESC",null)) {
+            if (c.getCount()==0) action(form,"Open library",()->{ picker.dismiss(); library(); });
+            while (c.moveToNext()) {
+                String book=c.getString(0);
+                tool(form,c.getString(1),"",R.drawable.folio_file,()->{
+                    picker.dismiss();
+                    LinearLayout cards=form();
+                    Dialog preview=panel("Study cards",cards,false);
+                    int count=0;
+                    try (Cursor passages=db.rawQuery("SELECT page,body,boxes FROM passages WHERE book=? ORDER BY rowid LIMIT 100",new String[]{book})) {
+                        while (count<10 && passages.moveToNext()) {
+                            int page=passages.getInt(0);
+                            String body=passages.getString(1),boxes=passages.getString(2);
+                            String question=StudyCards.blank(body);
+                            if (question==null) continue;
+                            count++;
+                            label(cards,question,17);
+                            quote(cards,body,17).setMaxLines(4);
+                            Button save=button(cards,"Save card · p. "+(page+1));
+                            save.setOnClickListener(v->{
+                                db.execSQL("INSERT OR IGNORE INTO saved VALUES(?,?,?,?,?)",new Object[]{book,page,body,boxes,question});
+                                db.execSQL("UPDATE saved SET question=? WHERE book=? AND page=? AND body=? AND boxes=? AND question=''",
+                                    new Object[]{question,book,page,body,boxes});
+                                save.setText(R.string.saved);
+                                save.setEnabled(false);
+                            });
+                            divider(cards);
+                        }
+                    }
+                    if (count==0) label(cards,"No suitable text found. Save a passage with a question instead.",15);
+                    preview.setOnDismissListener(x->{ if (!isFinishing() && !isDestroyed() && !isChangingConfigurations()) notebook(0,false); });
+                });
+            }
+        }
+    }
+
+    private void editMemo(long id) {
+        LinearLayout form=form();
+        Dialog d=panel("Note",form,false);
+        EditText edit=field(form,"Write a note");
+        long[] note={id};
+        if (id!=0) edit.setText(chats.value("SELECT coalesce(draft,body) FROM memos WHERE id=?",""+id));
+        watch(edit,s->{
+            if (note[0]==0) {
+                ContentValues values=new ContentValues();
+                values.put("body","");
+                values.put("draft",s);
+                note[0]=db.insertOrThrow("memos",null,values);
+            } else db.execSQL("UPDATE memos SET draft=? WHERE id=?",new Object[]{s,note[0]});
+        });
+        d.setOnDismissListener(x->{ if (!isDestroyed() && !isFinishing() && !isChangingConfigurations()) notebook(0,false); });
+        primary(form,"Save",()->{
+            String text=edit.getText().toString().trim();
+            if (text.isEmpty()) { edit.setError("Write a note first."); return; }
+            db.execSQL("UPDATE memos SET body=?,draft=NULL WHERE id=?",new Object[]{text,note[0]});
+            d.dismiss();
+        });
+        action(form,"Delete note",()->confirm("Delete note?","This removes the note and draft.","Delete",()->{
+            db.delete("memos","id=?",new String[]{""+note[0]}); d.dismiss();
+        }));
+    }
+
+    @Override void workspace(List<String> books) {
+        new Comparison(this,worker).show(books);
+    }
+
     private void passageOptions(long entry,String body,String reference,int offset) {
         LinearLayout content=form();
         Dialog options=panel("Passage",content,false);
+        tool(content,"Edit study question","",R.drawable.folio_cards,()->{
+            options.dismiss();
+            LinearLayout edit=form();
+            Dialog d=panel("Study question",edit,false);
+            EditText q=field(edit,"Question");
+            q.setText(chats.value("SELECT question FROM saved WHERE rowid=?",""+entry));
+            primary(edit,"Save",()->{
+                String question=q.getText().toString().trim();
+                if (question.length()>500) { q.setError("Use up to 500 characters."); return; }
+                db.execSQL("UPDATE saved SET question=? WHERE rowid=?",new Object[]{question,entry});
+                d.dismiss(); notebook(offset,false);
+            });
+        });
         tool(content,"Copy with reference","",R.drawable.folio_copy,()->{
             getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText("Passage",body+"\n\n"+reference));
             options.dismiss();
@@ -570,6 +696,7 @@ public final class Reader extends Folio {
             options.dismiss();
             confirm("Remove passage?","The study question will also be removed.","Remove",()->{
                 try {
+                    db.delete("review","entry=?",new String[]{""+entry});
                     db.delete("saved","rowid=?",new String[]{""+entry});
                     notebook(offset,false);
                 } catch (android.database.SQLException e) { notice("Could not remove this passage."); }
@@ -577,7 +704,7 @@ public final class Reader extends Folio {
         });
     }
 
-    private void settings() {
+    @Override void settings() {
         revision++;
         doc=null;
         mode="settings";
@@ -598,6 +725,7 @@ public final class Reader extends Folio {
                  0,()->configure(target));
             divider(items);
         }
+        answerPreferences(items);
         section(items,"Appearance");
         SharedPreferences appearance=getSharedPreferences("appearance",MODE_PRIVATE);
         String theme=appearance.getString("theme","System");
@@ -654,7 +782,7 @@ public final class Reader extends Folio {
         }
     }
 
-    private void configure(int target) {
+    @Override void configure(int target) {
         boolean search=target==1,picture=target==2;
         SharedPreferences slot=search?embedding:picture?vision:prefs;
         String current=slot.contains("key")?Answers.provider(slot):"Gemini";
@@ -664,7 +792,7 @@ public final class Reader extends Folio {
         Button credentials=new Button(this,null,0);
         EditText model=new EditText(this);
         TextView error=new TextView(this);
-        String[] names=search?new String[]{"Gemini","OpenAI"}:new String[]{"Gemini","OpenAI","Groq","xAI"};
+        String[] names=search?new String[]{"Gemini","OpenAI"}:new String[]{"Gemini","OpenAI","Groq","xAI","Anthropic","OpenRouter"};
         String title=search?"Cloud embeddings":picture?"Images":"Answers";
         String saved="Replace saved key";
         Button providerChoice=button(form,current);
@@ -708,7 +836,7 @@ public final class Reader extends Folio {
         gap(form,14);
         text(form,search?"Indexing sends passages from this PDF. Hybrid search sends queries. Charges may apply.":
             picture?"Only the previewed image and your question are sent. Charges may apply.":
-            "Ask sends the chosen passage and your question. Charges may apply.",regular,14,muted);
+            "Chat sends recent messages and any selected evidence. Charges may apply.",regular,14,muted);
         error.setTextColor(danger);
         error.setTypeface(medium);
         error.setTextSize(14);
@@ -819,7 +947,7 @@ public final class Reader extends Folio {
                     if (!dialog.isShowing() || isDestroyed()) return;
                     dialog.dismiss();
                     if ("settings".equals(mode)) settings();
-                    else if ("history".equals(mode)) history();
+                    else if ("chat".equals(mode)) conversation();
                     else notice(deleting?"Key removed.":"Model saved.");
                 });
             });
@@ -894,9 +1022,41 @@ public final class Reader extends Folio {
 
     @Override protected void onActivityResult(int code,int result,Intent data) {
         super.onActivityResult(code,result,data);
-        if (code != 1 || result != RESULT_OK || data == null || data.getData() == null) return;
+        if ((code != 1 && code != 2) || result != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
-        if ("content".equals(uri.getScheme())) importPdf(uri);
+        if ("content".equals(uri.getScheme())) {
+            if (code==2) importForChat(uri);
+            else importPdf(uri);
+        }
+    }
+
+    @Override void attachImport() {
+        if (chats.books(chat).size()>=6) { notice("Choose up to six PDFs."); return; }
+        startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf"),2);
+    }
+
+    void importForChat(Uri uri) {
+        final long owner=chat;
+        final int ticket=++revision;
+        mode="importing";
+        up=this::conversation;
+        TextView progress=busy("Reading PDF…");
+        worker.execute(()->{
+            try {
+                String book=ingest(uri,progress);
+                runOnUiThread(()->{
+                    if (ticket!=revision) return;
+                    List<String> ids=chats.books(owner);
+                    if (!ids.contains(book)) ids.add(book);
+                    else notice("Already attached.");
+                    chats.attach(owner,ids);
+                    conversation();
+                });
+            } catch (Exception e) {
+                runOnUiThread(()->{ if (ticket==revision) { conversation(); notice("Cannot attach this PDF. Check the file and storage."); } });
+            }
+        });
     }
 
     private void importPdf(Uri uri) {
@@ -974,7 +1134,7 @@ public final class Reader extends Folio {
         } finally { tmp.delete(); }
     }
 
-    private String title(String id) {
+    String title(String id) {
         try (Cursor c=db.rawQuery("SELECT title FROM books WHERE id=?",new String[]{id})) {
             return c.moveToFirst()?clean(c.getString(0)):"PDF";
         }
@@ -1013,7 +1173,7 @@ public final class Reader extends Folio {
     private Button previousPage,nextPage,pageNumber;
     private Bundle pendingCrop;
 
-    void open(String id,int index,String boxes) {
+    @Override void open(String id,int index,String boxes) {
         if (doc!=null && (!doc.equals(id) || page!=index || !highlightBoxes.equals(boxes))) readerPosition=null;
         boolean reuse=currentPage!=null && id.equals(doc);
         doc=id;
@@ -1080,9 +1240,11 @@ public final class Reader extends Folio {
 
     private void readerLayout(String id) {
         screen(null,true);
-        String backTo=returnPage>=0?"Conversation":notebookOffset>=0?
+        String backTo=fromChat || returnPage>=0?"Conversation":notebookOffset>=0?
             comparing?"Compare":studying?"Study":"Notebook":"Library";
         up=()->{
+            if (immersive) { fullScreen(false); return; }
+            if (fromChat) { conversation(); return; }
             if (returnPage>=0) {
                 page=returnPage;
                 highlightBoxes=returnBoxes;
@@ -1096,8 +1258,14 @@ public final class Reader extends Folio {
         };
         LinearLayout top=bar(title(id),backTo,up);
         icon(top,R.drawable.folio_text,"Page text",()->pageText(id,page));
-        icon(top,R.drawable.folio_search,"Find",()->prompt(false));
-        icon(top,R.drawable.folio_layers,"Index",()->index(id));
+        icon(top,R.drawable.folio_search,"Find",()->prompt());
+        icon(top,R.drawable.folio_more,"Reader options",()->{
+            LinearLayout menu=form();
+            Dialog d=panel("Reader",menu,false);
+            tool(menu,"Full screen","Use Back to restore controls",0,()->{ d.dismiss(); fullScreen(true); });
+            tool(menu,"Index","Search settings for this PDF",R.drawable.folio_layers,()->{d.dismiss(); index(id);});
+            tool(menu,"Manage document","Rename or remove this PDF",0,()->{d.dismiss(); manage(id);});
+        });
         divider(root);
         FrameLayout canvas=new FrameLayout(this);
         canvas.setBackgroundColor(paper);
@@ -1124,11 +1292,63 @@ public final class Reader extends Folio {
         nextPage=icon(nav,R.drawable.folio_right,"Next",()->open(id,page+1,""));
         flex(nav,new Space(this));
         icon(nav,R.drawable.folio_crop,"Ask about visible area",()->preview(image,id,page,image.visiblePage(),""));
-        if (returnPage<0) {
+        if (returnPage<0 && !fromChat) {
             Button ask=primary(nav,"Ask",this::history);
             pad(ask,14,6);
             glyph(ask,R.drawable.folio_chat,onAccent,18);
         } else icon(nav,R.drawable.folio_chat,"Return to conversation",up);
+    }
+
+    void fullScreen(boolean on) {
+        immersive=on;
+        for (int i=0;i<root.getChildCount();i++) {
+            View child=root.getChildAt(i);
+            if (!(child instanceof FrameLayout)) child.setVisibility(on?View.GONE:View.VISIBLE);
+        }
+        WindowInsetsController system=getWindow().getInsetsController();
+        if (on) {
+            system.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            system.hide(WindowInsets.Type.systemBars());
+        } else system.show(WindowInsets.Type.systemBars());
+    }
+
+    private void manage(String id) {
+        LinearLayout body=form();
+        Dialog d=panel("Document",body,false);
+        EditText name=field(body,"Document name");
+        name.setText(title(id));
+        action(body,"Rename",()->{
+            String title=name.getText().toString().trim();
+            if (title.isBlank() || title.length()>200) { name.setError("Enter 1 to 200 characters."); return; }
+            db.execSQL("UPDATE books SET title=? WHERE id=?",new Object[]{title,id});
+            d.dismiss(); library();
+        });
+        action(body,"Remove from library",()->{
+            d.dismiss();
+            confirm("Remove PDF?","Remove the local copy and index. Messages and saved excerpts stay, but the original page will be unavailable.","Remove",()->{
+                if (chats.busy()) { notice("Finish the current answer first."); return; }
+                if (!id.matches("[0-9a-f]{1,64}")) return;
+                int ticket=++revision;
+                busy("Removing PDF…");
+                worker.execute(()->{
+                    try {
+                        db.beginTransaction();
+                        try {
+                            db.execSQL("UPDATE chats SET epoch=epoch+1 WHERE id IN (SELECT chat FROM attached WHERE book=?)",new Object[]{id});
+                            for (String table:new String[]{"attached","spaces","vectors","passages","facts"})
+                                db.delete(table,"book=?",new String[]{id});
+                            db.delete("books","id=?",new String[]{id});
+                            db.setTransactionSuccessful();
+                        } finally { db.endTransaction(); }
+                        lastRender=null;
+                        File file=new File(getFilesDir(),id+".pdf");
+                        if (file.exists() && !file.delete()) throw new IOException();
+                        prefs.edit().remove(id).apply();
+                    } catch (Exception e) { runOnUiThread(()->notice("Could not finish removing the local copy.")); }
+                    runOnUiThread(()->{ if (ticket==revision) library(); });
+                });
+            });
+        });
     }
 
     private void goTo(String id,int count) {
@@ -1192,28 +1412,11 @@ public final class Reader extends Folio {
                 String question=query.getText().toString().trim();
                 if (question.isEmpty() || question.length()>500) { notice("Enter a question up to 500 characters."); return; }
                 d.dismiss();
-                int ticket=++revision;
-                mode="waiting";
-                up=()->open(id,index,highlightBoxes);
-                busy("Waiting for "+provider+"…");
-                worker.execute(()->{
-                    try {
-                        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
-                        if (!preview.compress(Bitmap.CompressFormat.PNG,100,bytes)) throw new IOException();
-                        String answer=Answers.send(vision,provider,question,"",bytes.toByteArray(),Answers::request);
-                        db.execSQL("INSERT INTO answers VALUES(?,?,?,?,?)",new Object[]{id,question,answer,index,boxes});
-                        runOnUiThread(()->{ if (ticket==revision) history(); });
-                    } catch (Exception e) {
-                        runOnUiThread(()->{ if (ticket==revision) {
-                            open(id,index,"");
-                            notice(e instanceof Answers.Failure?e.getMessage():"Cannot read this image. Check size and model.");
-                        } });
-                    }
-                });
+                askSelection(id,title(id),index,boxes,"",question,vision,preview);
         });
     }
 
-    private void evidence(String id,int index,String boxes) {
+    @Override void evidence(String id,int index,String boxes) {
         LinearLayout form=form();
         FrameLayout frame=new FrameLayout(this);
         form.addView(frame,FILL,dp(wide?160:290));
@@ -1230,6 +1433,12 @@ public final class Reader extends Folio {
         Dialog d=panel("Source · p. "+(index+1),form,false);
         primary(form,"Open in reader",()->{
             d.dismiss();
+            if ("notebook".equals(mode)) { open(id,index,boxes); return; }
+            if ("chat".equals(mode)) {
+                fromChat=true;
+                open(id,index,boxes);
+                return;
+            }
             returnPosition=readerPosition;
             readerPosition=null;
             returnPage=page;
@@ -1271,18 +1480,21 @@ public final class Reader extends Folio {
         Dialog dialog=panel("Page text · "+(index+1),form,false);
         content.setCustomSelectionActionModeCallback(new ActionMode.Callback() {
             public boolean onCreateActionMode(ActionMode mode,Menu menu) {
+                menu.add("Ask about selection");
                 menu.add(0,R.id.save_excerpt,0,"Save to Notebook").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM);
                 return true;
             }
             public boolean onPrepareActionMode(ActionMode mode,Menu menu) { return false; }
             public boolean onActionItemClicked(ActionMode mode,MenuItem item) {
-                if (item.getItemId()!=R.id.save_excerpt) return false;
+                boolean ask="Ask about selection".contentEquals(item.getTitle());
+                if (!ask && item.getItemId()!=R.id.save_excerpt) return false;
                 int a=content.getSelectionStart(),b=content.getSelectionEnd();
                 if (a<0 || b<0 || a==b) return false;
                 String selected=body.substring(Math.min(a,b),Math.max(a,b)).trim();
                 if (selected.isEmpty() || selected.length()>3000) { notice("Select up to 3,000 characters."); return true; }
                 mode.finish();
                 dialog.dismiss();
+                if (ask) { selectedQuestion(id,index,selected); return true; }
                 saveExcerpt(id,index,selected,"match:"+selected,"",()->notice("Saved to Notebook."));
                 return true;
             }
@@ -1353,80 +1565,42 @@ public final class Reader extends Folio {
     }
 
     private void history() {
-        String id=doc;
-        mode="history";
-        revision++;
-        up=()->open(id,page,highlightBoxes);
-        screen(null,true);
-        LinearLayout top=bar("Conversation","Back to PDF",up);
-        icon(top,R.drawable.folio_settings,"Answer model",()->configure(0));
-        divider(root);
-        LinearLayout items=list();
-        TextView title=text(items,title(id),medium,14,muted);
-        title.setMaxLines(2);
-        glyph(title,R.drawable.folio_file,muted,18);
-        pad(title,0,10);
-        try (Cursor c=db.rawQuery("SELECT question,answer,page,boxes FROM answers WHERE book=? ORDER BY rowid DESC LIMIT 50",
-                new String[]{id})) {
-            if (c.getCount()==0) {
-                gap(items,24);
-                text(items,"Ask about this document",serif,26,ink);
-                label(items,"Choose a passage or the area visible in the reader.",16);
-            }
-            while (c.moveToNext()) {
-                int source=c.getInt(2);
-                String boxes=c.getString(3);
-                gap(items,20);
-                TextView question=text(items,c.getString(0),medium,16,ink);
-                question.setBackground(shape(tint,round,0));
-                pad(question,14,11);
-                LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(WRAP,WRAP);
-                lp.gravity=Gravity.END;
-                lp.leftMargin=dp(24);
-                question.setLayoutParams(lp);
-                gap(items,14);
-                quote(items,c.getString(1),20);
-                Button citation=source(items,(boxes.startsWith("view:")?"Viewed area":"Source")+" · p. "+(source+1),
-                    ()->evidence(id,source,boxes));
-                surface(citation,wash,radius,0);
-                citation.setContentDescription("Preview source on page "+(source+1));
-                gap(items,16);
-                divider(items);
-            }
-        }
-        LinearLayout compose=column();
-        pad(compose,14,12);
-        root.addView(compose,FILL,WRAP);
-        if (!prefs.contains("key")) {
-            Button choose=primary(compose,"Set up answers",()->configure(0));
-            choose.setLayoutParams(new LinearLayout.LayoutParams(FILL,WRAP));
-        } else {
-            EditText input=composer=field(compose,"Ask about this PDF");
-            input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(500)});
-            input.setText(questionDraft);
-            input.setSelection(input.length());
-            LinearLayout bottom=row(compose);
-            TextView provider=text(bottom,Answers.provider(prefs)+" · "+prefs.getString("model",""),medium,14,muted);
-            ellipsis(provider);
-            flex(bottom,provider);
-            icon(bottom,R.drawable.folio_arrowup,"Find passages",()->submit(input,true));
-        }
-        enter(compose);
+        if (fromChat) { conversation(); return; }
+        String existing=chats.value("SELECT chat FROM attached WHERE book=? AND "+
+            "(SELECT count(*) FROM attached b WHERE b.chat=attached.chat)=1 ORDER BY chat DESC LIMIT 1",doc);
+        long id=existing==null?chats.create(""):Long.parseLong(existing);
+        chats.attach(id,Collections.singletonList(doc));
+        choose(id);
     }
 
-    private void prompt(boolean ask) {
+    private void selectedQuestion(String book,int index,String text) {
         LinearLayout form=form();
-        EditText input=field(form,ask?"Question":"Words in the PDF");
+        quote(form,text,17);
+        Dialog d=panel("Ask about selection",form,false);
+        if (!prefs.contains("key")) { primary(form,"Set up answers",()->{ d.dismiss(); configure(0); }); return; }
+        EditText q=field(form,"Question");
+        label(form,"Send this selection and question to "+Answers.provider(prefs)+"? Charges may apply.",15);
+        primary(form,"Send selection",()->{
+            String value=q.getText().toString().trim();
+            if (value.isEmpty() || value.length()>8000) { q.setError("Enter up to 8,000 characters."); return; }
+            d.dismiss();
+            askSelection(book,title(book),index,"match:"+text,text,value,prefs,null);
+        });
+    }
+
+    private void prompt() {
+        LinearLayout form=form();
+        EditText input=field(form,"Words in the PDF");
         input.setSingleLine();
         input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         glyph(input,R.drawable.folio_search,muted,18);
         gap(form,14);
-        Dialog dialog=panel(ask?"Ask this PDF":"Find a passage",form,false);
-        track(dialog,input,"find").putBoolean("ask",ask);
+        Dialog dialog=panel("Find a passage",form,false);
+        track(dialog,input,"find");
         Runnable go=()->{
             if (input.getText().toString().isBlank()) {input.setError("Enter a search term."); return;}
             dialog.dismiss();
-            submit(input,ask);
+            submit(input);
         };
         input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(500)});
         input.setOnEditorActionListener((v,action,e)->{
@@ -1444,7 +1618,7 @@ public final class Reader extends Folio {
         });
     }
 
-    private void submit(EditText input,boolean ask) {
+    private void submit(EditText input) {
         String query=input.getText().toString().trim();
         if (query.isEmpty() || query.length()>500) { notice("Enter up to 500 characters."); return; }
         getWindow().getInsetsController().hide(WindowInsets.Type.ime());
@@ -1456,9 +1630,9 @@ public final class Reader extends Folio {
             LinearLayout form=form();
             label(form,"Hybrid search sends the query to "+Answers.provider(embedding)+". Charges may apply.",16);
             Dialog d=panel("Search this PDF",form,false);
-            primary(form,"Hybrid search",()->{ d.dismiss(); matches(query,ask); });
-            action(form,"Keywords only",()->{ d.dismiss(); matches(query,ask,false); });
-        } else matches(query,ask);
+            primary(form,"Hybrid search",()->{ d.dismiss(); matches(query,true); });
+            action(form,"Keywords only",()->{ d.dismiss(); matches(query,false); });
+        } else matches(query,true);
     }
 
     // Some Android PDF engines return text blocks without geometry. Resolve a
@@ -1473,13 +1647,11 @@ public final class Reader extends Folio {
         return best.isEmpty() ? "" : "match:"+best;
     }
 
-    void matches(String query,boolean ask) { matches(query,ask,true); }
-
-    private void matches(String query,boolean ask,boolean hybrid) {
-        matches(query,ask,hybrid,null);
+    void matches(String query,boolean hybrid) {
+        matches(query,hybrid,null);
     }
 
-    private void matches(String query,boolean ask,boolean hybrid,long[] restored) {
+    private void matches(String query,boolean hybrid,long[] restored) {
         Set<String> words = new LinkedHashSet<>();
         if (query.length()>500) { notice("Use up to 500 characters."); return; }
         for (String word: query.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}]+"))
@@ -1488,17 +1660,17 @@ public final class Reader extends Folio {
         String id = doc;
         int ticket=++revision;
         mode="matches";
-        up=ask?this::history:()->open(id,page,highlightBoxes);
+        up=()->open(id,page,highlightBoxes);
         screen(null,true);
-        LinearLayout tools=bar(ask?"Choose a passage":"Search results",ask?"Conversation":"Back to PDF",up);
-        icon(tools,R.drawable.folio_search,"New search",()->prompt(ask));
+        LinearLayout tools=bar("Search results","Back to PDF",up);
+        icon(tools,R.drawable.folio_search,"New search",()->prompt());
         divider(root);
         LinearLayout items=list();
         resultRows=null;
         List<Long> lexical = new ArrayList<>();
         if (restored!=null) {
             for (long pid:restored) lexical.add(pid);
-            display(items,id,query,words,lexical,ask);
+            display(items,id,query,words,lexical);
             return;
         }
         try (Cursor c=db.rawQuery("SELECT rowid FROM passages WHERE book=? AND body MATCH ? LIMIT 25",
@@ -1510,13 +1682,13 @@ public final class Reader extends Folio {
             space=c.moveToFirst()?c.getString(0):null;
         }
         if (space==null || !hybrid) {
-            display(items,id,query,words,lexical,ask);
+            display(items,id,query,words,lexical);
             return;
         }
         boolean cloud=space.startsWith("cloud:");
         if (cloud && (!embedding.contains("key") || !space.equals(Vectors.cloudSpace(embedding)))) {
             notice("Embedding model changed. Using keywords.");
-            display(items,id,query,words,lexical,ask);
+            display(items,id,query,words,lexical);
             return;
         }
         label(items,"Searching…",16);
@@ -1530,21 +1702,18 @@ public final class Reader extends Folio {
                 if (ticket!=revision) return;
                 items.removeAllViews();
                 if (ranked==null) notice("Vector search unavailable. Showing keyword matches.");
-                display(items,id,query,words,ranked==null?lexical:ranked,ask);
+                display(items,id,query,words,ranked==null?lexical:ranked);
             });
         });
     }
 
-    private void display(LinearLayout items,String id,String query,Set<String> words,List<Long> ids,boolean ask) {
+    private void display(LinearLayout items,String id,String query,Set<String> words,List<Long> ids) {
         resultQuery=query;
-        resultAsk=ask;
         resultRows=ids.stream().mapToLong(Long::longValue).toArray();
         resultList=(View)items.getParent();
-        String provider=Answers.provider(prefs);
         gap(items,12);
         heading(items,query,20);
         gap(items,8);
-        if (ask) label(items,"Sending a passage and your question to "+provider+" may incur charges.",15);
         if (ids.isEmpty()) label(items,"No matching text. Scanned pages may have no text layer.",16);
         for (Long pid : ids) {
             try (Cursor c = db.rawQuery("SELECT page,substr(body,1,3000),boxes FROM passages WHERE book=? AND rowid=?",
@@ -1579,31 +1748,12 @@ public final class Reader extends Folio {
                 save.setEnabled(!saved);
                 glyph(save,saved?R.drawable.folio_check:R.drawable.folio_bookmark,muted,18);
                 gap(items,16);
-                save.setOnClickListener(v -> saveExcerpt(id,source,text,boxes,ask?query:"",()->{
+                save.setOnClickListener(v -> saveExcerpt(id,source,text,boxes,"",()->{
                     save.setText(R.string.saved);
                     save.setEnabled(false);
                     glyph(save,R.drawable.folio_check,olive,18);
                 }));
-                if (ask) primary(items,"Review passage",()->confirm("Send to "+provider+"?",text,"Send passage",()->{
-                    int ticket=++revision;
-                    mode="waiting";
-                    up=this::history;
-                    busy("Waiting for "+provider+"…");
-                    worker.execute(() -> {
-                        try {
-                            String answer = Answers.send(prefs,provider,query,text,null,Answers::request);
-                            db.execSQL("INSERT INTO answers VALUES(?,?,?,?,?)",new Object[]{id,query,answer,source,boxes});
-                            runOnUiThread(() -> { if (ticket==revision) history(); });
-                        } catch (Exception e) {
-                            runOnUiThread(() -> {
-                                if (ticket==revision) {
-                                    open(id,source,boxes);
-                                    notice(e instanceof Answers.Failure ? e.getMessage() : "No answer received. Check your connection, model and API key.");
-                                }
-                            });
-                        }
-                    });
-                }));
+                action(items,"Ask about passage",()->selectedQuestion(id,source,text));
             }
         }
     }

@@ -30,7 +30,7 @@ Compare the downloaded file’s SHA-256 with the release manifest. Current Windo
 
 On desktop, use [Ollama](https://ollama.com) or configure Gemini, Groq, xAI, OpenAI, Anthropic, OpenRouter or an operator-approved compatible endpoint. Select the provider, enter a key and model ID, then save. Returning to a provider restores its model. Blank keys retain the saved credential. Removing a key takes explicit confirmation. Model listing checks discovery only.
 
-The engine keeps separate answer, embedding and vision settings. Windows protects keys with DPAPI. Other desktop operating systems keep keys for the engine session. Standalone Android uses Keystore and has a separate provider set and library. No credentials sync across devices.
+The engine keeps separate answer, embedding and vision settings. Windows protects keys with DPAPI. Other desktop operating systems keep keys for the engine session. Standalone Android uses Keystore and its own library. [Start a chat without a PDF](docs/operations/android-design.md), attach documents as needed and return through conversation history. No credentials sync across devices.
 
 Cloud requests may send questions, history, excerpts, figures or the full indexed text and may incur charges. Keep all capabilities local for private documents. A paired hosted page can read the documents you open. See [storage and recovery](docs/operations/local-storage.md) and [provider evidence](docs/operations/v1-review.md).
 
@@ -54,7 +54,7 @@ npm --prefix frontend ci
 python scripts/start_local_app.py
 ```
 
-Open <http://127.0.0.1:5173>. Stop with Ctrl+C. For optional CPU search, install `requirements-compact.txt` and choose a download in Settings. The application does not require PyTorch or CUDA.
+Open <http://127.0.0.1:5173>. Stop with Ctrl+C. For optional CPU search, install `requirements/compact.txt` and choose a download in Settings. The application does not require PyTorch or CUDA.
 
 ## Development and architecture
 

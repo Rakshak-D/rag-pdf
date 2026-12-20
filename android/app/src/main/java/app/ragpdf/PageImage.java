@@ -24,7 +24,7 @@ final class PageImage extends ImageView {
     float[] viewport() {
         if (pending!=null) return pending;
         RectF region=visiblePage();
-        return region==null?null:new float[]{zoom,region.centerX(),region.centerY()};
+        return region==null?null:new float[]{zoom,region.centerX(),region.centerY(),region.width()};
     }
 
     void restore(float[] position) {
@@ -100,7 +100,7 @@ final class PageImage extends ImageView {
     @Override protected void onSizeChanged(int w,int h,int oldWidth,int oldHeight) {
         if (pending==null && getDrawable()!=null && oldWidth>0 && oldHeight>0) {
             RectF old=visiblePage(oldWidth,oldHeight);
-            if (old!=null) pending=new float[]{zoom,old.centerX(),old.centerY()};
+            if (old!=null) pending=new float[]{zoom,old.centerX(),old.centerY(),old.width()};
         }
         super.onSizeChanged(w,h,oldWidth,oldHeight);
         fit();
@@ -124,7 +124,7 @@ final class PageImage extends ImageView {
         zoom = 1;
         transform.setRectToRect(new RectF(0,0,getDrawable().getIntrinsicWidth(),getDrawable().getIntrinsicHeight()),
             new RectF(0,0,getWidth(),getHeight()), Matrix.ScaleToFit.CENTER);
-        if (fitWidth || getWidth()>getHeight()) {
+        if (fitWidth) {
             float width=getDrawable().getIntrinsicWidth(), height=getDrawable().getIntrinsicHeight();
             float scale=getWidth()/width;
             if (height*scale>getHeight()) {
@@ -134,6 +134,13 @@ final class PageImage extends ImageView {
         }
         if (pending!=null) {
             zoom=pending[0];
+            // A fit-page baseline can become much narrower after rotating.
+            // Preserve the fraction of the page being read, not the old scale factor.
+            if (zoom>1 && pending.length>3 && pending[3]>0 && pending[3]<.999f) {
+                bounds.set(0,0,getDrawable().getIntrinsicWidth(),getDrawable().getIntrinsicHeight());
+                transform.mapRect(bounds);
+                zoom=Math.max(1,getWidth()/(bounds.width()*pending[3]));
+            }
             transform.postScale(zoom,zoom);
             bounds.set(0,0,getDrawable().getIntrinsicWidth(),getDrawable().getIntrinsicHeight());
             transform.mapRect(bounds);
@@ -147,7 +154,7 @@ final class PageImage extends ImageView {
     private void focus(float requested, float x, float y) {
         if (getDrawable()==null) return;
         if (requested<=1) { fit(); return; }
-        float next = Math.max(1,Math.min(4,requested));
+        float next = Math.max(1,Math.min(Math.max(4,zoom),requested));
         transform.postScale(next/zoom,next/zoom,x,y);
         zoom = next;
         constrain();

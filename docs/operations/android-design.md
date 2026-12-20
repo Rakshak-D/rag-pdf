@@ -2,6 +2,16 @@
 
 The 19 December evaluation builds at 55187c2 extend the 52a329a redesign. The [V1 qualification](v1-final.md) covers Windows, the browser, prior provider tests and release gates. No live inference, model discovery, paid calls, deployment or publishing in this pass.
 
+## Conversation workspace (versionCode 9)
+
+New chat works with an empty library. Choose an answer provider and model first. Android supports OpenAI, Gemini, Groq, xAI, OpenRouter and Anthropic. Tap the document icon to attach up to six PDFs. Changing the attachment list starts a fresh transmission context, while earlier turns stay visible. Attached questions use one local match per document and ask for confirmation. If any source lacks a match, the app sends nothing. Source buttons identify supplied evidence. They do not establish that every claim is supported.
+
+The chat history button opens local search. Conversation options rename or remove a chat. SQLite schema 1 migrates previous per-book answers transactionally, preserves document and Notebook records and checkpoints streaming text. A new process marks unfinished turns interrupted. It never resumes a paid request automatically. Removing a PDF keeps prior excerpts and messages. Delete those separately to remove retained text.
+
+Settings separates answer, vision and embedding slots. Recent completed turns in the same context may be sent to a newly selected provider. Optional written preferences are included only when enabled. Local MiniLM is for retrieval. This build has no on-device answer model, Ollama service manager, developer API listener or arbitrary custom URL field. The desktop custom endpoint requires an operator-approved loopback port. Android does not relax its HTTPS policy to reach that service.
+
+On a disposable test emulator, run CheckReader with `-e chat fresh` before importing anything, then `-e chat ci` and `-e chat resume` in separate processes. These instrumentation flows write synthetic credentials and documents. Never use them on a personal library.
+
 ## Design and scope
 
 Previously Reader constructed screens directly from platform buttons and text views. Fixed rows mixed document actions with app navigation. The single light activity had no connection to the desktop token files. A WebView bridge would duplicate privileged document and credential interfaces. A Compose migration would require another rendering stack and rework of the working page and instrumentation views. The app retains native Views, SQLite, the isolated PdfRenderer service, ONNX Runtime and Android Keystore. A small Folio activity base now owns styling, adaptive surfaces, dialogs, focus treatment, insets, Back and motion.
@@ -13,7 +23,7 @@ Gradle's folioResources task reads frontend/src/product/styles/tokens.css, ui/Ic
 | Desk, sheet, secondary surface | Light #e7e5df / #ffffff / #f7f6f3 and dark #0b0b0d / #19191c / #1f1f23. Paper stays white. |
 | Instrument Sans, Newsreader and IBM Plex Mono | 400, 550 and 670 sans for controls and headings, 450 serif for passages and questions, mono page counts. Sizes in sp. |
 | 8 px gutter, 14/10/7 px corners, 56 px header | Corresponding dp tokens. Hairline rules, outline focus, ink primary actions, lime evidence and selected-source accents. |
-| Rail, reader and conversation panes | Three destinations below 620 dp, side rail at 620 dp. The PDF replaces global navigation. Conversation gets a full screen with a source sheet and explicit return to the original page. |
+| Rail, reader and conversation panes | Four destinations below 620 dp, side rail at 620 dp. The PDF replaces global navigation. Conversation gets a full screen with a source sheet and explicit return to the original page. |
 | Source chips, selection and menus | Preview the original page, open it at the highlight or dismiss without leaving the conversation. Select text via Page text, save it or use Android sharing. Copy references from passage options. |
 | Study and Compare | Show document context before reveal. Keep the source jump after reveal. Pair passages in selection order and show a shared question once. Wide layouts put the passages alongside each other. |
 | Model and data settings | Separate answers, cloud embeddings and image configuration. Index belongs to a PDF. API keys enter a password field inside a secure window. New provider forms can be viewed with no credentials. |
@@ -77,7 +87,7 @@ The versionCode 6 repeat on the same API 35 host and library gave reader p95 of 
 
 In `downloads/` compare the APKs against SHA256SUMS.txt. Both evaluation APKs use the debug identity. VersionCode 7 adds independent protected provider profiles including xAI answers. VersionCode 6 device and rendering results above are historical. Production requires a separately authorized signing identity.
 
-Use Android 14 or newer. Choose ARM64 for a compatible phone and x86_64 for the tested emulator. Transfer the matching APK and open it in the system installer or run the following from downloads/Android, replacing SERIAL with the intended test device. The debug signer SHA-256 is 945a34c5fdef798eee9719265f2e16838c3faeefd0ddb69abbd9fb3c1633df36. Package app.ragpdf.debug advances to versionCode 8, versionName 1.0.7. An upgrade requires a matching signer. Stop on a signature conflict. Uninstalling or clearing app data deletes the local library.
+Use Android 14 or newer. Choose ARM64 for a compatible phone and x86_64 for the tested emulator. Transfer the matching APK and open it in the system installer or run the following from downloads/Android, replacing SERIAL with the intended test device. The debug signer SHA-256 is 945a34c5fdef798eee9719265f2e16838c3faeefd0ddb69abbd9fb3c1633df36. Package app.ragpdf.debug advances to versionCode 9, versionName 1.0.8. An upgrade requires a matching signer. Stop on a signature conflict. Uninstalling or clearing app data deletes the local library.
 
 ```powershell
 Get-FileHash .\RAG-PDF-arm64-debug.apk -Algorithm SHA256

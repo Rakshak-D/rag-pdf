@@ -15,8 +15,10 @@ import org.json.*;
 
 public final class CheckReader extends Instrumentation {
     private boolean rotate,visual,paper;
+    private String chat;
     @Override public void onCreate(Bundle args) {
         super.onCreate(args);
+        chat=args==null?null:args.getString("chat");
         rotate=args!=null && "true".equals(args.getString("rotate"));
         paper=args!=null && "true".equals(args.getString("paper"));
         visual=args!=null && "true".equals(args.getString("visual"));
@@ -158,11 +160,11 @@ public final class CheckReader extends Instrumentation {
             try (android.database.Cursor c=db.rawQuery("SELECT page FROM passages WHERE rowid=?",new String[]{""+pid})) {
                 if (!c.moveToFirst() || c.getInt(0)!=1) throw new AssertionError("cloud activation");
             }
-            if (!"passage".equals(Answers.send(slot,"Gemini","What?","Quartz",null,mock)) ||
-                !"picture".equals(Answers.send(slot,"Gemini","What?","",new byte[]{1},mock)))
+            if (!"passage".equals(ChatJourney.contract(slot,"Gemini","What?","Quartz",null,mock)) ||
+                !"picture".equals(ChatJourney.contract(slot,"Gemini","What?","",new byte[]{1},mock)))
                 throw new AssertionError("answer mock");
             try {
-                Answers.send(slot,"Gemini","What?","Quartz",null,(p,k,r,b)->{throw new EOFException();});
+                ChatJourney.contract(slot,"Gemini","What?","Quartz",null,(p,k,r,b)->{throw new EOFException();});
                 throw new AssertionError("network interruption");
             } catch (EOFException expected) { }
         } finally { slot.edit().clear().apply(); }
@@ -226,6 +228,12 @@ public final class CheckReader extends Instrumentation {
         try {
             Context context = getTargetContext();
             Reader reader = (Reader) startActivitySync(new Intent(context,Reader.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            if (chat!=null) {
+                new ChatJourney(this,reader).run(chat);
+                report.putString("stream","PASS chat "+chat);
+                finish(Activity.RESULT_OK,report);
+                return;
+            }
             if (visual) {
                 TextView[] sink=new TextView[1];
                 runOnMainSync(()->sink[0]=new TextView(reader));
@@ -244,7 +252,7 @@ public final class CheckReader extends Instrumentation {
                 View root=reader.getWindow().getDecorView();
                 runOnMainSync(()->{
                     reader.open(key,0,"");
-                    reader.matches("Attention",false);
+                    reader.matches("Attention",true);
                 });
                 Thread.sleep(900);
                 capture(root,"paper-search");
@@ -288,7 +296,7 @@ public final class CheckReader extends Instrumentation {
             View root = reader.getWindow().getDecorView();
             runOnMainSync(() -> {
                 reader.open(id,0,"");
-                reader.matches("quartz",false);
+                reader.matches("quartz",true);
                 View source = find(root,"Open p. 2");
                 if (source != null) source.performClick();
             });
@@ -353,7 +361,7 @@ public final class CheckReader extends Instrumentation {
                 prefs.getAll().toString().contains("gemini-test")) throw new AssertionError("profile removal");
             Answers.save(prefs,"OpenAI","test","");
             prefs.edit().putBoolean("previous",true).putBoolean("profilesTested",true).commit();
-            runOnMainSync(()->reader.matches("quartz",false));
+            runOnMainSync(()->reader.matches("quartz",true));
             capture(root,"results");
             savePassage(root);
             press(root,"Back to PDF");
@@ -386,7 +394,7 @@ public final class CheckReader extends Instrumentation {
             long manyMs=(System.nanoTime()-many)/1000000;
             runOnMainSync(()->{
                 reader.open(lab,0,"");
-                reader.matches("Control",false);
+                reader.matches("Control",true);
             });
             savePassage(root);
             press(root,"Back to PDF");
