@@ -1,6 +1,7 @@
 package app.ragpdf;
 
 import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Intent;
 import android.graphics.Typeface;
 import android.net.Uri;
@@ -18,8 +19,8 @@ import java.util.regex.*;
  *  Wide content (code, tables, display math) scrolls sideways inside its own block instead of clipping.
  *  While an answer streams, blocks that are already complete keep their views; only the tail is rebuilt. */
 final class Rich {
-    private final Folio ui;
-    Rich(Folio folio) { ui=folio; }
+    private final ChatDesk ui;
+    Rich(ChatDesk desk) { ui=desk; }
 
     private static final class Block {
         String kind,text="",lang="";
@@ -161,7 +162,12 @@ final class Rich {
                 out.setSpan(new RelativeSizeSpan(.86f),from,out.length(),0);
             } else if (m.group("d")!=null || m.group("p")!=null || m.group("m")!=null) {
                 String src=m.group("d")!=null?m.group("d"):m.group("p")!=null?m.group("p"):m.group("m");
-                out.append(Tex.text(src));
+                String plain=Tex.text(src);
+                // A fraction, root, sum or matrix is drawn as real mathematics in the line; simple expressions stay text.
+                android.text.style.ReplacementSpan drawn=plain.isEmpty() || plain.contains("\n")?null
+                    :Typeset.inline(ui,src,android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,size,ui.getResources().getDisplayMetrics()));
+                out.append(plain);
+                if (drawn!=null) out.setSpan(drawn,from,out.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
             } else if (m.group("b")!=null) {
                 out.append(inline(m.group("b"),size));
                 out.setSpan(new StyleSpan(Typeface.BOLD),from,out.length(),0);
@@ -295,6 +301,8 @@ final class Rich {
         lang.setTextSize(11);
         lang.setTextColor(ui.muted);
         lang.setIncludeFontPadding(false);
+        lang.setSingleLine(true);
+        lang.setEllipsize(android.text.TextUtils.TruncateAt.END);
         bar.addView(lang,new LinearLayout.LayoutParams(0,-2,1));
         if (!b.open) {
             Button copy=ui.action(bar,"Copy",()->ui.getSystemService(android.content.ClipboardManager.class)
@@ -305,6 +313,24 @@ final class Rich {
             copy.setMinHeight(ui.dp(40));
             copy.setMinWidth(ui.dp(56));
             ui.pad(copy,8,0);
+            Button expand=ui.action(bar,"Expand",()->{
+                TextView full=new TextView(ui);
+                full.setTypeface(ui.mono);
+                full.setTextSize(13);
+                full.setTextColor(ui.ink);
+                full.setIncludeFontPadding(false);
+                full.setLineSpacing(ui.dp(2),1f);
+                full.setHorizontallyScrolling(true);
+                full.setText(Syntax.highlight(b.text,b.lang,ui));
+                full.setTextIsSelectable(true);
+                inspect(b.lang.isEmpty()?"Code":b.lang,full,new String[][]{{"Copy code",b.text}});
+            });
+            expand.setTextSize(12);
+            expand.setTextColor(ui.secondary);
+            expand.setContentDescription("Expand code");
+            expand.setMinHeight(ui.dp(40));
+            expand.setMinWidth(ui.dp(56));
+            ui.pad(expand,8,0);
         } else bar.setMinimumHeight(ui.dp(34));
         box.addView(bar,-1,-2);
         TextView body=new TextView(ui);
@@ -322,45 +348,100 @@ final class Rich {
     }
 
     private View math(Block b) {
-        TextView t=new TextView(ui);
-        boolean pending=b.open;
-        String shown=pending?b.text:Tex.text(b.text);
-        t.setText(shown);
-        t.setTypeface(shown.contains("\n")?ui.mono:ui.serif);
-        t.setTextSize(shown.contains("\n")?16:20);
-        t.setTextColor(pending?ui.muted:ui.ink);
-        t.setIncludeFontPadding(false);
-        t.setLineSpacing(ui.dp(2),1.1f);
-        t.setHorizontallyScrolling(true);
-        t.setTextIsSelectable(true);
-        t.setPadding(ui.dp(4),ui.dp(10),ui.dp(4),ui.dp(10));
-        t.setContentDescription(shown);
-        HorizontalScrollView scroll=sideways(t);
+        if (b.open) {
+            // A formula still being written stays as its source until it closes, so the page does not jump.
+            TextView pending=new TextView(ui);
+            pending.setText(b.text);
+            pending.setTypeface(ui.mono);
+            pending.setTextSize(14);
+            pending.setTextColor(ui.muted);
+            pending.setIncludeFontPadding(false);
+            pending.setPadding(ui.dp(4),ui.dp(10),ui.dp(4),ui.dp(10));
+            pending.setContentDescription("Formula in progress");
+            return pad(sideways(pending),0,2,0,2);
+        }
+        Typeset.MathView formula=Typeset.view(ui,b.text,sp(20),true);
+        if (formula==null) {
+            TextView t=new TextView(ui);
+            t.setText(Tex.text(b.text));
+            t.setTypeface(ui.serif);
+            t.setTextSize(18);
+            t.setTextColor(ui.ink);
+            return pad(t,0,6,0,6);
+        }
+        formula.setOnClickListener(v->inspectEquation(b.text));
+        formula.setContentDescription(formula.plain);
+        formula.setAccessibilityDelegate(new View.AccessibilityDelegate(){
+            @Override public void onInitializeAccessibilityNodeInfo(View host,android.view.accessibility.AccessibilityNodeInfo info) {
+                super.onInitializeAccessibilityNodeInfo(host,info);
+                info.setClassName(Button.class.getName());
+                info.addAction(new android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
+                    android.view.accessibility.AccessibilityNodeInfo.ACTION_CLICK,"Open full size"));
+            }
+        });
+        HorizontalScrollView scroll=sideways(formula);
+        // A formula wider than the screen fades at its edge and scrolls inside its own block.
+        scroll.setHorizontalFadingEdgeEnabled(true);
+        scroll.setFadingEdgeLength(ui.dp(28));
         FrameLayout center=new FrameLayout(ui);
         center.addView(scroll,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER_HORIZONTAL));
         return pad(center,0,2,0,2);
     }
 
-    private View table(Block b) {
+    private float sp(float size) {
+        return android.util.TypedValue.applyDimension(android.util.TypedValue.COMPLEX_UNIT_SP,size,ui.getResources().getDisplayMetrics());
+    }
+
+    private void copy(String label,String text) {
+        ui.getSystemService(ClipboardManager.class).setPrimaryClip(ClipData.newPlainText(label,text));
+        ui.notice("Copied.");
+    }
+
+    /** A wide formula, table or code block at full size, with its source one tap away. */
+    private void inspect(String title,View content,String[][] copies) {
+        LinearLayout body=ui.column();
+        ui.pad(body,16,8);
+        body.addView(sideways(content),-1,-2);
+        LinearLayout footer=ui.column();
+        footer.setPadding(ui.dp(16),ui.dp(4),ui.dp(16),ui.dp(12));
+        Actions row=ui.actions(footer);
+        ui.sheet(title,body,footer,false);
+        for (String[] c:copies) ui.action(row,c[0],()->copy(title,c[1]));
+    }
+
+    private void inspectEquation(String source) {
+        Typeset.MathView big=Typeset.view(ui,source,sp(28),true,ui.getResources().getDisplayMetrics().widthPixels-ui.dp(64));
+        if (big==null) return;
+        big.setContentDescription(big.plain);
+        inspect("Equation",big,new String[][]{{"Copy LaTeX",source.trim()},{"Copy as text",big.plain}});
+    }
+
+    private TableLayout grid(Block b) {
         TableLayout grid=new TableLayout(ui);
         int cols=0;
         for (String[] r:b.rows) cols=Math.max(cols,r.length);
         for (int r=0;r<b.rows.size();r++) {
             TableRow row=new TableRow(ui);
+            if (r==0) row.setBackgroundColor(ui.sub);
             String[] cells=b.rows.get(r);
             for (int c=0;c<cols;c++) {
                 TextView cell=new TextView(ui);
-                cell.setText(inline(c<cells.length?cells[c]:"",15));
+                String value=c<cells.length?cells[c]:"";
+                cell.setText(inline(value,15));
                 cell.setTypeface(r==0?ui.bold:ui.regular);
                 cell.setTextSize(15);
                 cell.setTextColor(r==0?ui.ink:ui.secondary);
                 cell.setIncludeFontPadding(false);
                 cell.setLineSpacing(0,1.1f);
-                cell.setMinWidth(ui.dp(72));
+                cell.setMinWidth(ui.dp(96));
                 cell.setMaxWidth(ui.dp(240));
+                // Words wrap between words; only one unbroken token wider than the cell may break.
+                cell.setBreakStrategy(android.graphics.text.LineBreaker.BREAK_STRATEGY_SIMPLE);
+                cell.setHyphenationFrequency(android.text.Layout.HYPHENATION_FREQUENCY_NONE);
+                boolean numeric=r>0 && value.trim().matches("^[−+-]?\\s*\\d[\\d,.\\s]*(?:[eE][−+-]?\\d+)?\\s*(?:%|[a-zA-Zµμ]{1,4})?$");
+                cell.setGravity((numeric?Gravity.END:Gravity.START)|Gravity.TOP);
                 cell.setPadding(ui.dp(12),ui.dp(9),ui.dp(12),ui.dp(9));
                 cell.setTextIsSelectable(true);
-                cell.setBackground(ui.shape(r==0?ui.sub:0,0,0));
                 row.addView(cell);
             }
             grid.addView(row);
@@ -368,12 +449,46 @@ final class Rich {
             rule.setBackgroundColor(ui.line);
             grid.addView(rule,new TableLayout.LayoutParams(-1,Math.max(1,ui.dp(1)/2)));
         }
-        HorizontalScrollView scroll=sideways(grid);
+        return grid;
+    }
+
+    private View table(Block b) {
+        StringBuilder tsv=new StringBuilder();
+        for (String[] r:b.rows) tsv.append(String.join("\t",r)).append('\n');
+        LinearLayout box=ui.column();
+        ui.surface(box,0,ui.radius,ui.line);
+        box.setClipToOutline(true);
+        LinearLayout bar=new LinearLayout(ui);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(ui.dp(12),0,ui.dp(2),0);
+        bar.setBackgroundColor(ui.sub);
+        TextView label=new TextView(ui);
+        label.setText("Table");
+        label.setTypeface(ui.mono);
+        label.setTextSize(11);
+        label.setTextColor(ui.muted);
+        label.setIncludeFontPadding(false);
+        label.setSingleLine(true);
+        bar.addView(label,new LinearLayout.LayoutParams(0,-2,1));
+        Button copy=ui.action(bar,"Copy",()->copy("Table",tsv.toString().trim()));
+        Button expand=ui.action(bar,"Expand",()->inspect("Table",grid(b),new String[][]{{"Copy table",tsv.toString().trim()}}));
+        for (Button x:new Button[]{copy,expand}) {
+            x.setTextSize(12);
+            x.setTextColor(ui.secondary);
+            x.setMinHeight(ui.dp(40));
+            x.setMinWidth(ui.dp(56));
+            ui.pad(x,8,0);
+        }
+        copy.setContentDescription("Copy table");
+        expand.setContentDescription("Expand table");
+        box.addView(bar,-1,-2);
+        HorizontalScrollView scroll=sideways(grid(b));
+        scroll.setHorizontalFadingEdgeEnabled(true);
+        scroll.setFadingEdgeLength(ui.dp(28));
         scroll.setFocusable(true);
         scroll.setContentDescription("Table, "+b.rows.size()+" rows");
-        ui.surface(scroll,0,ui.radius,ui.line);
-        scroll.setClipToOutline(true);
-        return pad(scroll,0,8,0,8);
+        box.addView(scroll,-1,-2);
+        return pad(box,0,8,0,8);
     }
 
     /** Draw `text` into `host`. Reuses the views of every block that has not changed since the last call. */

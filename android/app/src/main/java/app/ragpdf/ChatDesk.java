@@ -63,6 +63,7 @@ abstract class ChatDesk extends Folio {
     }
 
     private long animated;
+    private boolean paneShown;
 
     void conversation() {
         if (chat==0) {
@@ -78,17 +79,23 @@ abstract class ChatDesk extends Folio {
         String title=chats.value("SELECT title FROM chats WHERE id=?",id);
         if (title!=null && !title.isEmpty()) ((TextView)top.getChildAt(0)).setText(title);
         // On a tablet the conversation list stays beside the thread; on a phone it opens as a sheet.
+        // Beside the thread only where there is room for both; on a narrower tablet it starts closed. The choice is kept.
+        paneShown=wide && prefs.getBoolean("historyPane",getResources().getConfiguration().screenWidthDp>=900);
         if (!wide) icon(top,R.drawable.folio_chat,"Conversation history",this::historySheet);
+        else icon(top,R.drawable.folio_sidebar,paneShown?"Hide conversation history":"Show conversation history",()->{
+            prefs.edit().putBoolean("historyPane",!paneShown).apply();
+            conversation();
+        });
         icon(top,R.drawable.folio_plus,"New chat",()->choose(0));
         icon(top,R.drawable.folio_more,"Conversation options",()->options(chat));
         divider(root);
         LinearLayout savedRoot=root;
         LinearLayout history=null;
-        if (wide) {
+        if (paneShown) {
             LinearLayout split=new LinearLayout(this);
             root.addView(split,new LinearLayout.LayoutParams(FILL,0,1));
             history=column();
-            split.addView(history,dp(300),FILL);
+            split.addView(history,Math.min(dp(300),getResources().getDisplayMetrics().widthPixels*22/100),FILL);
             View rule=new View(this);
             rule.setBackgroundColor(line);
             split.addView(rule,Math.max(1,dp(1)/2),FILL);
@@ -159,7 +166,9 @@ abstract class ChatDesk extends Folio {
             provider.setPadding(dp(12),0,dp(8),0);
         }
         ellipsis(provider);
-        provider.setMaxWidth(dp(230));
+        // Never wider than what is left beside the attach button, the document count and send: the send button stays on screen.
+        int taken=dp(48+48+56)+(books.isEmpty()?0:dp(95));
+        provider.setMaxWidth(Math.max(dp(96),Math.min(dp(230),getResources().getDisplayMetrics().widthPixels-taken)));
         provider.setLayoutParams(new LinearLayout.LayoutParams(WRAP,dp(40)));
         View grow=new Space(this);
         controls.addView(grow,new LinearLayout.LayoutParams(0,1,1));
@@ -470,12 +479,57 @@ abstract class ChatDesk extends Folio {
         mark.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         items.addView(mark,dp(40),dp(40));
         gap(items,22);
+        // No document yet: one way to bring a PDF in, and the composer below works as a general chat.
+        try (Cursor c=db.rawQuery("SELECT COUNT(*) FROM books",null)) {
+            if (c.moveToFirst() && c.getInt(0)==0) {
+                LinearLayout row=row(items);
+                row.setMinimumHeight(dp(56));
+                pad(row,14,8);
+                surface(row,0,radius,line);
+                TextView t=text(row,"Add a PDF to ask about",medium,16,ink);
+                glyph(t,R.drawable.folio_plus,ink,20);
+                t.setCompoundDrawablePadding(dp(10));
+                flex(row,t);
+                row.setOnClickListener(v->attachImport());
+                buttonRole(row);
+                row.setContentDescription("Add a PDF to ask about");
+                press(row);
+                return;
+            }
+        }
+        // Where reading stopped: only when it stopped somewhere past the first page.
+        String recent=prefs.getString("recent","");
+        int stopped=prefs.getInt(recent,0);
+        String continuing="";
+        try (Cursor c=db.rawQuery("SELECT title,pages FROM books WHERE id=?",new String[]{recent})) {
+            if (c.moveToFirst() && stopped>0 && (c.getInt(1)==0 || stopped<c.getInt(1)-1)) {
+                String title=c.getString(0);
+                String detail="Continue on page "+(stopped+1)+(c.getInt(1)>0?" of "+c.getInt(1):"");
+                LinearLayout row=column();
+                row.setMinimumHeight(dp(64));
+                row.setGravity(Gravity.CENTER_VERTICAL);
+                pad(row,14,10);
+                surface(row,tint,radius,0);
+                ellipsis(text(row,title,medium,16,ink));
+                gap(row,2);
+                text(row,detail,regular,14,secondary);
+                row.setOnClickListener(v->open(recent,stopped,""));
+                buttonRole(row);
+                row.setContentDescription(title+", "+detail);
+                press(row);
+                items.addView(row,FILL,WRAP);
+                gap(items,18);
+                continuing=recent;
+            }
+        }
         boolean any=false;
-        try (Cursor c=db.rawQuery("SELECT id,title FROM books ORDER BY rowid DESC LIMIT 4",null)) {
+        // The document being continued is already offered above.
+        try (Cursor c=db.rawQuery("SELECT id,title FROM books WHERE id<>? ORDER BY rowid DESC LIMIT 4",new String[]{continuing})) {
             while (c.moveToNext()) {
                 if (!any) {
                     TextView h=text(items,"Recent documents",medium,13,muted);
                     h.setPadding(0,0,0,dp(4));
+                    h.setAccessibilityHeading(true);
                     any=true;
                 }
                 String id=c.getString(0),title=c.getString(1);
@@ -490,6 +544,33 @@ abstract class ChatDesk extends Folio {
                 row.setOnClickListener(v->{ chats.attach(chat,Collections.singletonList(id)); conversation(); });
                 buttonRole(row);
                 row.setContentDescription("Ask about "+title);
+                press(row);
+            }
+        }
+        // Earlier conversations, a tap from a new one; the history pane already lists them when it is open.
+        boolean earlier=false;
+        try (Cursor c=db.rawQuery("SELECT id,title FROM chats WHERE title<>'' AND id<>? AND CAST(? AS INTEGER)=0 ORDER BY updated DESC LIMIT 3",new String[]{""+chat,paneShown?"1":"0"})) {
+            while (c.moveToNext()) {
+                if (!earlier) {
+                    gap(items,any?18:0);
+                    TextView h=text(items,"Earlier chats",medium,13,muted);
+                    h.setPadding(0,0,0,dp(4));
+                    h.setAccessibilityHeading(true);
+                    earlier=true;
+                }
+                long id=c.getLong(0);
+                String title=c.getString(1);
+                LinearLayout row=row(items);
+                row.setMinimumHeight(dp(52));
+                pad(row,6,6);
+                surface(row,0,radius,0);
+                TextView t=text(row,title,medium,16,ink);
+                glyph(t,R.drawable.folio_chat,muted,20);
+                ellipsis(t);
+                flex(row,t);
+                row.setOnClickListener(v->choose(id));
+                buttonRole(row);
+                row.setContentDescription("Open chat "+title);
                 press(row);
             }
         }
@@ -608,7 +689,7 @@ abstract class ChatDesk extends Folio {
         TextView fresh=text(footer,"Changing documents starts a fresh context.",regular,14,muted);
         fresh.setPadding(dp(4),0,0,dp(8));
         fresh.setVisibility(View.GONE);
-        Dialog d=sheet("Documents",body,footer,wide?132:150,false);
+        Dialog d=sheet("Documents",body,footer,false);
         // Chosen documents lead; the rest of the library follows. The order is fixed while the sheet is open.
         List<String[]> library=new ArrayList<>();
         try (Cursor c=db.rawQuery("SELECT id,title FROM books ORDER BY rowid DESC",null)) {
@@ -619,7 +700,18 @@ abstract class ChatDesk extends Folio {
         for (int i=0;i<library.size();i++) {
             String[] book=library.get(i);
             boolean chosen=start.contains(book[0]);
-            if (i==0 && chosen) { TextView h=text(body,"In this chat",medium,13,muted); h.setPadding(dp(8),dp(8),0,dp(4)); }
+            if (i==0 && chosen) {
+                // "Detach all" belongs to the documents already in this chat, so it sits with their heading.
+                LinearLayout head=row(body);
+                head.setPadding(dp(8),dp(4),0,0);
+                TextView h=text(head,"In this chat",medium,13,muted);
+                flex(head,h);
+                Button detach=action(head,"Detach all",()->{ d.dismiss(); chats.attach(chat,Collections.emptyList()); conversation(); });
+                detach.setTextSize(14);
+                detach.setTextColor(danger);
+                detach.setMinHeight(dp(48));
+                detach.setContentDescription("Detach all "+start.size()+" documents from this chat");
+            }
             if (!chosen && !start.isEmpty() && (i==0 || start.contains(library.get(i-1)[0]))) {
                 TextView h=text(body,"Library",medium,13,muted);
                 h.setPadding(dp(8),dp(i==0?8:16),0,dp(4));
@@ -629,8 +721,7 @@ abstract class ChatDesk extends Folio {
             pad(line,8,4);
             surface(line,0,radius,0);
             TextView title=text(line,book[1],medium,16,ink);
-            title.setMaxLines(2);
-            title.setEllipsize(TextUtils.TruncateAt.END);
+            wrapTitle(title,2);
             flex(line,title);
             icon(line,R.drawable.folio_right,"Open "+book[1],()->{
                 d.dismiss();
@@ -662,20 +753,19 @@ abstract class ChatDesk extends Folio {
         }
         Button apply=primary(footer,"Apply",()->{ d.dismiss(); chats.attach(chat,ids); conversation(); });
         apply.setLayoutParams(new LinearLayout.LayoutParams(FILL,dp(52)));
-        LinearLayout more=row(footer);
-        more.setGravity(Gravity.CENTER);
+        Actions more=new Actions(this);
+        footer.addView(more,FILL,WRAP);
         Button importer=action(more,"Import PDF",()->{ d.dismiss(); attachImport(); });
         glyph(importer,R.drawable.folio_plus,ink,18);
         Button compare=action(more,"Compare documents",()->{
             if (ids.size()<2) { notice("Select at least two documents."); return; }
             d.dismiss(); chats.attach(chat,ids); conversation(); workspace(ids);
         });
-        Button detach=action(more,"Detach all",()->{ d.dismiss(); chats.attach(chat,Collections.emptyList()); conversation(); });
+        glyph(compare,R.drawable.folio_table,ink,18);
         sync[0]=()->{
             boolean changed=!new HashSet<>(ids).equals(new HashSet<>(start));
             fresh.setVisibility(changed && !start.isEmpty()?View.VISIBLE:View.GONE);
             compare.setVisibility(ids.size()>=2?View.VISIBLE:View.GONE);
-            detach.setVisibility(ids.isEmpty()?View.GONE:View.VISIBLE);
         };
         sync[0].run();
     }

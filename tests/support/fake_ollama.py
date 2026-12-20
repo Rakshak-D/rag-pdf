@@ -18,6 +18,7 @@ import re
 import socket
 import threading
 import time
+from pathlib import Path
 from typing import Any, Iterator
 
 from starlette.applications import Starlette
@@ -287,7 +288,13 @@ def _default_structured(body: dict[str, Any]) -> str:
     return "{}"
 
 
+_TECHNICAL = Path(__file__).with_name("technical_answer.md")
+
+
 def _default_answer(prompt: str) -> str:
+    # A question that asks for the "technical sample" gets a university-level answer with mathematics, code and a wide table.
+    if "technical sample" in prompt.lower():
+        return _TECHNICAL.read_text(encoding="utf-8")
     typed = re.search(r"^\[(T\d+)\] Passage[^\n]*\n([^\n]+)", prompt, re.MULTILINE)
     if typed:
         return f"According to the passage, {typed.group(2)} [{typed.group(1)}]"

@@ -400,7 +400,7 @@ public final class CheckReader extends Instrumentation {
             press(root,"Back to PDF");
             press(root,"Library");
             press(root,"Notebook");
-            press(root,"Compare");
+            press(root,"Compare passages");
             press(root,"Lab.pdf");
             press(root,"sample.pdf");
             capture(root,"compare");

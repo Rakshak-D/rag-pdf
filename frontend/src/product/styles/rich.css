@@ -1,4 +1,5 @@
-/* Technical answers: typeset mathematics, code with a copy control, wide tables and long lines.
+/* Technical answers: code with a copy control, wide tables, long lines and the frame around displayed mathematics.
+   The typeset notation itself (fractions, scripts, matrices) lives in math.css.
    Everything here lives inside .prose; nothing needs layout from the surrounding panel. */
 
 .prose { hyphens: manual; min-width: 0; max-width: 100%; }
@@ -13,10 +14,49 @@
 .prose__table, .prose__math, .code pre { max-width: 100%; scrollbar-width: thin; scrollbar-color: var(--line-strong) transparent; }
 .prose__table { overflow-x: auto; border-radius: var(--radius-small); }
 .prose__table:focus-visible, .prose__math:focus-visible, .code pre:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
-.prose table { min-width: 100%; }
-.prose td, .prose th { min-width: 4.5em; }
+
+/* Tables size to their content. `.prose` allows a break anywhere so that long prose lines never overflow, but inherited
+   by a cell that shrinks its minimum width to one character, and the automatic layout then squeezed a narrow screen's
+   columns into single letters. Cells break between words only; one unbroken token wider than a cell may break, but only
+   once the cell has reached its own limit. The table is as wide as it needs to be and scrolls inside its own frame. */
+.prose table { width: max-content; min-width: 100%; max-width: none; }
+.prose th, .prose td { min-width: 7.5em; max-width: min(26em, 72vw); overflow-wrap: break-word; word-break: normal; hyphens: manual; }
+/* The row label stays visible while scrolling, so it must never take the whole screen, even for an unbroken identifier. */
+.prose th:first-child, .prose td:first-child { max-width: min(14em, 46vw); overflow-wrap: anywhere; }
+.prose th { white-space: normal; font-weight: 650; }
+.prose td, .prose th { font-variant-numeric: tabular-nums; }
+.prose .num { text-align: right; }
 .prose tbody tr:nth-child(even) td { background: color-mix(in srgb, var(--sheet-2) 60%, transparent); }
-.prose td { font-variant-numeric: tabular-nums; }
+.prose__table--expanded { max-height: min(70vh, 640px); overflow: auto; }
+.prose__table--expanded th { position: sticky; top: 0; z-index: 1; }
+
+/* ---------- Copy / expand for wide blocks ---------- */
+.tech { position: relative; }
+.tech__tools { position: absolute; top: 4px; right: 4px; z-index: 2; display: flex; gap: 2px; padding: 2px; border: 1px solid var(--line); border-radius: 8px; background: color-mix(in srgb, var(--raised, var(--sheet)) 92%, transparent); opacity: 0; transform: translateY(-2px); transition: opacity var(--t-fast), transform var(--t-fast); }
+.tech:hover .tech__tools, .tech:focus-within .tech__tools { opacity: 1; transform: none; }
+.tech__tool { display: inline-flex; align-items: center; gap: 5px; min-height: 26px; padding: 0 8px; border: 0; border-radius: 6px; background: none; color: var(--muted); font: 500 12px/1 var(--font-ui); cursor: pointer; }
+.tech__tool:hover { background: var(--sheet-3); color: var(--ink); }
+.tech__tool:focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+/* Without a pointer to hover, tables always carry their controls and equations do once they scroll. */
+@media (hover: none) {
+  .tech--table .tech__tools, .tech[data-overflow="true"] .tech__tools { opacity: 1; transform: none; }
+  .tech__tool { min-height: 32px; }
+}
+/* A block with more to the side fades its covered edge, so it reads as scrollable rather than cut off. */
+.tech[data-edge="start"] > .prose__table, .tech[data-edge="start"] > .prose__math { mask-image: linear-gradient(to right, #000 calc(100% - 36px), transparent); }
+.tech[data-edge="middle"] > .prose__table, .tech[data-edge="middle"] > .prose__math { mask-image: linear-gradient(to right, transparent, #000 18px, #000 calc(100% - 36px), transparent); }
+.tech[data-edge="end"] > .prose__table, .tech[data-edge="end"] > .prose__math { mask-image: linear-gradient(to right, transparent, #000 24px); }
+/* The first column names the row, so it stays put while the figures scroll beneath it. */
+.prose__table:not(.prose__table--expanded) th:first-child, .prose__table:not(.prose__table--expanded) td:first-child { position: sticky; left: 0; z-index: 1; background: var(--sheet); box-shadow: 1px 0 0 var(--line); }
+.prose__table:not(.prose__table--expanded) th:first-child { background: var(--sheet-2); }
+.prose__table--expanded th:first-child, .prose__table--expanded td:first-child { position: sticky; left: 0; background: var(--sheet); }
+.prose__table--expanded th:first-child { background: var(--sheet-2); z-index: 2; }
+.tech--table .prose__table { padding-top: 0; }
+.tech__expanded { min-width: 0; }
+.tech__expanded .prose__math { margin-block: 0; padding: 1em 0.5em; }
+.dialog--wide { width: min(1100px, calc(100vw - 24px)); }
+.tech__expanded .prose__math > .tex { font-size: 1.35em; }
+@media (prefers-reduced-motion: reduce) { .tech__tools { transition: none; } }
 
 /* ---------- Code ---------- */
 .code { margin: 0; border: 1px solid var(--line); border-radius: var(--radius); background: var(--sheet-2); overflow: hidden; }
@@ -33,81 +73,6 @@
 .tok--str { color: var(--success); }
 .tok--num { color: var(--warning); }
 .tok--com { color: var(--faint); font-style: italic; }
-
-/* ---------- Mathematics ---------- */
-.tex { display: inline-block; font-family: var(--font-read); font-size: 1.04em; line-height: 1.15; white-space: nowrap; vertical-align: baseline; font-variant-numeric: lining-nums; }
-.tex--tall { line-height: 1.35; }
-.tex-v { font-style: italic; }
-.tex-n { font-style: normal; }
-.tex-bin { margin: 0 0.22em; font-style: normal; }
-.tex-rel { margin: 0 0.28em; font-style: normal; }
-.tex-punct { margin-right: 0.17em; font-style: normal; }
-.tex-op { margin: 0 0.18em 0 0.15em; font-style: normal; }
-.tex-op--big { margin: 0 0.04em; font-size: 1.35em; line-height: 1; }
-.tex-space { display: inline-block; height: 1px; }
-.tex-text { font-style: normal; font-family: var(--font-read); }
-.tex-raw { padding: 0 0.25em; border-radius: 3px; background: var(--warning-soft); color: var(--warning); font: 400 0.82em var(--font-mono); }
-.tex-font--bf { font-weight: 700; font-style: normal; }
-.tex-font--bf .tex-v, .tex-font--rm .tex-v, .tex-font--sf .tex-v, .tex-font--tt .tex-v, .tex-font--it .tex-v { font-style: inherit; }
-.tex-font--rm, .tex-font--sf { font-style: normal; }
-.tex-font--sf { font-family: var(--font-ui); }
-.tex-font--tt { font-family: var(--font-mono); font-style: normal; font-size: 0.9em; }
-.tex-font--cal, .tex-font--scr { font-style: italic; letter-spacing: 0.04em; }
-
-.tex-frac { display: inline-flex; flex-direction: column; align-items: center; vertical-align: middle; margin: 0 0.14em; text-align: center; }
-.tex-num { padding: 0 0.2em 0.1em; border-bottom: 1px solid currentColor; line-height: 1.15; }
-.tex-den { padding: 0.1em 0.2em 0; line-height: 1.15; }
-.tex--display .tex-frac { font-size: 1.04em; }
-
-.tex-sqrt { display: inline-flex; align-items: stretch; vertical-align: baseline; }
-.tex-radix { font-size: 1.12em; line-height: 1; margin-right: -0.04em; align-self: flex-end; }
-.tex-rad { padding: 0.04em 0.1em 0 0.12em; border-top: 1px solid currentColor; }
-.tex-index { align-self: flex-start; margin: 0 -0.35em 0 0.15em; font-size: 0.6em; }
-
-.tex-scripted { display: inline-block; margin-right: 0.04em; }
-.tex-scripted--op { margin-right: 0.18em; }
-.tex-scripted--op > .tex-both { vertical-align: middle; }
-.tex-scripted--op > .tex-sub { top: 0.5em; }
-.tex-scripted--op > .tex-sup { top: -0.75em; }
-.tex-sup, .tex-sub { position: relative; font-size: 0.7em; line-height: 0; font-style: normal; }
-.tex-sup { top: -0.7em; margin-left: 0.04em; }
-.tex-sub { top: 0.38em; margin-left: 0.04em; }
-.tex-both { display: inline-flex; flex-direction: column; vertical-align: -0.72em; font-size: 0.7em; line-height: 1.15; margin-left: 0.04em; }
-.tex-both > .tex-sup, .tex-both > .tex-sub { position: static; font-size: 1em; line-height: 1.15; }
-
-.tex-limits { display: inline-grid; grid-template-rows: auto auto auto; justify-items: center; align-items: center; vertical-align: middle; line-height: 1.1; }
-.tex-above, .tex-below { font-size: 0.7em; line-height: 1.15; }
-.tex-base { line-height: 1; }
-
-.tex-delim { display: inline-flex; align-items: center; vertical-align: middle; }
-.tex-fence { font-weight: 300; line-height: 1; transform: scaleX(0.9); }
-.tex-inner { display: inline-block; }
-
-.tex-accent { position: relative; display: inline-block; }
-.tex-accent-mark { position: absolute; left: 0.1em; right: 0; top: -0.42em; text-align: center; font-size: 0.85em; line-height: 1; font-style: normal; pointer-events: none; }
-.tex-accent--under .tex-accent-mark { top: auto; bottom: -0.5em; }
-
-.tex-matrix { display: inline-flex; align-items: center; vertical-align: middle; padding: 0.15em 0.5em; margin: 0 0.1em; }
-.tex-cells { display: inline-grid; column-gap: 1em; row-gap: 0.35em; align-items: center; }
-.tex-cell { text-align: center; }
-.tex-cell--right { text-align: right; }
-.tex-cell--left { text-align: left; }
-.tex-matrix--plain { padding: 0; }
-.tex-matrix--plain .tex-cells { column-gap: 0.2em; }
-.tex-matrix[data-open="("], .tex-matrix[data-open="|"], .tex-matrix[data-open="‖"], .tex-matrix[data-open="["], .tex-matrix[data-open="{"] { border-left: 1.5px solid currentColor; }
-.tex-matrix[data-close=")"], .tex-matrix[data-close="|"], .tex-matrix[data-close="‖"], .tex-matrix[data-close="]"], .tex-matrix[data-close="}"] { border-right: 1.5px solid currentColor; }
-.tex-matrix[data-open="("] { border-top-left-radius: 0.7em 40%; border-bottom-left-radius: 0.7em 40%; }
-.tex-matrix[data-close=")"] { border-top-right-radius: 0.7em 40%; border-bottom-right-radius: 0.7em 40%; }
-.tex-matrix[data-open="{"] { border-top-left-radius: 0.6em 30%; border-bottom-left-radius: 0.6em 30%; border-left-width: 2px; }
-.tex-matrix[data-open="["] {
-  background: linear-gradient(currentColor, currentColor) top left / 0.35em 1.5px no-repeat, linear-gradient(currentColor, currentColor) bottom left / 0.35em 1.5px no-repeat;
-}
-.tex-matrix[data-open="["][data-close="]"] {
-  background: linear-gradient(currentColor, currentColor) top left / 0.35em 1.5px no-repeat, linear-gradient(currentColor, currentColor) bottom left / 0.35em 1.5px no-repeat,
-    linear-gradient(currentColor, currentColor) top right / 0.35em 1.5px no-repeat, linear-gradient(currentColor, currentColor) bottom right / 0.35em 1.5px no-repeat;
-}
-.tex-matrix[data-open="‖"] { border-left-style: double; border-left-width: 4px; }
-.tex-matrix[data-close="‖"] { border-right-style: double; border-right-width: 4px; }
 
 /* A displayed formula: centred, with room, and it scrolls instead of being clipped. */
 .prose__math { margin-block: 0.9em; padding: 0.55em 0.25em; overflow-x: auto; overflow-y: hidden; text-align: center; border-radius: var(--radius-small); }

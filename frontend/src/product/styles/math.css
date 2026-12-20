@@ -1,0 +1,80 @@
+/* Typeset mathematics: the notation that MathView.tsx builds (fractions, scripts, roots, delimiters, matrices).
+   Matrix and delimiter brackets are drawn with side borders because they are mathematical notation, not an accent.
+   The brackets stay under the detector's side-tab threshold (under 2px with a rounded end), so no
+   suppression is needed anywhere. */
+
+/* ---------- Mathematics ---------- */
+.tex { display: inline-block; font-family: var(--font-read); font-size: 1.04em; line-height: 1.15; white-space: nowrap; vertical-align: baseline; font-variant-numeric: lining-nums; }
+.tex--tall { line-height: 1.35; }
+.tex-v { font-style: italic; }
+.tex-n { font-style: normal; }
+.tex-bin { margin: 0 0.22em; font-style: normal; }
+.tex-rel { margin: 0 0.28em; font-style: normal; }
+.tex-punct { margin-right: 0.17em; font-style: normal; }
+.tex-op { margin: 0 0.18em 0 0.15em; font-style: normal; }
+.tex-op--big { margin: 0 0.04em; font-size: 1.35em; line-height: 1; }
+.tex-space { display: inline-block; height: 1px; }
+.tex-text { font-style: normal; font-family: var(--font-read); }
+.tex-raw { padding: 0 0.25em; border-radius: 3px; background: var(--warning-soft); color: var(--warning); font: 400 0.82em var(--font-mono); }
+.tex-font--bf { font-weight: 700; font-style: normal; }
+.tex-font--bf .tex-v, .tex-font--rm .tex-v, .tex-font--sf .tex-v, .tex-font--tt .tex-v, .tex-font--it .tex-v { font-style: inherit; }
+.tex-font--rm, .tex-font--sf { font-style: normal; }
+.tex-font--sf { font-family: var(--font-ui); }
+.tex-font--tt { font-family: var(--font-mono); font-style: normal; font-size: 0.9em; }
+.tex-font--cal, .tex-font--scr { font-style: italic; letter-spacing: 0.04em; }
+
+.tex-frac { display: inline-flex; flex-direction: column; align-items: center; vertical-align: middle; margin: 0 0.14em; text-align: center; }
+.tex-num { padding: 0 0.2em 0.1em; border-bottom: 1px solid currentColor; line-height: 1.15; }
+.tex-den { padding: 0.1em 0.2em 0; line-height: 1.15; }
+.tex--display .tex-frac { font-size: 1.04em; }
+
+.tex-sqrt { display: inline-flex; align-items: stretch; vertical-align: baseline; }
+.tex-radix { font-size: 1.12em; line-height: 1; margin-right: -0.04em; align-self: flex-end; }
+.tex-rad { padding: 0.04em 0.1em 0 0.12em; border-top: 1px solid currentColor; }
+.tex-index { align-self: flex-start; margin: 0 -0.35em 0 0.15em; font-size: 0.6em; }
+
+.tex-scripted { display: inline-block; margin-right: 0.04em; }
+.tex-scripted--op { margin-right: 0.18em; }
+.tex-scripted--op > .tex-both { vertical-align: middle; }
+.tex-scripted--op > .tex-sub { top: 0.5em; }
+.tex-scripted--op > .tex-sup { top: -0.75em; }
+.tex-sup, .tex-sub { position: relative; font-size: 0.7em; line-height: 0; font-style: normal; }
+.tex-sup { top: -0.7em; margin-left: 0.04em; }
+.tex-sub { top: 0.38em; margin-left: 0.04em; }
+.tex-both { display: inline-flex; flex-direction: column; vertical-align: -0.72em; font-size: 0.7em; line-height: 1.15; margin-left: 0.04em; }
+.tex-both > .tex-sup, .tex-both > .tex-sub { position: static; font-size: 1em; line-height: 1.15; }
+
+.tex-limits { display: inline-grid; grid-template-rows: auto auto auto; justify-items: center; align-items: center; vertical-align: middle; line-height: 1.1; }
+.tex-above, .tex-below { font-size: 0.7em; line-height: 1.15; }
+.tex-base { line-height: 1; }
+
+.tex-delim { display: inline-flex; align-items: center; vertical-align: middle; }
+.tex-fence { font-weight: 300; line-height: 1; transform: scaleX(0.9); }
+.tex-inner { display: inline-block; }
+
+.tex-accent { position: relative; display: inline-block; }
+.tex-accent-mark { position: absolute; left: 0.1em; right: 0; top: -0.42em; text-align: center; font-size: 0.85em; line-height: 1; font-style: normal; pointer-events: none; }
+.tex-accent--under .tex-accent-mark { top: auto; bottom: -0.5em; }
+
+.tex-matrix { display: inline-flex; align-items: center; vertical-align: middle; padding: 0.15em 0.5em; margin: 0 0.1em; }
+.tex-cells { display: inline-grid; column-gap: 1em; row-gap: 0.35em; align-items: center; }
+.tex-cell { text-align: center; }
+.tex-cell--right { text-align: right; }
+.tex-cell--left { text-align: left; }
+.tex-matrix--plain { padding: 0; }
+.tex-matrix--plain .tex-cells { column-gap: 0.2em; }
+.tex-matrix[data-open="("], .tex-matrix[data-open="|"], .tex-matrix[data-open="‖"], .tex-matrix[data-open="["], .tex-matrix[data-open="{"] { border-left: 1.5px solid currentColor; }
+.tex-matrix[data-close=")"], .tex-matrix[data-close="|"], .tex-matrix[data-close="‖"], .tex-matrix[data-close="]"], .tex-matrix[data-close="}"] { border-right: 1.5px solid currentColor; }
+.tex-matrix[data-open="("] { border-top-left-radius: 0.7em 40%; border-bottom-left-radius: 0.7em 40%; }
+.tex-matrix[data-close=")"] { border-top-right-radius: 0.7em 40%; border-bottom-right-radius: 0.7em 40%; }
+.tex-matrix[data-open="{"] { border-top-left-radius: 0.6em 30%; border-bottom-left-radius: 0.6em 30%; border-left-width: 1.5px; }
+.tex-matrix[data-open="["] {
+  background: linear-gradient(currentColor, currentColor) top left / 0.35em 1.5px no-repeat, linear-gradient(currentColor, currentColor) bottom left / 0.35em 1.5px no-repeat;
+}
+.tex-matrix[data-open="["][data-close="]"] {
+  background: linear-gradient(currentColor, currentColor) top left / 0.35em 1.5px no-repeat, linear-gradient(currentColor, currentColor) bottom left / 0.35em 1.5px no-repeat,
+    linear-gradient(currentColor, currentColor) top right / 0.35em 1.5px no-repeat, linear-gradient(currentColor, currentColor) bottom right / 0.35em 1.5px no-repeat;
+}
+.tex-matrix[data-open="‖"] { border-left-style: double; border-left-width: 4px; }
+.tex-matrix[data-close="‖"] { border-right-style: double; border-right-width: 4px; }
+

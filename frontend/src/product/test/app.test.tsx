@@ -43,15 +43,25 @@ describe("first run", () => {
     expect(screen.getByRole("button", { name: "Send message" })).toBeDisabled();
   });
 
-  it("tells the user when Ollama is not running", async () => {
-    installServer({
-      "GET /api/status": () => json(status({ ollama: { reachable: false, version: null, url: "http://127.0.0.1:11434", error: "ollama_unreachable" } })),
-      "GET /api/documents": () => json({ documents: [] }),
-      "GET /api/conversations": () => json({ conversations: [] }),
-    });
+  const ollamaDown = () => installServer({
+    "GET /api/status": () => json(status({ ollama: { reachable: false, version: null, url: "http://127.0.0.1:11434", error: "ollama_unreachable" } })),
+    "GET /api/documents": () => json({ documents: [] }),
+    "GET /api/conversations": () => json({ conversations: [] }),
+  });
+
+  it("tells the user once, on the home screen, when Ollama is not running", async () => {
+    ollamaDown();
     renderApp();
+    expect(await screen.findByText("Start Ollama")).toBeInTheDocument();
+    expect(screen.getByText(/Ollama is not running\. Choose an answer provider in Settings\./)).toBeInTheDocument();
+    // The home already says it twice; the global banner would be a third repetition.
+    expect(screen.queryByText(/Answers and indexing resume when it starts/)).not.toBeInTheDocument();
+  });
+
+  it("keeps the global banner on the other screens", async () => {
+    ollamaDown();
+    renderApp("/library");
     expect(await screen.findByText(/Answers and indexing resume when it starts/)).toBeInTheDocument();
-    expect(screen.getByText("Start Ollama")).toBeInTheDocument();
   });
 });
 

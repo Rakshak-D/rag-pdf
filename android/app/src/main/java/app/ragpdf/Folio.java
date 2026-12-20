@@ -120,6 +120,12 @@ abstract class Folio extends Activity {
         parent.addView(bar,new LinearLayout.LayoutParams(FILL,WRAP));
         return bar;
     }
+    /** A group of related actions that sits side by side when it fits and stacks when it does not. */
+    Actions actions(LinearLayout parent) {
+        Actions bar=new Actions(this);
+        parent.addView(bar,new LinearLayout.LayoutParams(FILL,WRAP));
+        return bar;
+    }
     void flex(LinearLayout parent,View view) {
         boolean horizontal=parent.getOrientation()==LinearLayout.HORIZONTAL;
         LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(horizontal?0:FILL,horizontal?WRAP:0,1);
@@ -224,6 +230,24 @@ abstract class Folio extends Activity {
         t.setLineSpacing(dp(2),1.15f);
         pad(t,0,6);
         return t;
+    }
+    /** A title that wraps between words over up to `lines` lines. If one word is wider than the line (a file name,
+     *  an identifier) it is kept whole on one line and shortened in the middle, so the extension stays readable. */
+    void wrapTitle(TextView t,int lines) {
+        t.setMaxLines(lines);
+        t.setEllipsize(TextUtils.TruncateAt.END);
+        t.addOnLayoutChangeListener((v,l,tp,r,b,ol,ot,or,ob)->{
+            android.text.Layout layout=t.getLayout();
+            CharSequence value=t.getText();
+            if (layout==null || t.getMaxLines()==1 || r-l<=0) return;
+            for (int line=0;line<layout.getLineCount()-1;line++) {
+                int end=layout.getLineEnd(line);
+                if (end>0 && end<value.length() && Character.isLetterOrDigit(value.charAt(end-1)) && Character.isLetterOrDigit(value.charAt(end))) {
+                    t.post(()->{ t.setMaxLines(1); t.setEllipsize(TextUtils.TruncateAt.MIDDLE); });
+                    return;
+                }
+            }
+        });
     }
     void ellipsis(TextView t) {
         t.setMaxLines(1);
@@ -367,16 +391,16 @@ abstract class Folio extends Activity {
     }
 
     // The dialog owns system Back and IME dismissal. All content remains scrollable with a keyboard.
-    Dialog panel(String title,LinearLayout body,boolean secure) { return sheet(title,body,null,0,secure); }
+    Dialog panel(String title,LinearLayout body,boolean secure) { return sheet(title,body,null,secure); }
 
     /** A bottom sheet on phones and a centred card on tablets. It rises with the same easing as the rest of the
      *  app, can be pulled down to dismiss, and may carry a footer that stays in view while the body scrolls. */
-    Dialog sheet(String title,LinearLayout body,LinearLayout footer,int footerDp,boolean secure) {
+    Dialog sheet(String title,LinearLayout body,LinearLayout footer,boolean secure) {
         Dialog dialog=new Dialog(this,dark?android.R.style.Theme_Material_Dialog_NoActionBar:
             android.R.style.Theme_Material_Light_Dialog_NoActionBar);
         Window win=dialog.getWindow();
         if (secure) win.addFlags(WindowManager.LayoutParams.FLAG_SECURE);
-        LinearLayout wrap=column();
+        SheetColumn wrap=new SheetColumn(this,(int)(getResources().getDisplayMetrics().heightPixels*.88),dp(96));
         wrap.setBackground(shape(raised,round,0));
         if (!wide) {
             View grab=new View(this);
@@ -391,11 +415,12 @@ abstract class Folio extends Activity {
         header.setPadding(dp(20),dp(wide?6:0),dp(6),0);
         flex(header,heading(header,title,20));
         icon(header,R.drawable.folio_close,"Close",dialog::dismiss);
-        int screen=getResources().getDisplayMetrics().heightPixels;
-        int cap=(int)(screen*.88)-dp(64)-(footer==null?0:dp(footerDp));
-        ScrollView scroll=new CappedScroll(this,Math.max(dp(160),cap));
+        ScrollView scroll=new ScrollView(this);
         scroll.addView(body);
         wrap.addView(scroll,FILL,WRAP);
+        wrap.body=scroll;
+        wrap.content=body;
+        wrap.footer=footer;
         if (footer!=null) wrap.addView(footer,FILL,WRAP);
         win.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         win.setGravity(wide?Gravity.CENTER:Gravity.BOTTOM);

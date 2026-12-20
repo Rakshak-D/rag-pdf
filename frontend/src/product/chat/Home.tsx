@@ -8,6 +8,7 @@ import { SetupChecklist } from "../settings/SetupChecklist";
 import { Cover } from "../ui/Cover";
 import { Icon } from "../ui/Icon";
 import { Mark } from "../ui/Logo";
+import { lastReading } from "../reading";
 import type { EmptyTools } from "./ConversationView";
 
 const SHELF = 7;
@@ -151,18 +152,31 @@ function Suggestions({ documents, onAsk }: { documents: LibraryDocument[]; onAsk
   );
 }
 
-/** Where you left off: cards due and your latest notes. Only what exists. */
+/** Where you left off: the page you were reading, cards due, your latest notes and, where the sidebar is hidden, recent chats. Only what exists. */
 function Resume() {
-  const { studyDue } = useAppData();
+  const { studyDue, documents, conversations } = useAppData();
   const [notes, setNotes] = useState<Note[] | null>(null);
   useEffect(() => {
     let active = true;
     api.notes().then((value) => { if (active) setNotes(value.slice(0, 2)); }).catch(() => { if (active) setNotes([]); });
     return () => { active = false; };
   }, []);
-  if (!studyDue && !notes?.length) return null;
+  const place = lastReading();
+  const reading = place ? documents.find((doc) => doc.id === place.id && documentState(doc).tone === "ready") : undefined;
+  // Page 1 is where a document starts, not somewhere left off.
+  const unfinished = reading && place && place.page > 1 && (!reading.page_count || place.page < reading.page_count) ? { doc: reading, page: place.page } : null;
+  const recent = conversations.filter((item) => item.message_count > 0).slice(0, 3);
+  if (!unfinished && !studyDue && !notes?.length && !recent.length) return null;
   return (
     <section className="resume" aria-label="Pick up where you left off">
+      {unfinished ? (
+        <Link to={`/documents/${unfinished.doc.id}?page=${unfinished.page}`} className="resume__item resume__item--reading">
+          <span className="resume__cover"><Cover document={unfinished.doc} size="tiny" /></span>
+          <span className="resume__text"><strong>{unfinished.doc.title}</strong>
+            <span>Continue on page {unfinished.page}{unfinished.doc.page_count ? ` of ${unfinished.doc.page_count}` : ""}</span></span>
+          <Icon name="right" size={15} />
+        </Link>
+      ) : null}
       {studyDue ? (
         <Link to="/study" className="resume__item resume__item--due">
           <span className="resume__count">{studyDue}</span>
@@ -177,6 +191,13 @@ function Resume() {
             <span>{note.document_title ?? "Note"}{note.page ? ` · p. ${note.page}` : ""}</span></span>
         </Link>
       ))}
+      {recent.length ? (
+        <ul className="resume__chats" aria-label="Recent chats">
+          {recent.map((item) => (
+            <li key={item.id}><Link to={`/c/${item.id}`} className="resume__chat"><Icon name="chat" size={14} /><span>{item.title}</span></Link></li>
+          ))}
+        </ul>
+      ) : null}
     </section>
   );
 }

@@ -249,10 +249,25 @@ public final class Reader extends ChatDesk {
             b.setCompoundDrawablePadding(dp(4));
             if (i==active) surface(b,sheet,radius,0);
             pad(b,4,8);
-            if (wide) b.setLayoutParams(new LinearLayout.LayoutParams(dp(92),WRAP));
+            if (wide) b.setLayoutParams(new LinearLayout.LayoutParams(Math.round(dp(92)*Math.max(1f,getResources().getConfiguration().fontScale)),WRAP));
             else flex(nav,b);
         }
         return nav;
+    }
+
+    /** A named pill in the notebook's tool strip. */
+    private void tool(LinearLayout parent,String label,int icon,Runnable run) {
+        Button b=action(parent,label,run);
+        b.setTextSize(14);
+        b.setTextColor(ink);
+        b.setSingleLine(true);
+        glyph(b,icon,ink,17);
+        b.setCompoundDrawablePadding(dp(8));
+        surface(b,sub,radius,line);
+        pad(b,14,0);
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(WRAP,dp(44));
+        lp.setMarginEnd(dp(8));
+        b.setLayoutParams(lp);
     }
 
     private void pickPdf() {
@@ -418,20 +433,27 @@ public final class Reader extends ChatDesk {
         try (Cursor c=db.rawQuery("SELECT count(*),count(nullif(question,'')) FROM saved",null)) {
             if (c.moveToFirst()) { count=c.getInt(0); questions=c.getInt(1); }
         }
+        if (!focus) icon(top,R.drawable.folio_plus,"New note",()->editMemo(0));
         if (!focus) {
-            icon(top,R.drawable.folio_cards,"Create study cards",this::studyCards);
-            icon(top,R.drawable.folio_plus,"New note",()->editMemo(0));
-            icon(top,R.drawable.folio_table,"Build fact table",()->new Comparison(this,worker).pick());
-        }
-        if (!focus && (questions>0 || count>1)) {
-            LinearLayout tools=row(root);
-            pad(tools,10,4);
-            if (questions>0) glyph(action(tools,"Study",()->notebook(0,true)),R.drawable.folio_cards,ink,19);
-            if (count>1) glyph(action(tools,"Compare",()->{
+            // Everything the notebook can turn its passages into, each named, in one row that scrolls rather than squeezes.
+            HorizontalScrollView strip=new HorizontalScrollView(this);
+            strip.setHorizontalScrollBarEnabled(false);
+            strip.setOverScrollMode(View.OVER_SCROLL_NEVER);
+            strip.setHorizontalFadingEdgeEnabled(true);
+            strip.setFadingEdgeLength(dp(24));
+            LinearLayout tools=new LinearLayout(this);
+            tools.setGravity(Gravity.CENTER_VERTICAL);
+            tools.setPadding(dp(16),dp(8),dp(16),dp(8));
+            strip.addView(tools);
+            if (questions>0) tool(tools,"Study",R.drawable.folio_cards,()->notebook(0,true));
+            tool(tools,"Make cards",R.drawable.folio_layers,this::studyCards);
+            if (count>1) tool(tools,"Compare passages",R.drawable.folio_list,()->{
                 comparing=true;
                 first=second=0;
                 notebook(offset,false);
-            }),R.drawable.folio_table,ink,19);
+            });
+            tool(tools,"Fact table",R.drawable.folio_table,()->new Comparison(this,worker).pick());
+            root.addView(strip,FILL,WRAP);
             divider(root);
         }
         if (study && questions>0) {
@@ -447,7 +469,7 @@ public final class Reader extends ChatDesk {
                     TextView value=quote(items,text,18);
                     value.setMaxLines(6);
                     value.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                    LinearLayout actions=row(items);
+                    LinearLayout actions=actions(items);
                     action(actions,notes.isNull(2)?"Edit note":"Resume draft",()->editMemo(note));
                     if (!notes.isNull(3)) {
                         String origin=chats.value("SELECT chat FROM turns WHERE id=?",notes.getString(3));
@@ -519,6 +541,7 @@ public final class Reader extends ChatDesk {
                     snippet.setMaxLines(4);
                     snippet.setEllipsize(android.text.TextUtils.TruncateAt.END);
                     snippet.setTextIsSelectable(false);
+                    snippet.setMinHeight(dp(56));
                     snippet.setSelected(chosen);
                     snippet.setOnClickListener(v->choice.performClick());
                     gap(item,12);
@@ -559,7 +582,7 @@ public final class Reader extends ChatDesk {
                 if (study) {
                     String progress=chats.value("SELECT known FROM review WHERE entry=?",""+entry);
                     if (progress!=null) label(item,progress.equals("1")?"Known":"Review again",14);
-                    LinearLayout rate=row(item);
+                    LinearLayout rate=actions(item);
                     for (int score:new int[]{0,1}) action(rate,score==1?"Known":"Again",()->{
                         db.execSQL("INSERT OR REPLACE INTO review VALUES(?,?)",new Object[]{entry,score});
                         notebook(more?offset+1:offset,true);
@@ -726,6 +749,11 @@ public final class Reader extends ChatDesk {
             divider(items);
         }
         answerPreferences(items);
+        section(items,"Privacy");
+        int remembered=rememberedConsents().size();
+        tool(items,"Remembered consent",remembered==0?"Nothing remembered":remembered+(remembered==1?" permission":" permissions"),
+            0,this::consents);
+        divider(items);
         section(items,"Appearance");
         SharedPreferences appearance=getSharedPreferences("appearance",MODE_PRIVATE);
         String theme=appearance.getString("theme","System");
@@ -753,6 +781,69 @@ public final class Reader extends ChatDesk {
         else label(items,"Use Index in an open PDF to install MiniLM.",15);
     }
 
+    /** Preference keys that remember an earlier "Send" answer: general chat per provider, and chat + provider + documents. */
+    private List<String> rememberedConsents() {
+        List<String> keys=new ArrayList<>();
+        for (Map.Entry<String,?> e:prefs.getAll().entrySet()) {
+            String k=e.getKey();
+            if ((k.startsWith("consent.") && Boolean.TRUE.equals(e.getValue())) || (k.startsWith("sent.") && e.getValue() instanceof String && !((String)e.getValue()).isEmpty())) keys.add(k);
+        }
+        Collections.sort(keys);
+        return keys;
+    }
+
+    /** Forget what was agreed for one provider; the next send to it asks again. */
+    void forgetConsent(String provider) {
+        SharedPreferences.Editor edit=prefs.edit();
+        edit.remove("consent."+provider);
+        for (Map.Entry<String,?> e:prefs.getAll().entrySet())
+            if (e.getKey().startsWith("sent.") && e.getValue() instanceof String && ((String)e.getValue()).startsWith(provider+"|")) edit.remove(e.getKey());
+        edit.apply();
+    }
+
+    private void consents() {
+        LinearLayout body=column();
+        pad(body,20,4);
+        LinearLayout footer=column();
+        footer.setPadding(dp(16),dp(8),dp(16),dp(12));
+        Dialog[] d={null};
+        Runnable[] fill={null};
+        fill[0]=()->{
+            body.removeAllViews();
+            List<String> keys=rememberedConsents();
+            if (keys.isEmpty()) {
+                label(body,"Every send will ask first.",16);
+                return;
+            }
+            Map<String,int[]> byProvider=new TreeMap<>();
+            for (String k:keys) {
+                String provider=k.startsWith("consent.")?k.substring(8):prefs.getString(k,"").split("\\|",2)[0];
+                int[] n=byProvider.computeIfAbsent(provider,x->new int[2]);
+                if (k.startsWith("consent.")) n[0]=1; else n[1]++;
+            }
+            for (Map.Entry<String,int[]> e:byProvider.entrySet()) {
+                String provider=e.getKey();
+                String detail=(e.getValue()[0]>0?"General chat":"")+(e.getValue()[0]>0 && e.getValue()[1]>0?" · ":"")+
+                    (e.getValue()[1]>0?e.getValue()[1]+(e.getValue()[1]==1?" chat with documents":" chats with documents"):"");
+                LinearLayout row=row(body);
+                row.setMinimumHeight(dp(64));
+                LinearLayout names=column();
+                text(names,provider,medium,16,ink);
+                text(names,detail,regular,14,muted);
+                flex(row,names);
+                Button forget=action(row,"Forget",()->{ forgetConsent(provider); fill[0].run(); });
+                forget.setContentDescription("Forget permission for "+provider);
+                forget.setTextColor(danger);
+                forget.setMinHeight(dp(48));
+                divider(body);
+            }
+        };
+        fill[0].run();
+        Button done=primary(footer,"Done",()->{ d[0].dismiss(); settings(); });
+        d[0]=sheet("Remembered consent",body,footer,false);
+        d[0].show();
+    }
+
     private void section(LinearLayout items,String name) {
         gap(items,22);
         heading(items,name,18);
@@ -766,7 +857,11 @@ public final class Reader extends ChatDesk {
         for (String name:names) {
             Button b=button(options,name);
             b.setTextSize(14);
+            // At the largest text sizes three labels cannot all keep their size: shrink to fit rather than break a word.
+            b.setSingleLine(true);
+            b.setAutoSizeTextTypeUniformWithConfiguration(10,14,1,android.util.TypedValue.COMPLEX_UNIT_SP);
             pad(b,2,6);
+            b.setMinHeight(dp(48));
             flex(options,b);
             boolean selected=name.equals(current);
             b.setSelected(selected);
@@ -911,12 +1006,11 @@ public final class Reader extends ChatDesk {
                 });
             });
         });
-        LinearLayout footer=row(form);
+        LinearLayout footer=actions(form);
         styleButton(remove,"Remove key");
         remove.setTextColor(danger);
         remove.setVisibility(Answers.saved(slot,current)?View.VISIBLE:View.GONE);
         footer.addView(remove,WRAP,WRAP);
-        flex(footer,new Space(this));
         java.util.function.Consumer<Boolean> persist=deleting->{
             if (writing[0]) return;
             String m=model.getText().toString().trim(), k=pending[0], choice=selected[0];
@@ -933,6 +1027,8 @@ public final class Reader extends ChatDesk {
                 try {
                     if (deleting) Answers.remove(slot,choice);
                     else Answers.save(slot,choice,m,k);
+                    // A different credential is a different account that would receive the data: ask again.
+                    if (slot==prefs && (deleting || !k.isEmpty())) forgetConsent(choice);
                 } catch (Exception e) {
                     runOnUiThread(()->{
                         writing[0]=false;

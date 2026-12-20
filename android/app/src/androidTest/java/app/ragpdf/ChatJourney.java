@@ -19,7 +19,7 @@ final class ChatJourney {
     private final Instrumentation test;
     private final Reader a;
     private final Conversations store;
-    private boolean demo;
+    private boolean demo,shots;
     private final AtomicInteger calls=new AtomicInteger();
     private volatile String sent;
     ChatJourney(Instrumentation t,Reader reader) { test=t; a=reader; store=a.chats; }
@@ -66,6 +66,12 @@ final class ChatJourney {
         "| ReLU | $[0, \\infty)$ | undefined |\n"+
         "\n"+
         "Longer reading: https://example.org/references/numerical-stability/softmax-and-log-sum-exp-in-practice";
+
+    private String technicalSample() {
+        try (InputStream in=test.getContext().getAssets().open("technical_answer.md")) {
+            return new String(in.readAllBytes(),StandardCharsets.UTF_8);
+        } catch (IOException e) { throw new UncheckedIOException(e); }
+    }
 
     private static void check(boolean good,String label) {
         if (!good) throw new AssertionError(label);
@@ -136,7 +142,7 @@ final class ChatJourney {
             return "Cancelled";
         }
         if (q.equals("Disconnect")) { text.accept("Saved fragment"); throw new EOFException(); }
-        String reply=q.contains("softmax")?TECHNICAL:q.contains("evidence")?"The survey recorded 184 watts at noon.":
+        String reply=q.contains("technical sample")?technicalSample():q.contains("softmax")?TECHNICAL:q.contains("evidence")?"The survey recorded 184 watts at noon.":
             q.contains("second")?"Another thread.":q.contains("unit")?"Energy is measured in joules.":"Power is energy transferred per second.";
         text.accept(reply.substring(0,8));
         Thread.sleep(demo?550:90);
@@ -172,7 +178,7 @@ final class ChatJourney {
     }
 
     private void capture(String name) throws Exception {
-        if (!demo) return;
+        if (!demo && !shots) return;
         Thread.sleep(380);
         Bitmap bitmap=test.getUiAutomation().takeScreenshot();
         try (OutputStream out=a.openFileOutput(name+".png",0)) {
@@ -198,9 +204,272 @@ final class ChatJourney {
         }
     }
 
+    /** The frontmost window. Call on the main thread. */
+    private View top() {
+        List<View> w=WindowInspector.getGlobalWindowViews();
+        return w.get(w.size()-1);
+    }
+    private void layout(String state) throws Exception {
+        Thread.sleep(700);
+        int touch=Math.round(a.getResources().getDisplayMetrics().density*40);
+        List<String> found=new ArrayList<>();
+        test.runOnMainSync(()->found.addAll(Layout.problems(top(),touch)));
+        check(found.isEmpty(),state+": "+found);
+    }
+    private void attachTo(int count) throws Exception {
+        List<String> ids=new ArrayList<>();
+        try (android.database.Cursor c=store.db.rawQuery("SELECT id FROM books ORDER BY rowid",null)) {
+            while (c.moveToNext() && ids.size()<count) ids.add(c.getString(0));
+        }
+        test.runOnMainSync(()->{ store.attach(a.chat,ids); a.conversation(); });
+        test.waitForIdleSync();
+    }
+
+    /** The first screen in each state a person can arrive in: new, configured, and returning with reading and chats to resume. */
+    private void homes() throws Exception {
+        View[] seen={null};
+        waitFor("Ask a question");
+        waitFor("Set up answers");
+        layout("new user");
+        capture("home-new");
+        Answers.save(a.prefs,"xAI","grok-3","seed-xai");
+        test.runOnMainSync(()->a.choose(0));
+        waitFor("Ask a question");
+        check(locate("Set up answers")==null,"configured home shows the provider");
+        layout("configured");
+        capture("home-configured");
+        TextView[] progress={null};
+        test.runOnMainSync(()->progress[0]=new TextView(a));
+        FieldNotes.prepare(a,progress[0]);
+        String book=store.value("SELECT id FROM books ORDER BY rowid DESC LIMIT 1");
+        check(!book.isEmpty(),"seeded a document");
+        store.create("Schur complement of a block matrix");
+        store.create("Why subtract the maximum before softmax");
+        store.db.execSQL("UPDATE chats SET updated=updated-1000 WHERE title LIKE 'Schur%'");
+        a.prefs.edit().putString("recent",book).putInt(book,1).commit();
+        test.runOnMainSync(()->a.choose(0));
+        waitFor("Ask a question");
+        waitFor("Recent documents");
+        if (locate("Hide conversation history")!=null) {
+            // The pane already lists chats; closing it gives the room back and the home offers them instead.
+            check(locate("Earlier chats")==null,"chats listed twice beside the pane");
+            tap("Hide conversation history");
+            waitFor("Show conversation history");
+            layout("pane closed"); capture("home-pane-closed");
+            tap("Show conversation history");
+            waitFor("Hide conversation history");
+        } else if (locate("Show conversation history")!=null) {
+            tap("Show conversation history");
+            waitFor("Hide conversation history");
+            tap("Hide conversation history");
+        }
+        if (locate("Hide conversation history")==null) waitFor("Earlier chats");
+        check(locate("Continue on page 2")!=null || find("Continue on page")!=null,"continue reading offered");
+        layout("returning");
+        capture("home-returning");
+    }
+
+    /** Library, Notebook, Study, Compare and Settings with real content: no clipped control, no cut word, targets reachable. */
+    private void workspaces() throws Exception {
+        TextView[] progress={null};
+        test.runOnMainSync(()->progress[0]=new TextView(a));
+        FieldNotes.prepare(a,progress[0]);
+        Answers.save(a.prefs,"xAI","grok-3","seed-xai");
+        String ridge=store.value("SELECT id FROM books WHERE title LIKE 'Ridge%'");
+        store.db.execSQL("INSERT OR IGNORE INTO saved(book,page,body,boxes,question) VALUES(?,0,?,?,?)",new Object[]{ridge,
+            "At noon, the ridge array produced 184 watts, which is 22 watts more than the valley array measured at the same hour.","","What was produced at noon?"});
+        store.db.execSQL("INSERT OR IGNORE INTO saved(book,page,body,boxes,question) VALUES(?,1,?,?,?)",new Object[]{ridge,
+            "Panels were tilted 32 degrees and cleaned weekly.","",""});
+        String[][] steps={{"Library","library"},{"Notebook","notebook"}};
+        tap("Library");
+        Thread.sleep(900);
+        capture("library");
+        layout("library");
+        tap("Notebook");
+        waitFor("Study");
+        layout("notebook"); capture("notebook");
+        tap("Study");
+        Thread.sleep(700);
+        layout("study"); capture("study");
+        tap("Notebook");
+        tap("Compare passages");
+        Thread.sleep(700);
+        layout("compare"); capture("compare");
+        tap("Notebook");
+        tap("Fact table");
+        Thread.sleep(700);
+        layout("fact table"); capture("fact-table");
+        tap("Close");
+        tap("Settings");
+        waitFor("Settings");
+        Thread.sleep(500);
+        layout("settings"); capture("settings");
+        // Remembered consent can be reviewed and revoked; a replaced key forgets it too.
+        a.prefs.edit().putBoolean("consent.xAI",true).putString("sent.7","xAI|"+store.value("SELECT id FROM books LIMIT 1")).commit();
+        test.runOnMainSync(()->a.settings());
+        tap("Remembered consent");
+        waitFor("Forget permission for xAI");
+        layout("consent"); capture("consent");
+        tap("Forget permission for xAI");
+        until(()->!a.prefs.getBoolean("consent.xAI",false) && !a.prefs.contains("sent.7"),"consent forgotten");
+        check(locate("Every send will ask first.")!=null,"nothing left to forget");
+        tap("Done");
+    }
+
+    /** A paced walk through the product for the screen recording: home states, a technical answer, evidence, workspaces. */
+    private void tour() throws Exception {
+        demo=true; shots=true;
+        waitFor("Set up answers"); Thread.sleep(2200);
+        Answers.save(a.prefs,"xAI","grok-3","seed-xai");
+        test.runOnMainSync(()->a.choose(0));
+        waitFor("Ask a question"); Thread.sleep(1500);
+        TextView[] progress={null};
+        test.runOnMainSync(()->progress[0]=new TextView(a));
+        FieldNotes.prepare(a,progress[0]);
+        String book=store.value("SELECT id FROM books WHERE title LIKE 'Ridge%'");
+        store.create("Why subtract the maximum before softmax");
+        store.create("Schur complement of a block matrix");
+        store.db.execSQL("INSERT OR IGNORE INTO saved(book,page,body,boxes,question) VALUES(?,0,?,?,?)",new Object[]{book,
+            "At noon, the ridge array produced 184 watts, which is 22 watts more than the valley array.","","What was produced at noon?"});
+        a.prefs.edit().putString("recent",book).putInt(book,1).commit();
+        test.runOnMainSync(()->a.choose(0));
+        waitFor("Recent documents"); Thread.sleep(2600);
+        ask("Show the technical sample",true,"Complete");
+        Thread.sleep(900);
+        scrollThread(-Integer.MAX_VALUE/4);
+        for (int i=0;i<9;i++) { Thread.sleep(900); scrollThread(a.getResources().getDisplayMetrics().heightPixels/3); }
+        Thread.sleep(900);
+        scrollThread(-Integer.MAX_VALUE/4); Thread.sleep(700);
+        test.runOnMainSync(()->clickFirst(top(),Typeset.MathView.class));
+        waitFor("Copy LaTeX"); Thread.sleep(2200);
+        tap("Close");
+        tap("New chat");
+        tap("Attach documents"); tap("Ridge solar survey.pdf"); tap("Valley solar survey.pdf"); Thread.sleep(1600); tap("Apply");
+        ask("What was produced at noon?",true,"Complete");
+        Thread.sleep(900);
+        String label=sql("SELECT title||' · p. '||(page+1) FROM sources ORDER BY rowid DESC LIMIT 1");
+        tap(label); waitFor("@page"); Thread.sleep(2200); tap("Open in reader"); waitFor("@page"); Thread.sleep(2200);
+        test.runOnMainSync(a::back);
+        Thread.sleep(900);
+        tap("Library"); Thread.sleep(1800);
+        tap("Notebook"); Thread.sleep(1800);
+        tap("Study"); Thread.sleep(1200); tap("Reveal passage"); Thread.sleep(1800); tap("Next"); Thread.sleep(1200);
+        tap("Notebook"); Thread.sleep(700);
+        tap("Compare passages"); Thread.sleep(1600);
+        tap("Notebook"); Thread.sleep(500);
+        tap("Settings"); Thread.sleep(1500);
+        tap("Remembered consent"); Thread.sleep(2000); tap("Done"); Thread.sleep(800);
+        tap("Chat"); Thread.sleep(1500);
+    }
+
+    private View find(String part) {
+        View[] hit={null};
+        test.runOnMainSync(()->hit[0]=findDescription(top(),part));
+        return hit[0];
+    }
+
+    private View findDescription(View v,String part) {
+        CharSequence d=v.getContentDescription();
+        if (d!=null && d.toString().contains(part)) return v;
+        if (v instanceof ViewGroup) for (int i=0;i<((ViewGroup)v).getChildCount();i++) { View f=findDescription(((ViewGroup)v).getChildAt(i),part); if (f!=null) return f; }
+        return null;
+    }
+
+    /** University-level answer: every block typeset, nothing wider than the screen, no word cut across lines. */
+    private void mathScreens() throws Exception {
+        Answers.save(a.prefs,"xAI","grok-3","seed-xai");
+        test.runOnMainSync(()->a.choose(0));
+        ask("Show the technical sample",true,"Complete");
+        waitFor("Copy code");
+        List<String> found=new ArrayList<>();
+        test.runOnMainSync(()->found.addAll(Layout.problems(top(),Math.round(a.getResources().getDisplayMetrics().density*40))));
+        check(found.isEmpty(),"technical answer: "+found);
+        View root=top();
+        int[] size=new int[2];
+        test.runOnMainSync(()->{ size[0]=widest(root); size[1]=root.getWidth(); });
+        check(size[0]<=size[1],"content wider than the screen: "+size[0]+" > "+size[1]);
+        int[] drawn={0};
+        List<String> fallbacks=new ArrayList<>();
+        test.runOnMainSync(()->tally(top(),drawn,fallbacks));
+        check(drawn[0]%1000>=4 && drawn[0]/1000>=2,"formulas typeset natively: "+drawn[0]%1000+" display, "+drawn[0]/1000+" inline");
+        check(fallbacks.isEmpty(),"scripts left as plain text: "+fallbacks);
+        scrollThread(-Integer.MAX_VALUE/4);
+        for (int i=0;i<7;i++) { capture("math-"+i); scrollThread(a.getResources().getDisplayMetrics().heightPixels*3/4); }
+        scrollThread(-Integer.MAX_VALUE/4);
+        boolean[] opened={false};
+        test.runOnMainSync(()->opened[0]=clickFirst(top(),Typeset.MathView.class));
+        check(opened[0],"equation opens full size");
+        waitFor("Copy LaTeX");
+        List<String> sheet=new ArrayList<>();
+        Thread.sleep(500);
+        test.runOnMainSync(()->sheet.addAll(Layout.problems(top(),Math.round(a.getResources().getDisplayMetrics().density*40))));
+        check(sheet.isEmpty(),"equation sheet: "+sheet);
+        capture("math-inspector");
+    }
+
+    /** Counts drawn formulas and collects text where a script fell back to "^(...)" or "_(...)". */
+    private void tally(View v,int[] drawn,List<String> fallbacks) {
+        if (v instanceof Typeset.MathView) drawn[0]++;
+        if (v instanceof TextView && !(v instanceof EditText)) {
+            // Text under a drawn formula is only its accessible form; what shows is what is left outside the spans.
+            android.text.SpannableStringBuilder shown=new android.text.SpannableStringBuilder(((TextView)v).getText());
+            android.text.style.ReplacementSpan[] drawnSpans=shown.getSpans(0,shown.length(),android.text.style.ReplacementSpan.class);
+            for (android.text.style.ReplacementSpan span:drawnSpans) {
+                int from=shown.getSpanStart(span),to=shown.getSpanEnd(span);
+                if (from>=0 && to>=from) shown.replace(from,to,"▮");
+                drawn[0]+=1000;
+            }
+            String t=shown.toString();
+            if (t.contains("^(") || t.contains("_(")) fallbacks.add(t.length()>40?t.substring(0,40):t);
+        }
+        if (v instanceof ViewGroup) for (int i=0;i<((ViewGroup)v).getChildCount();i++) tally(((ViewGroup)v).getChildAt(i),drawn,fallbacks);
+    }
+
+    private boolean clickFirst(View v,Class<?> type) {
+        if (v.getVisibility()!=View.VISIBLE) return false;
+        if (type.isInstance(v)) return v.performClick();
+        if (v instanceof ViewGroup) for (int i=0;i<((ViewGroup)v).getChildCount();i++) if (clickFirst(((ViewGroup)v).getChildAt(i),type)) return true;
+        return false;
+    }
+
+    /** Widest direct child of any block that would not scroll: guards against content widening the thread. */
+    private int widest(View v) {
+        if (!(v instanceof ViewGroup) || v instanceof HorizontalScrollView) return v.getWidth();
+        int width=0;
+        ViewGroup g=(ViewGroup)v;
+        for (int i=0;i<g.getChildCount();i++) if (g.getChildAt(i).getVisibility()==View.VISIBLE) width=Math.max(width,widest(g.getChildAt(i)));
+        return Math.max(width,0);
+    }
+
+    /** The document sheet must stay readable with none, one and six documents, long names and large text. */
+    private void sheets() throws Exception {
+        TextView[] progress={null};
+        test.runOnMainSync(()->progress[0]=new TextView(a));
+        FieldNotes.prepare(a,progress[0]);
+        String[] names={"Annual report of the intergovernmental panel on climate change 2026 synthesis volume final.pdf",
+            "Handbuch_Strömungsmechanik_Übersetzung_Kapitel_3_Grenzschichttheorie.pdf",
+            "Pneumonoultramicroscopicsilicovolcanoconiosis-case-series-reviewed.pdf","CS229 Lecture Notes.pdf"};
+        for (int i=0;i<names.length;i++)
+            store.db.execSQL("INSERT OR IGNORE INTO books VALUES(?,?,?)",new Object[]{"extra"+i,names[i],12});
+        test.runOnMainSync(()->a.choose(0));
+        a.prefs.edit().putBoolean("consent.xAI",true).commit();
+        for (int count:new int[]{0,1,2,6}) {
+            attachTo(count);
+            tap("Attach documents");
+            waitFor("Apply");
+            check((locate("Detach all")!=null)==(count>0),"detach visibility "+count);
+            check((locate("Compare documents")!=null)==(count>1),"compare visibility "+count);
+            layout(count+" attached");
+            capture("sheet-"+count);
+            tap("Close");
+            until(()->locate("Apply")==null,"sheet closed");
+        }
+    }
+
     void run(String mode) throws Exception {
         store.transport=this::mock;
         demo=mode.equals("demo");
+        shots=mode.startsWith("sheet") || mode.startsWith("shots");
         check("chat".equals(a.mode),"chat home");
         if (mode.equals("geometry")) {
             EditText input=(EditText)waitFor("Ask a question");
@@ -217,6 +486,11 @@ final class ChatJourney {
             }
             return;
         }
+        if (mode.equals("sheet")) { sheets(); return; }
+        if (mode.equals("shots-math")) { mathScreens(); return; }
+        if (mode.equals("shots-home")) { homes(); return; }
+        if (mode.equals("shots-work")) { workspaces(); return; }
+        if (mode.equals("tour")) { tour(); return; }
         if (mode.equals("kill")) {
             test.runOnMainSync(()->a.choose(0));
             a.prefs.edit().putBoolean("consent."+Answers.provider(a.prefs),true).commit();
@@ -328,7 +602,7 @@ final class ChatJourney {
         if (demo) return;
         tap("Save answer"); tap("Save answer");
         check("1".equals(sql("SELECT count(*) FROM memos WHERE turn=(SELECT min(id) FROM turns WHERE chat="+a.chat+")")),"deduplicate");
-        tap("Notebook"); tap("Create study cards"); tap("Ridge solar survey.pdf");
+        tap("Notebook"); tap("Make cards"); tap("Ridge solar survey.pdf");
         check(StudyCards.blank("At noon, the ridge array produced 184 watts.").contains("____"),"cloze");
         tap("Close");
         tap("Chat");

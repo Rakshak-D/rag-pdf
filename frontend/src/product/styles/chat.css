@@ -93,6 +93,15 @@
 .resume__text strong { font-size: 13.5px; font-weight: 600; }
 .resume__text > span { color: var(--muted); font-size: 12px; }
 .resume__quote { overflow: hidden; font: 400 14.5px/1.35 var(--font-read) !important; text-overflow: ellipsis; white-space: nowrap; }
+.resume__item--reading { flex-basis: 300px; max-width: 420px; }
+.resume__item--reading .resume__text strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.resume__cover { display: block; flex: none; }
+/* The sidebar already lists chats; they are offered here only where it is hidden. */
+.resume__chats { display: none; flex: 1 1 100%; margin: 4px 0 0; padding: 0; list-style: none; }
+.resume__chat { display: flex; align-items: center; gap: 10px; padding: 9px 4px; border-top: 1px solid var(--line); color: var(--ink-2); font-size: 14px; text-decoration: none; }
+.resume__chat span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.resume__chat:hover { color: var(--ink); }
+@media (max-width: 760px) { .resume__chats { display: block; } }
 .resume__item--note { border-left: 3px solid var(--swatch-yellow); }
 .resume__item--green { border-left-color: var(--swatch-green); }
 .resume__item--blue { border-left-color: var(--swatch-blue); }
@@ -443,3 +452,4 @@
   position: fixed; z-index: 90; display: inline-grid; place-items: center; box-sizing: border-box; pointer-events: none; will-change: transform;
   background: var(--hl); color: #1f2400; font: 700 11px/1 var(--font-ui); box-shadow: 0 6px 16px -4px rgba(24, 24, 27, 0.35);
 }
+.resume__item--reading .cover--tiny { width: 34px; height: 45px; }

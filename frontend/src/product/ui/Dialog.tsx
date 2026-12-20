@@ -6,7 +6,7 @@ interface DialogProps {
   onClose: () => void;
   children: ReactNode;
   actions: ReactNode;
-  size?: "small" | "large";
+  size?: "small" | "large" | "wide";
 }
 
 /** Modal dialog on the native <dialog> element: focus trap, Escape and inert background come from the browser. */

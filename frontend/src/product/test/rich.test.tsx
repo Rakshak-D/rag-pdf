@@ -1,7 +1,7 @@
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
-import { Markdown, parseBlocks } from "../chat/Markdown";
+import { Markdown, numericColumns, parseBlocks } from "../chat/Markdown";
 import { highlight } from "../chat/syntax";
 
 const plain = { sourceCount: 0 } as const;
@@ -79,5 +79,18 @@ describe("syntax colouring", () => {
     expect(highlight(code, "python").map((token) => token.text).join("")).toBe(code);
     expect(highlight(code, "python").find((token) => token.kind === "str")?.text).toBe('"a # not a comment"');
     expect(highlight("anything", "klingon")).toEqual([{ kind: "plain", text: "anything" }]);
+  });
+
+  it("lines numeric columns up on the right and copies a table or an equation as its source", async () => {
+    expect(numericColumns(["A", "B", "C"], [["x", "1,204", "9.4 MB"], ["y", "−3", "12%"]])).toEqual([false, true, true]); // a unit after the number still counts
+    const write = vi.fn().mockResolvedValue(undefined);
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: write }, configurable: true });
+    const { container } = render(<Markdown {...plain} text={"| Name | Count |\n|---|---|\n| a | 10 |\n| b | 2.5 |\n\n$$\\frac{a}{b}$$"} />);
+    expect([...container.querySelectorAll("td.num")].map((cell) => cell.textContent)).toEqual(["10", "2.5"]);
+    expect(container.querySelector("th.num")?.textContent).toBe("Count");
+    await userEvent.click(screen.getByRole("button", { name: "Copy table" }));
+    expect(write).toHaveBeenLastCalledWith("Name\tCount\na\t10\nb\t2.5");
+    await userEvent.click(screen.getByRole("button", { name: "Copy LaTeX" }));
+    expect(write).toHaveBeenLastCalledWith("\\frac{a}{b}");
   });
 });

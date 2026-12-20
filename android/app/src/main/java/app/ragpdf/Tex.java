@@ -395,6 +395,20 @@ final class Tex {
     private static final Map<String,String> COMBINING=map("hat","\u0302","widehat","\u0302","bar","\u0304","overline","\u0305","vec","\u20d7","overrightarrow","\u20d7",
         "dot","\u0307","ddot","\u0308","tilde","\u0303","widetilde","\u0303","underline","\u0332","check","\u030c","breve","\u0306","acute","\u0301","grave","\u0300");
 
+    /** Letters of a blackboard, calligraphic or script alphabet as their Unicode forms, for native typesetting. */
+    static String styled(String kind,String text) {
+        Map<String,String> table=kind.equals("bb")?BB:kind.equals("cal") || kind.equals("scr")?CAL:null;
+        if (table==null) return text;
+        StringBuilder out=new StringBuilder();
+        for (String c:chars(text)) out.append(table.getOrDefault(c,c));
+        return out.toString();
+    }
+    /** The opening and closing delimiters an environment draws around its cells. */
+    static String[] brackets(String env) { return ENVS.getOrDefault(env,new String[]{"",""}); }
+    static boolean alignedEnv(String env) {
+        return env.startsWith("align") || env.equals("aligned") || env.equals("split") || env.startsWith("gather") || env.startsWith("equation");
+    }
+
     private static int count(String s) { return s.codePointCount(0,s.length()); }
     private static List<String> chars(String s) {
         List<String> out=new ArrayList<>();

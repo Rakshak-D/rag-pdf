@@ -5,6 +5,7 @@ import { rememberOrigin } from "./flight";
 import { Tex } from "./MathView";
 import { highlight } from "./syntax";
 import { texToText } from "./mathParse";
+import { TechFrame } from "./TechFrame";
 
 interface MarkdownProps {
   text: string;
@@ -318,6 +319,12 @@ function CodeBlock({ text, language, open }: { text: string; language: string; o
   );
 }
 
+/** Columns whose every body cell is a number (with an optional unit or percent sign) line up on the right. */
+const NUMBER = /^[−+-]?\s*\d[\d,.\s]*(?:[eE][−+-]?\d+)?\s*(?:%|[a-zA-Zµμ]{1,4})?$/;
+export function numericColumns(header: string[], rows: string[][]): boolean[] {
+  return header.map((_, column) => rows.length > 0 && rows.every((row) => NUMBER.test((row[column] ?? "").trim())));
+}
+
 function ListView({ block, props, keyPrefix }: { block: Extract<Block, { kind: "list" }>; props: MarkdownProps; keyPrefix: string }) {
   const items = block.items.map((item, i) => (
     <li key={`${keyPrefix}-${i}`}>
@@ -344,19 +351,31 @@ export function Markdown(props: MarkdownProps) {
         return block.open
           // A formula still being written stays as its source until it closes, so the page does not jump.
           ? <pre key={key} className="prose__math prose__math--pending" aria-busy="true">{block.text}</pre>
-          : <div key={key} className="prose__math" tabIndex={0} role="group" aria-label={texToText(block.text)}><Tex source={block.text} display /></div>;
+          : (
+            <TechFrame key={key} label="Equation" copyLabel="Copy LaTeX" copyText={block.text.trim()} className="tech--math">
+              {() => <div className="prose__math" tabIndex={0} role="group" aria-label={texToText(block.text)}><Tex source={block.text} display /></div>}
+            </TechFrame>
+          );
       case "quote": return <blockquote key={key}>{withBreaks(block.text, props, key)}</blockquote>;
-      case "table":
+      case "table": {
+        const numeric = numericColumns(block.header, block.rows);
+        const align = (column: number) => (numeric[column] ? "num" : undefined);
+        const text = [block.header, ...block.rows].map((row) => row.join("\t")).join("\n");
         return (
-          <div key={key} className="prose__table" tabIndex={0} role="region" aria-label="Table">
-            <table>
-              <thead><tr>{block.header.map((cell, cellIndex) => <th key={cellIndex}>{inline(cell, props, `${key}-h${cellIndex}`)}</th>)}</tr></thead>
-              <tbody>{block.rows.map((row, rowIndex) => (
-                <tr key={rowIndex}>{row.map((cell, cellIndex) => <td key={cellIndex}>{inline(cell, props, `${key}-${rowIndex}-${cellIndex}`)}</td>)}</tr>
-              ))}</tbody>
-            </table>
-          </div>
+          <TechFrame key={key} label="Table" copyLabel="Copy table" copyText={text} className="tech--table">
+            {(expanded) => (
+              <div className={`prose__table${expanded ? " prose__table--expanded" : ""}`} tabIndex={0} role="region" aria-label="Table">
+                <table>
+                  <thead><tr>{block.header.map((cell, cellIndex) => <th key={cellIndex} scope="col" className={align(cellIndex)}>{inline(cell, props, `${key}-h${cellIndex}`)}</th>)}</tr></thead>
+                  <tbody>{block.rows.map((row, rowIndex) => (
+                    <tr key={rowIndex}>{row.map((cell, cellIndex) => <td key={cellIndex} className={align(cellIndex)}>{inline(cell, props, `${key}-${rowIndex}-${cellIndex}`)}</td>)}</tr>
+                  ))}</tbody>
+                </table>
+              </div>
+            )}
+          </TechFrame>
         );
+      }
       default: return <p key={key}>{withBreaks(block.text, props, key)}</p>;
     }
   };

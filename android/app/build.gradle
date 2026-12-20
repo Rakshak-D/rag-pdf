@@ -13,8 +13,8 @@ android {
             else if (abi in ["arm64-v8a", "x86_64"]) abiFilters abi
             else throw new GradleException("Unsupported targetAbi")
         }
-        versionCode = 9
-        versionName = '1.0.8'
+        versionCode = 10
+        versionName = '1.0.9'
     }
     buildTypes { debug { applicationIdSuffix '.debug' } }
 }
@@ -84,8 +84,9 @@ def folio = tasks.register('folioResources') {
         if (!iconSource.contains('viewBox="0 0 24 24"') ||
             !iconSource.contains('strokeWidth={name === "more" ? 3 : 1.7}'))
             throw new GradleException("Check native icon viewport and strokes against Icon.tsx")
-        def used = ['arrowup','book','bookmark','cards','chat','check','close','copy','crop','external','file','layers',
-                        'left','library','more','plus','refresh','right','search','settings','table','text','trash']
+        def used = ['arrowup','book','bookmark','cards','chat','check','close','copy','crop','download','expand','external','file','folder',
+                        'grid','highlight','layers','left','library','list','more','note','pencil','play','plus','refresh','right','search',
+                        'settings','sidebar','table','text','trash']
         (iconSource =~ /(?m)^  (\w+): "([^"]+)"/).each { m ->
             if (!used.remove(m[1].toLowerCase(Locale.ROOT))) return
             new File(drawable,"folio_${m[1].toLowerCase(Locale.ROOT)}.xml").text =
@@ -109,7 +110,14 @@ def folio = tasks.register('folioResources') {
 }
 android.sourceSets.main.res.srcDir(shared.get().asFile)
 android.sourceSets.main.assets.srcDir(new File(web, 'public/fonts'))
-tasks.named("preBuild").configure { dependsOn(folio) }
+// The technical-answer fixture shared with the desktop tests is an asset of the instrumentation APK only.
+def technicalAssets = layout.buildDirectory.dir('generated/technicalAssets')
+def technical = tasks.register('technicalAsset', Copy) {
+    from(file('../../tests/support/technical_answer.md'))
+    into(technicalAssets)
+}
+android.sourceSets.androidTest.assets.srcDir(technicalAssets.get().asFile)
+tasks.named("preBuild").configure { dependsOn(folio, technical) }
 
 // Split evaluation builds share the same verified download shelf as the desktop.
 def splitAbi = project.findProperty('targetAbi')

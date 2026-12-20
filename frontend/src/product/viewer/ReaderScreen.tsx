@@ -1,3 +1,4 @@
+import { rememberReading } from "../reading";
 import { hosted } from "../engine";
 import { CardMaker } from "../study/CardMaker";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -115,6 +116,8 @@ export function ReaderScreen() {
     if (typeof window.matchMedia !== "function" || !window.matchMedia("(max-width: 980px)").matches) remember(PANEL_KEY, value ?? "closed");
   };
   useEffect(() => { setPageInput(String(page)); }, [page]);
+  // Home offers to continue from here; only once the document has loaded, so a bad link is never remembered.
+  useEffect(() => { if (pageCount && documentId) rememberReading(documentId, Math.min(page, pageCount)); }, [documentId, page, pageCount]);
   const onPageChange = useCallback((value: number) => setPage(value), []);
   const onLoaded = useCallback((count: number) => setPageCount(count), []);
 

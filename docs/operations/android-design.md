@@ -2,7 +2,7 @@
 
 The 19 December evaluation builds at 55187c2 extend the 52a329a redesign. The [V1 qualification](v1-final.md) covers Windows, the browser, prior provider tests and release gates. No live inference, model discovery, paid calls, deployment or publishing in this pass.
 
-## Conversation workspace (versionCode 9)
+## Conversation workspace (versionCode 10)
 
 New chat works with an empty library. Choose an answer provider and model first. Android supports OpenAI, Gemini, Groq, xAI, OpenRouter and Anthropic. Tap the document icon to attach up to six PDFs. Changing the attachment list starts a fresh transmission context, while earlier turns stay visible. Attached questions use one local match per document and ask for confirmation. If any source lacks a match, the app sends nothing. Source buttons identify supplied evidence. They do not establish that every claim is supported.
 
@@ -87,7 +87,7 @@ The versionCode 6 repeat on the same API 35 host and library gave reader p95 of 
 
 In `downloads/` compare the APKs against SHA256SUMS.txt. Both evaluation APKs use the debug identity. VersionCode 7 adds independent protected provider profiles including xAI answers. VersionCode 6 device and rendering results above are historical. Production requires a separately authorized signing identity.
 
-Use Android 14 or newer. Choose ARM64 for a compatible phone and x86_64 for the tested emulator. Transfer the matching APK and open it in the system installer or run the following from downloads/Android, replacing SERIAL with the intended test device. The debug signer SHA-256 is 945a34c5fdef798eee9719265f2e16838c3faeefd0ddb69abbd9fb3c1633df36. Package app.ragpdf.debug advances to versionCode 9, versionName 1.0.8. An upgrade requires a matching signer. Stop on a signature conflict. Uninstalling or clearing app data deletes the local library.
+Use Android 14 or newer. Choose ARM64 for a compatible phone and x86_64 for the tested emulator. Transfer the matching APK and open it in the system installer or run the following from downloads/Android, replacing SERIAL with the intended test device. The debug signer SHA-256 is 945a34c5fdef798eee9719265f2e16838c3faeefd0ddb69abbd9fb3c1633df36. Package app.ragpdf.debug advances to versionCode 10, versionName 1.0.9. An upgrade requires a matching signer. Stop on a signature conflict. Uninstalling or clearing app data deletes the local library.
 
 ```powershell
 Get-FileHash .\RAG-PDF-arm64-debug.apk -Algorithm SHA256
@@ -106,3 +106,17 @@ adb shell am start -W app.ragpdf.debug/app.ragpdf.Reader
 Under `evidence/`, see before-after.png, comparison.png, desktop, before, light, dark and sizes. The new source-sheet, source-reader, restored-question and archive-reader stills supplement the redesign walkthrough. The three retained emulator recordings cover the survey in both themes (android.mp4), a retry and long import (import.mp4), and saving to Notebook (save.mp4). The earlier and later fixtures differ. The mobile redesign walkthrough uses synthetic data. The later paper captures use the public Attention paper. Variable frame rate clips are unsuitable for benchmarking. See `benchmarks/` for the measurements.
 
 **Physical acceptance remains open.** Upgrade a matching test install with a known library. Verify stored passages and conversations, open a PDF via Files and Share, zoom a chart, search, rotate on results, select a passage, return from its highlight and repeat after process death. Check TalkBack order, enlarged text, gesture Back, dark mode, keyboard, scrolling and heat on a long document. Use synthetic data in this debuggable package. No new provider calls are authorized by this procedure. The Windows installation, redistribution, signing and provider gates in the earlier report remain unchanged.
+
+## Design completion pass (versionCode 10)
+
+Native technical rendering, the sheet footer fix, the home states, the wide-screen history pane, the Library, Notebook, Study, Compare passages, Fact table and Settings screens and reviewable consent were qualified together. The journeys that carry this are `ChatJourney` modes `sheet`, `shots-math`, `shots-home`, `shots-work` and `tour`, plus `Layout.problems`, which fails a run on broken words, clipped controls and touch targets under 48 dp. They ran on API 35 and API 34 emulators across phone, compact, 2x font scale, landscape, tablet and dark configurations. No physical device or TalkBack run exists. An in-place upgrade from versionCode 9 kept the database dump, preferences and protected key unchanged.
+
+### What Study does, and what it does not
+
+Study on Android is local. Study walks the saved notebook questions: it shows the question, reveals the saved passage on request and records Known or Again per entry in the local `review` table, which keeps only the latest answer. "Make cards" cuts cloze cards from the saved passages on the device. Nothing implies a generated deck or a schedule.
+
+Left for a later pass, in the order they matter: model-written questions and cards with an explicit consent boundary, due dates and spaced intervals (the table has no date or interval, so this needs a migration), resuming a session after the app is closed, and editing or deleting single cards. Desktop Study already has due dates and ratings, so Android should take that state shape rather than invent another.
+
+### Consent
+
+Settings > Privacy > Remembered consent lists each provider with the scope it was granted for, general chats and chats with documents. Forget removes it, and the next send asks again. Replacing or deleting a provider key also forgets that provider. Cloud embedding and whole-document upload keep their own confirmations. Mocked-provider payload assertions for the consent path remain a gap.
