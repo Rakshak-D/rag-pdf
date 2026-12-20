@@ -25,7 +25,7 @@ if ($RuntimeArchive) {
     python desktop/reuse_runtime.py $RuntimeArchive $out
     if ($LASTEXITCODE) { throw 'Cached runtime verification failed' }
 } else {
-    python -m pip install -r requirements.txt -r requirements-compact.txt --only-binary=:all: --no-deps --python-version 3.13 --no-compile --target "$out/runtime/Lib/site-packages"
+    python -m pip install -r requirements.txt -r requirements/compact.txt --only-binary=:all: --no-deps --python-version 3.13 --no-compile --target "$out/runtime/Lib/site-packages"
     if ($LASTEXITCODE) { throw 'Runtime install failed' }
     # Only the library is used. Exclude the CLI affected by CVE-2026-82035 and
     # generated console shims which refer to the build machine's interpreter.

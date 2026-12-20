@@ -151,7 +151,7 @@ Use the [source setup](../../README.md#run-from-source), test environment, compa
 ```powershell
 python -m pytest -q tests/product
 python scripts/check_ruff_baseline.py
-python -m pip_audit -r requirements.txt -r requirements-compact.txt --no-deps --disable-pip
+python -m pip_audit -r requirements.txt -r requirements/compact.txt --no-deps --disable-pip
 npm.cmd --prefix frontend audit --omit=dev
 npm.cmd --prefix frontend run build
 npm.cmd --prefix frontend test -- --reporter=dot

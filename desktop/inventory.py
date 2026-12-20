@@ -21,7 +21,7 @@ def inspect(folder: Path):
             raise ValueError(f"Missing notice or duplicate component: {name}")
         components[name] = {"version": version, "notices_sha256": paths}
 
-    pins = dict(line.split("==") for file in ["requirements.txt", "requirements-compact.txt"]
+    pins = dict(line.split("==") for file in ["requirements.txt", "requirements/compact.txt"]
                 for line in (ROOT / file).read_text(encoding="utf-8").splitlines() if "==" in line)
     for dist in distributions(path=[str(site)]):
         name = dist.metadata["Name"].lower().replace("-", "_")

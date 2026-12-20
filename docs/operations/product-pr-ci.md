@@ -2,7 +2,7 @@
 
 ## Test the checkout
 
-Install `requirements-dev.txt` in the environment used for product tests. Run `python -m pytest tests/product` with that interpreter. In `frontend/`, run `npm ci`, `npm test`, `npm run typecheck`, and `npm run build`. Run `npm run test:e2e` with Chrome or Edge installed, or set `E2E_BROWSER=chromium` after `npx playwright install chromium`. For browser tests, set `PYTHON` to a different interpreter if your environment is elsewhere.
+Install `requirements/dev.txt` in the environment used for product tests. Run `python -m pytest tests/product` with that interpreter. In `frontend/`, run `npm ci`, `npm test`, `npm run typecheck`, and `npm run build`. Run `npm run test:e2e` with Chrome or Edge installed, or set `E2E_BROWSER=chromium` after `npx playwright install chromium`. For browser tests, set `PYTHON` to a different interpreter if your environment is elsewhere.
 
 The [research benchmark](../../notebooks/research-benchmark-v3.json) and [evaluation runner](../architecture/evaluation-runner.md) document the test cases and scoring workflow. Compare runs using the same corpus, model versions and retrieval configuration. Historical scores do not measure the current SQLite application.
 
@@ -34,7 +34,7 @@ Some backend and browser regressions and the real-model acceptance suite use the
 
 [Product checks](../../.github/workflows/product-pr-ci.yml) run on pull requests and pushes to main with read-only permissions. No production secrets, model downloads or paid APIs are required. The application job verifies local links, pinned Python dependencies, the NASA checksums above, product tests, and Chromium journeys with a local model stand-in. The frontend job checks the npm dependency graph, tests, types and production build. The research job uses synthetic cases for retrieval, ingestion, manifests, API contracts and model lifecycle.
 
-To reproduce the research job, install `requirements-research-ci.txt` in an isolated Python 3.10 environment. Set `TIKTOKEN_CACHE_DIR` to a writable cache directory, then run `python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"` while online. Run the selected modules from the workflow. The larger `requirements-research.txt` extends this environment for optional experiments. The dated research lock preserves historical results and contains old dependencies. Keep it out of production.
+To reproduce the research job, install `requirements/research-ci.txt` in an isolated Python 3.10 environment. Set `TIKTOKEN_CACHE_DIR` to a writable cache directory, then run `python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"` while online. Run the selected modules from the workflow. The larger `requirements/research.txt` extends this environment for optional experiments. The dated research lock preserves historical results and contains old dependencies. Keep it out of production.
 
 [Native checks](../../.github/workflows/native.yml) build Windows x64 and two debug APKs on pull requests. Manual dispatch adds Android 14 and 15 emulator checks. Windows uses the hash-checked Tools.InnoSetup 6.4.3 NuGet archive. See the native workflow for the verified download and compiler command. Dispatch with prepare disabled to qualify without credentials. Only the [protected release procedure](v1-final.md#preparing-a-stable-release) uses signing secrets and write access.
 

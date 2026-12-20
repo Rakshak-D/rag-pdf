@@ -1,8 +1,8 @@
 # Exact research test environment, as verified on 2026-11-29 (Windows 11, CPython 3.10.11):
 # the full backend suite passed in this environment.
 # Reproduce it in a fresh venv with:
-#   python -m pip install --no-deps --extra-index-url https://download.pytorch.org/whl/cpu -r requirements-research-lock.txt
-# requirements-research.txt lists the intended top-level packages; this file pins everything.
+#   python -m pip install --no-deps --extra-index-url https://download.pytorch.org/whl/cpu -r requirements/research-lock.txt
+# requirements/research.txt lists the intended top-level packages; this file pins everything.
 # Known advisories that cannot be fixed on Python 3.10 remain. Do not deploy this historical environment.
 absl-py==2.5.1
 aiohappyeyeballs==2.7.1

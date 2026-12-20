@@ -8,7 +8,7 @@ def main(archive: Path, output: Path) -> None:
     prefix = "runtime/Lib/site-packages/"
     expected = {
         pin.replace("==", "-") + ".dist-info"
-        for file in ("requirements.txt", "requirements-compact.txt")
+        for file in ("requirements.txt", "requirements/compact.txt")
         for pin in Path(file).read_text().splitlines() if "==" in pin and not pin.startswith("#")
     }
     with ZipFile(archive) as bundle:
