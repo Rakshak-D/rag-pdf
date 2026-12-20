@@ -2,7 +2,7 @@ import { expect, test, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 
 const record = process.env.RAG_PDF_RECORD === "1";
-if (record) test.use({ video: "on" });
+// Keep the same worker configuration as the other suites so the fresh-library journey runs in order.
 
 const orbit = fileURLToPath(new URL("../../../examples/demo/Orbit_Field_Notes.pdf", import.meta.url));
 

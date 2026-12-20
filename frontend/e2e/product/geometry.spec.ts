@@ -49,7 +49,11 @@ test("cover bounds, keyboard selection, upload proportions and fractional PDF ra
       }
     }
     await page.goto("/library");
+    // An already-open tab can still reference a retired hashed reader chunk after an upgrade.
+    await page.route("**/assets/PdfView-*.js", route => route.abort(), { times: 1 });
     await row.locator(".doc-card__title").click();
+    await expect(page.getByRole("alert").filter({ hasText: "reader could not load" })).toBeVisible();
+    await page.getByRole("button", { name: "Reload page" }).click();
     const canvas = page.locator(".pdf-page canvas").first();
     await expect.poll(() => canvas.evaluate(c => {
       const box = c.getBoundingClientRect();

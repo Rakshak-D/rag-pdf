@@ -28,6 +28,8 @@ export default defineConfig({
     ...(browser.executablePath ? { launchOptions: { executablePath: browser.executablePath } } : {}),
     headless: true,
     trace: "off",
+    // Keep recordings limited to the journey spec when recording, including no key entry.
+    video: process.env.RAG_PDF_RECORD === "1" && process.argv.some(arg => arg.endsWith("journey.spec.ts")) ? "on" : "off",
     screenshot: "only-on-failure",
   },
   webServer: [
