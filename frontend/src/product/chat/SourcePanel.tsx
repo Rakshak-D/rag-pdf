@@ -7,6 +7,7 @@ import { useAppData } from "../AppData";
 import { errorText } from "../format";
 import { Icon } from "../ui/Icon";
 import { PdfView } from "../viewer/LazyPdfView";
+import { flyBack, flyIn } from "./flight";
 import type { PdfViewHandle } from "../viewer/PdfView";
 
 interface SourcePanelProps {
@@ -34,7 +35,8 @@ function remember(key: string, value: string): void {
 export function SourcePanel({ source, sources, documents, onSelect, onClose }: SourcePanelProps) {
   const panel = useRef<HTMLElement>(null);
   const heading = useRef<HTMLHeadingElement>(null);
-  const view = useRef<PdfViewHandle>(null);
+  const badge = useRef<HTMLSpanElement>(null);
+  const view_ = useRef<PdfViewHandle>(null);
   const opener = useRef<Element | null>(null);
   useEffect(() => {
     opener.current = document.activeElement;
@@ -44,6 +46,9 @@ export function SourcePanel({ source, sources, documents, onSelect, onClose }: S
       if (opener.current instanceof HTMLElement && opener.current.isConnected) opener.current.focus();
     };
   }, []);
+
+  useEffect(() => { flyIn(badge.current, source.n); }, [source.n]);
+  const closeWithFlight = () => { flyBack(badge.current, source.n); onClose(); };
 
   const exists = documents.some((doc) => doc.id === source.document_id);
   const { notify } = useAppData();
@@ -64,16 +69,53 @@ export function SourcePanel({ source, sources, documents, onSelect, onClose }: S
     observer.observe(element);
     return () => observer.disconnect();
   }, []);
-  const [fit, setFit] = useState<"page" | "width">("page");
-  const [zoom, setZoom] = useState(1);
+  // A cited passage opens focused on itself; a picture opens whole. The reader's choice is kept as sources change.
+  const [view, setView] = useState<"passage" | "page" | "width">(source.kind === "figure" ? "page" : "passage");
+  const [custom, setCustom] = useState(1);
+  const [passageZoom, setPassageZoom] = useState(1.5);
+  const fit: "page" | "width" = view === "page" ? "page" : "width";
+  const zoom = view === "passage" ? passageZoom : custom;
   const [expanded, setExpanded] = useState(() => remembered(EXCERPT_KEY) === "open");
   const [width, setWidth] = useState<number | null>(() => Number(remembered(WIDTH_KEY)) || null);
   const key = JSON.stringify([source.document_id, source.page, source.rects, source.shape, source.kind, source.text]);
   const isFigure = source.kind === "figure";
   useEffect(() => {
-    setZoom(1);
-    return () => window.clearTimeout(zoomTimer.current);
+    setCustom(1);
+    setPassageZoom(1.5);
   }, [source.n, source.document_id, source.page]);
+  // Passage view: size the page so the evidence itself fills the panel, then settle it in view. The size comes
+  // from the passage's own coordinates and the page width, so it is right for any page and needs no measuring.
+  useEffect(() => {
+    window.clearTimeout(zoomTimer.current);
+    if (view !== "passage" || isFigure || !source.rects[0]) return undefined;
+    let tries = 0;
+    const settle = () => {
+      const host = panel.current?.querySelector<HTMLElement>(".pdf-view");
+      const page = view_.current?.pageWidth() ?? 0;
+      if (!host || !page) { if (++tries < 50) zoomTimer.current = window.setTimeout(settle, 100); return; }
+      const left = Math.min(...source.rects.map((rect) => Math.min(rect[0] ?? 0, rect[2] ?? 0)));
+      const right = Math.max(...source.rects.map((rect) => Math.max(rect[0] ?? 0, rect[2] ?? 0)));
+      const room = host.clientWidth - 56;
+      const available = Math.max(80, host.clientWidth - 36);
+      const next = Math.min(3, Math.max(1, Math.round(((room * page) / (available * Math.max(24, right - left))) * 20) / 20));
+      setPassageZoom(next);
+      // Wait for the page to take its new size, then bring the passage into view, left edge at the margin.
+      let waited = 0;
+      const arrive = () => {
+        const sheet = panel.current?.querySelector<HTMLElement>(".pdf-page");
+        const boxes = [...(panel.current?.querySelectorAll<HTMLElement>(".pdf-page__highlight") ?? [])];
+        const grown = sheet && Math.abs(sheet.offsetWidth - available * next) < 12;
+        if ((!grown || !boxes.length) && (waited += 80) < 2000) { zoomTimer.current = window.setTimeout(arrive, 80); return; }
+        view_.current?.scrollToRect(source.page, source.rects[0] as number[], "instant");
+        const edge = Math.min(...boxes.map((box) => box.getBoundingClientRect().left)) - host.getBoundingClientRect().left + host.scrollLeft;
+        if (Number.isFinite(edge)) host.scrollLeft = Math.max(0, edge - 28);
+      };
+      zoomTimer.current = window.setTimeout(arrive, 80);
+    };
+    zoomTimer.current = window.setTimeout(settle, 120);
+    return () => window.clearTimeout(zoomTimer.current);
+  }, [source.n, source.document_id, source.page, view]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => () => window.clearTimeout(zoomTimer.current), []);
 
   const copySource = async () => {
     try {
@@ -98,7 +140,8 @@ export function SourcePanel({ source, sources, documents, onSelect, onClose }: S
   const position = sources.findIndex((item) => item.n === source.n);
   const step = (by: number) => { const next = sources[position + by]; if (next) onSelect(next); };
   // A searched passage is outlined differently from a cited one, so it is never mistaken for evidence.
-  const highlight = useMemo(() => ({ page: source.page, rects: source.rects, figure: isFigure, shape: source.shape, searched: !source.cited }),
+  const highlight = useMemo(() => ({ page: source.page, rects: source.rects, figure: isFigure, shape: source.shape, searched: !source.cited,
+    lens: !isFigure && source.cited }),
     [source.page, source.rects, isFigure, source.shape, source.cited]);
 
   const resize = (value: number) => {
@@ -130,18 +173,12 @@ export function SourcePanel({ source, sources, documents, onSelect, onClose }: S
   };
 
   const zoomIndex = Math.max(0, ZOOMS.indexOf(zoom));
-  const closer = () => {
-    const rect = source.rects[0];
-    setFit("width");
-    setZoom(1.5);
-    window.clearTimeout(zoomTimer.current);
-    zoomTimer.current = window.setTimeout(() => view.current?.scrollToRect(source.page, rect, "smooth"), 60);
-  };
+  const zoomTo = (value: number) => { setCustom(value); if (view === "passage") setView("width"); };
 
   return (
     <aside ref={panel} className="source-panel" aria-labelledby="source-panel-title"
       style={width ? ({ "--source-width": `${width}px` } as CSSProperties) : undefined}
-      onKeyDown={(event) => { if (event.key === "Escape") onClose(); }}>
+      onKeyDown={(event) => { if (event.key === "Escape") closeWithFlight(); }}>
       <div className="source-panel__resize" role="separator" aria-orientation="vertical" aria-label="Resize the source panel" tabIndex={0}
         aria-valuenow={range.actual} aria-valuemin={MIN_WIDTH} aria-valuemax={range.max} onPointerDown={startResize} onKeyDown={resizeKey} />
       <header className="source-panel__header">
@@ -150,7 +187,7 @@ export function SourcePanel({ source, sources, documents, onSelect, onClose }: S
             if (event.key === "ArrowLeft") step(-1);
             if (event.key === "ArrowRight") step(1);
           }}>
-            <span className="source__n">{source.n}</span>
+            <span className="source__n" ref={badge}>{source.n}</span>
             <span className="source-panel__title">{source.document_title}</span>
           </h2>
           <p className="source-panel__meta">Page {source.page}{source.supporting ? (source.cited ? " · similar to your selection by its pixels" : " · related picture, not examined by a model")
@@ -160,21 +197,21 @@ export function SourcePanel({ source, sources, documents, onSelect, onClose }: S
         <div className="source-panel__tools">
           <button type="button" className="icon-button" disabled={position <= 0} aria-label="Previous source" onClick={() => step(-1)}><Icon name="left" /></button>
           <button type="button" className="icon-button" disabled={position < 0 || position >= sources.length - 1} aria-label="Next source" onClick={() => step(1)}><Icon name="right" /></button>
-          <button type="button" className="icon-button" onClick={onClose} aria-label="Close source"><Icon name="close" /></button>
+          <button type="button" className="icon-button" onClick={closeWithFlight} aria-label="Close source"><Icon name="close" /></button>
         </div>
       </header>
       {exists ? (
         <>
           <div className="source-panel__bar" role="toolbar" aria-label="Page view">
             <div className="toggle" role="group" aria-label="Fit">
-              {(["page", "width"] as const).map((value) => (
-                <button key={value} type="button" className={fit === value && zoom === 1 ? "toggle__item toggle__item--on" : "toggle__item"}
-                  aria-pressed={fit === value && zoom === 1} onClick={() => { setFit(value); setZoom(1); }}>{value === "page" ? "Page" : "Width"}</button>
+              {(source.kind === "figure" ? (["page", "width"] as const) : (["passage", "page", "width"] as const)).map((value) => (
+                <button key={value} type="button" className={view === value && (value === "passage" || custom === 1) ? "toggle__item toggle__item--on" : "toggle__item"}
+                  aria-pressed={view === value && (value === "passage" || custom === 1)}
+                  onClick={() => { setView(value); setCustom(1); }}>{value === "passage" ? "Passage" : value === "page" ? "Page" : "Width"}</button>
               ))}
             </div>
-            <button type="button" className="icon-button icon-button--small" aria-label="Zoom out" disabled={zoomIndex <= 0} onClick={() => setZoom(ZOOMS[zoomIndex - 1] ?? 1)}><Icon name="zoomOut" size={15} /></button>
-            <button type="button" className="icon-button icon-button--small" aria-label="Zoom in" disabled={zoomIndex >= ZOOMS.length - 1} onClick={() => setZoom(ZOOMS[zoomIndex + 1] ?? zoom)}><Icon name="zoomIn" size={15} /></button>
-            <button type="button" className="icon-button icon-button--small" aria-label="Zoom to the highlighted part" data-tip="Zoom to the highlight" onClick={closer}><Icon name="expand" size={15} /></button>
+            <button type="button" className="icon-button icon-button--small" aria-label="Zoom out" disabled={zoomIndex <= 0} onClick={() => zoomTo(ZOOMS[Math.max(0, zoomIndex - 1)] ?? 1)}><Icon name="zoomOut" size={15} /></button>
+            <button type="button" className="icon-button icon-button--small" aria-label="Zoom in" disabled={zoomIndex >= ZOOMS.length - 1} onClick={() => zoomTo(ZOOMS[zoomIndex + 1] ?? zoom)}><Icon name="zoomIn" size={15} /></button>
             <span className="source-panel__spacer" />
             <button type="button" className="icon-button icon-button--small" onClick={() => void save()} disabled={saved.has(key)}
               aria-label={saved.has(key) ? "Saved" : isFigure ? "Save figure" : "Save passage"} data-tip={saved.has(key) ? "Saved" : "Save to Notebook"}>
@@ -186,7 +223,7 @@ export function SourcePanel({ source, sources, documents, onSelect, onClose }: S
             </Link>
           </div>
           <div className="source-panel__pdf">
-            <PdfView ref={view} key={source.document_id} url={api.fileUrl(source.document_id)} zoom={zoom} fit={fit} highlight={highlight}
+            <PdfView ref={view_} key={source.document_id} url={api.fileUrl(source.document_id)} zoom={zoom} fit={fit} highlight={highlight}
               initialPage={source.page} label={`${source.document_title}, page ${source.page}`} />
           </div>
         </>

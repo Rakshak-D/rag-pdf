@@ -330,9 +330,13 @@ if __name__ == "__main__":  # Run standalone for browser end-to-end tests.
     parser.add_argument("--vision", action="store_true", help="also offer a model that takes images")
     parser.add_argument("--thinking", action="store_true", help="also offer a model that can think")
     parser.add_argument("--multimodal", action="store_true", help="also offer a model that embeds text and pictures")
+    parser.add_argument("--answer-file", help="reply to every ordinary chat question with this UTF-8 text (visual review of long answers)")
     args = parser.parse_args()
     fake = FakeOllama()
     fake.token_delay = args.token_delay
+    if args.answer_file:
+        with open(args.answer_file, encoding="utf-8") as handle:
+            fake.answer = handle.read()
     if args.vision:
         # Larger than the text model, so it is not picked for ordinary chat.
         fake.add_vision_model(size=2_000_000_000)

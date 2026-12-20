@@ -27,6 +27,8 @@ export interface Highlight {
   shape?: number[][] | undefined;
   /** Searched but not cited: marked differently from evidence. */
   searched?: boolean;
+  /** Quietly dim the rest of the page so the passage stands out (a cited passage in the source panel). */
+  lens?: boolean;
 }
 
 export interface ReadingSpot { page: number; fraction: number }
@@ -38,6 +40,8 @@ export interface PdfViewHandle {
   scrollToRect: (page: number, rect: number[] | undefined, behavior?: ScrollBehavior) => void;
   /** Go to an outline entry or a page: it stays the current place until the reader scrolls. */
   jumpTo: (anchor: Anchor) => void;
+  /** Width of a page in PDF points (the first page's), or 0 before the document has loaded. */
+  pageWidth: () => number;
 }
 
 /** A saved highlight drawn on its page. */
@@ -187,6 +191,7 @@ interface PageProps {
   viewports: Map<number, Viewport>;
   highlightFigure: boolean;
   highlightSearched: boolean;
+  highlightLens: boolean;
   highlightShape: number[][] | undefined;
   collected: CollectedMark[];
   regions: RegionControls | undefined;
@@ -194,7 +199,21 @@ interface PageProps {
   current: boolean;
 }
 
-function PdfPage({ density, pdf, page, scale, base, render, highlight, pageCount, marks, onMarkClick, viewports, highlightFigure, highlightSearched, highlightShape, collected, regions, current }: PageProps) {
+/** A soft spotlight: everything but the evidence is dimmed a little. One element, so it costs nothing while scrolling. */
+function PageLens({ boxes }: { boxes: Array<{ left: number; top: number; width: number; height: number }> }) {
+  const left = Math.min(...boxes.map((box) => box.left));
+  const top = Math.min(...boxes.map((box) => box.top));
+  const right = Math.max(...boxes.map((box) => box.left + box.width));
+  const bottom = Math.max(...boxes.map((box) => box.top + box.height));
+  const pad = 10;
+  return (
+    <div className="pdf-page__lens" aria-hidden="true">
+      <div className="pdf-page__lens-hole" style={{ left: left - pad, top: top - pad, width: right - left + pad * 2, height: bottom - top + pad * 2 }} />
+    </div>
+  );
+}
+
+function PdfPage({ density, pdf, page, scale, base, render, highlight, pageCount, marks, onMarkClick, viewports, highlightFigure, highlightSearched, highlightLens, highlightShape, collected, regions, current }: PageProps) {
   const sectionRef = useRef<HTMLElement>(null);
   const [found, setFound] = useState<PageRegion[]>([]);
   const [wanted, setWanted] = useState(false);
@@ -463,6 +482,7 @@ function PdfPage({ density, pdf, page, scale, base, render, highlight, pageCount
       {drawn.highlight ? (
         <svg className="pdf-outline pdf-outline--evidence" width={width} height={height} data-evidence="first" aria-hidden="true"><polygon points={drawn.highlight} /></svg>
       ) : null}
+      {highlightLens && !drawn.highlight && boxes.length ? <PageLens boxes={boxes} /> : null}
       {!drawn.highlight && boxes.map((box, index) => (
         <div key={index} className={`pdf-page__highlight${highlightFigure ? " pdf-page__highlight--figure" : ""}${highlightSearched ? " pdf-page__highlight--searched" : ""}`} style={box}
           data-evidence={index === 0 ? "first" : undefined} aria-hidden="true" />
@@ -633,7 +653,8 @@ export const PdfView = forwardRef<PdfViewHandle, PdfViewProps>(function PdfView(
       root.focus({ preventScroll: true });
     },
     jumpTo: (anchor: Anchor) => go({ ...anchor, align: "top" }, "smooth"),
-  }), [go]);
+    pageWidth: () => (state.kind === "ready" ? state.base.width : 0),
+  }), [go, state]);
 
   useEffect(() => {
     const root = scroller.current;
@@ -788,6 +809,7 @@ export const PdfView = forwardRef<PdfViewHandle, PdfViewProps>(function PdfView(
               viewports={viewports}
               highlightFigure={Boolean(highlight?.figure)}
               highlightSearched={Boolean(highlight?.searched)}
+              highlightLens={Boolean(highlight?.lens)}
               highlightShape={highlight?.page === page ? highlight.shape : undefined}
               collected={collectedByPage.get(page) ?? NO_COLLECTED}
               regions={regions}

@@ -7,6 +7,7 @@ import "./styles/tokens.css";
 import "./styles/controls.css";
 import "./styles/shell.css";
 import "./styles/chat.css";
+import "./styles/rich.css";
 import "./styles/reader.css";
 import "./styles/workspaces.css";
 

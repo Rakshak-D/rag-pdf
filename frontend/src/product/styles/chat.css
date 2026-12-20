@@ -437,3 +437,9 @@
 }
 .composer__bar > .menu { flex: 0 1 auto; }
 .composer__bar > .composer__spacer { flex: 1 1 0; min-width: 0; }
+
+/* A citation chip in flight between the answer and the source panel (see chat/flight.ts). */
+.flight {
+  position: fixed; z-index: 90; display: inline-grid; place-items: center; box-sizing: border-box; pointer-events: none; will-change: transform;
+  background: var(--hl); color: #1f2400; font: 700 11px/1 var(--font-ui); box-shadow: 0 6px 16px -4px rgba(24, 24, 27, 0.35);
+}

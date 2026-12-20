@@ -6,6 +6,7 @@ import { messageForCode } from "../format";
 import { Icon } from "../ui/Icon";
 import { Mark } from "../ui/Logo";
 import { AnswerFigures } from "./AnswerFigures";
+import { rememberOrigin } from "./flight";
 import { Markdown, placeAfter } from "./Markdown";
 
 /** The model's own reasoning, apart from the answer and closed unless opened. Shown only when the
@@ -240,7 +241,7 @@ export function AssistantMessage({ answer, onOpenSource, activeSource, onRetry, 
             {visibleSources.map((source) => (
               <li key={source.n}>
                 <button type="button" className={`source-chip${source.cited ? " source-chip--cited" : ""}${activeSource === source.n ? " source-chip--active" : ""}`}
-                  onClick={() => onOpenSource(source)} aria-label={`Open source ${source.n}: ${source.document_title}, page ${source.page}`}>
+                  data-n={source.n} onClick={(event) => { rememberOrigin(event.currentTarget.querySelector(".source-chip__n") ?? event.currentTarget, source.n); onOpenSource(source); }} aria-label={`Open source ${source.n}: ${source.document_title}, page ${source.page}`}>
                   <span className="source-chip__n">{source.n}</span>
                   {oneDocument ? <span className="source-chip__title">{source.kind === "figure" ? "Figure" : ""}</span>
                     : <span className="source-chip__title">{source.kind === "figure" ? "Figure · " : ""}{source.document_title}</span>}
