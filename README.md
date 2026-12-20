@@ -8,8 +8,8 @@ Ask a question across PDFs, open the cited page and check the highlighted passag
 
 | Platform | Choose | Getting started |
 |---|---|---|
-| Windows x64 | `RAG-PDF-Windows-x64-Setup.exe` or `RAG-PDF-Windows-x64.zip` | Install for your account or extract the whole ZIP and open RAG-PDF. Requires WebView2. Tested on Windows 11 in an isolated host. |
-| Android 14+ | `RAG-PDF-arm64.apk` for phones, `RAG-PDF-x86_64.apk` for compatible emulators | Open the appropriate APK. Physical ARM64 qualification is pending. |
+| Windows x64 | `RAG-PDF-Setup.exe` or `RAG-PDF-Portable.zip` | Install for your account or extract the whole ZIP and open RAG-PDF. Requires WebView2. Tested on Windows 11 in an isolated host. |
+| Android 14+ | **`RAG-PDF-arm64.apk`** for ARM64 phones | Open the APK with the system installer. Physical ARM64 qualification is pending. |
 | Browser | [Local setup](#run-from-source) or [hosted interface](https://rag-pdf-rakshak.vercel.app/) | Both need a local engine. [Pairing](docs/operations/hosted.md) is limited to local models. |
 
 Compare the downloaded file’s SHA-256 with the release manifest. Current Windows builds are unsigned and Android evaluation APKs are debug-signed. Read the [compatibility and upgrade notes](docs/operations/v1-final.md) before replacing a build.
@@ -33,6 +33,8 @@ On desktop, use [Ollama](https://ollama.com) or configure Gemini, Groq, xAI, Ope
 The engine keeps separate answer, embedding and vision settings. Windows protects keys with DPAPI. Other desktop operating systems keep keys for the engine session. Standalone Android uses Keystore and has a separate provider set and library. No credentials sync across devices.
 
 Cloud requests may send questions, history, excerpts, figures or the full indexed text and may incur charges. Keep all capabilities local for private documents. A paired hosted page can read the documents you open. See [storage and recovery](docs/operations/local-storage.md) and [provider evidence](docs/operations/v1-review.md).
+
+<a name="quick-start"></a>
 
 ## Run from source
 

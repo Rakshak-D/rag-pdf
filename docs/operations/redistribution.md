@@ -1,6 +1,6 @@
 # RAG-PDF V1 redistribution review
 
-18 December 2026 · Local evaluation only. No licensing change or commercial agreement. This technical review records the release decision and questions for the rights holders and counsel.
+20 December 2026 · Local evaluation only. No licensing change or commercial agreement. This technical review records the release decision and questions for the rights holders and counsel.
 
 ## Distribution decision
 
@@ -15,6 +15,12 @@ The [repository license](../../LICENSE) is MIT for the project's own code. Prese
 * Android uses the system PdfRenderer in an isolated service. Both APKs also carry PdfiumAndroid 2.0.3, PDFium and the Kotlin coroutine runtime for Android 14. The APK includes Apache 2.0 and upstream PDFium and wrapper notices. Complete the transitive native and JVM notice review before redistribution. Signing, SDK and device gates remain separate.
 
 A potential replacement uses [PDFium](https://pdfium.googlesource.com/pdfium/+/refs/heads/main/LICENSE) with [pypdfium2](https://pypdfium2-team.github.io/pypdfium2/python_api.html). Audit the exact binary build, wrapper and third-party notices first. Reproduce page order and offsets, text boxes, ligatures, rotation, crop and media boxes, fragmented text, captions, raster and vector regions, tables, equations, malformed inputs, opening latency, peak working set and render fidelity. Compare retrieval and citation resolution on the same files, including old saved regions. Isolate the candidate behind the existing worker, stage a new extractor identity and retain the old indexes and rollback path. No replacement was qualified against those gates in this review. A renderer alone cannot provide the present extraction behavior.
+
+## Recommended decision
+
+Prefer the zero-cost AGPL route for the covered Windows work if the owner accepts the source obligations above. Freeze the exact application and native dependency revisions, verify redistribution compatibility of every combined component and provide recipients with equivalent access to the complete corresponding source. Preserve existing MIT grants. History includes other authors on earlier research and evaluation changes. Check provenance and permissions for any included material before relying on a right to license it. Git authorship alone does not establish assignment.
+
+If a permissive-only product is essential, budget for the PDFium parity work above or obtain written commercial terms covering the intended distribution. Neither is a prerequisite to reviewing the separate Android package. A source checkout without the bundled runtime and the static PDF.js client do not ship the Windows wheel. Keep their own notices and evaluate any network-accessible modified covered engine separately under section 13.
 
 ## Package evidence
 

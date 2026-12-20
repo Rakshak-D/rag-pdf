@@ -131,4 +131,4 @@ The ZIP contains 1,813 entries totaling 163,495,656 uncompressed bytes. The APK 
 * **Blocked.** Normal Windows executable verification, clean-machine install and physical-device testing as described above. Automatic review rejected the ordinary executable start. No live requests were authorized for the remaining cloud accounts.
 * **Not implemented.** Signed installer, automatic updates, standalone browser storage, mobile offline generation, mobile Notebook/Study/Compare, automatic mobile figure detection, mobile streaming, resumable mobile background work, library interchange and sync. No MCP bridge or public relay was added.
 
-See [current reproduction instructions](v1-final.md#reproduction). The original return journey and historical provider timings are retained under `.local-temp/delivery/evidence/web-return.webm` and `.local-temp/delivery/benchmarks/`.
+See [current reproduction instructions](v1-final.md#reproduction). The original return journey and historical provider timings are retained under `.local-temp/qualification/evidence/web-return.webm` and `.local-temp/qualification/benchmarks/`.
