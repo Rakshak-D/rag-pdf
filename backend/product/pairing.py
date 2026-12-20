@@ -29,13 +29,24 @@ class PairedEngine:
         self.boundary = boundary
         self.app_state = boundary.app_state
         self.code = self.token = b""
-        self.deadline = 0.0
+        self.deadline = self.code_deadline = self.last_print = 0.0
 
     def issue(self) -> None:
         self.token = b""
-        self.code = secrets.token_urlsafe(18).encode()
-        self.deadline = time.monotonic() + 300
-        print(f"Pair only at {ORIGIN} within five minutes. Code: {self.code.decode()}", flush=True)
+        self.show_code()
+        self.deadline = self.code_deadline
+
+    def show_code(self) -> None:
+        # A navigation can cancel pagehide's DELETE. Only local terminal access
+        # proves possession. A request alone must never evict a paired browser.
+        now = time.monotonic()
+        if not self.code or now >= self.code_deadline:
+            self.code = secrets.token_urlsafe(18).encode()
+            self.code_deadline = now + 300
+        elif now - self.last_print < 3:
+            return
+        self.last_print = now
+        print(f"Pair only at {ORIGIN}. Code: {self.code.decode()}", flush=True)
 
     def authorize(self, method: str, path: str, headers: dict[bytes, bytes]) -> Response | None:
         if method == "OPTIONS":
@@ -51,10 +62,17 @@ class PairedEngine:
         if method not in METHODS.split(", ") or headers.get(b"x-rag-pdf") != b"1":
             return Response(status_code=403)
         if time.monotonic() >= self.deadline:
+            if not self.token:
+                self.code = b""
             self.issue()
         auth = headers.get(b"authorization", b"")
+        if path == "/api/pair/code":
+            if method != "POST" or auth != b"Pair request":
+                return Response(status_code=403, headers=CORS)
+            self.show_code()
+            return Response(status_code=204, headers=CORS)
         if path == "/api/pair" and method == "POST":
-            if self.code and secrets.compare_digest(auth, b"Pair " + self.code):
+            if self.code and time.monotonic() < self.code_deadline and secrets.compare_digest(auth, b"Pair " + self.code):
                 self.code = b""
                 self.token = secrets.token_urlsafe(32).encode()
                 self.deadline = time.monotonic() + 7200

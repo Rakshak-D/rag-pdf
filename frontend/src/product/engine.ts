@@ -7,6 +7,15 @@ function headers(value: string) {
   return { Authorization: value, "X-RAG-PDF": "1" };
 }
 
+export async function requestPairingCode() {
+  if (!hosted) return false;
+  const response = await fetch(engine + "/api/pair/code", {
+    method: "POST", credentials: "omit", redirect: "error",
+    headers: headers("Pair request"), signal: AbortSignal.timeout(8000),
+  });
+  return response.status === 204;
+}
+
 export async function pair(code: string) {
   if (!hosted) throw new Error("Open the production site to pair.");
   const response = await fetch(engine + "/api/pair", {
