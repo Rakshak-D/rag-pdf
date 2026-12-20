@@ -664,19 +664,36 @@ public final class Reader extends Folio {
         Button credentials=new Button(this,null,0);
         EditText model=new EditText(this);
         TextView error=new TextView(this);
-        String[] names=search?new String[]{"Gemini","OpenAI"}:new String[]{"Gemini","OpenAI","Groq"};
+        String[] names=search?new String[]{"Gemini","OpenAI"}:new String[]{"Gemini","OpenAI","Groq","xAI"};
         String title=search?"Cloud embeddings":picture?"Images":"Answers";
-        String saved="Replace API key";
-        segments(form,names,current,name->{
-            if (name.equals(selected[0])) return;
-            selected[0]=name;
-            pending[0]="";
-            error.setText("");
-            credentials.setText(name.equals(current) && slot.contains("key")?saved:"Add API key");
-            model.setText(name.equals(current)?slot.getString("model",""):"");
+        String saved="Replace saved key";
+        Button providerChoice=button(form,current);
+        Button remove=new Button(this,null,0);
+        int[] revision={0};
+        boolean[] writing={false};
+        providerChoice.setOnClickListener(v->{
+            if (writing[0]) return;
+            LinearLayout options=form();
+            Dialog picker=panel("Choose provider",options,true);
+            for (String name:names) {
+                boolean known=Answers.saved(slot,name);
+                String detail=known?"Key saved · "+Answers.model(slot,name):"Not configured";
+                tool(options,name,detail,0,()->{
+                    picker.dismiss();
+                    if (name.equals(selected[0])) return;
+                    revision[0]++;
+                    selected[0]=name;
+                    providerChoice.setText(name);
+                    pending[0]="";
+                    error.setText("");
+                    credentials.setText(known?saved:"Add API key");
+                    remove.setVisibility(known?View.VISIBLE:View.GONE);
+                    model.setText(Answers.model(slot,name));
+                });
+            }
         });
         gap(form,18);
-        styleButton(credentials,slot.contains("key")?saved:"Add API key");
+        styleButton(credentials,Answers.saved(slot,current)?saved:"Add API key");
         surface(credentials,sub,radius,line);
         form.addView(credentials,FILL,WRAP);
         gap(form,6);
@@ -686,7 +703,7 @@ public final class Reader extends Folio {
         glyph(discover,R.drawable.folio_refresh,muted,16);
         styleField(form,model,search?"Embedding model ID":picture?"Vision model ID":"Chat model ID");
         model.setSingleLine();
-        model.setText(slot.getString("model",""));
+        model.setText(Answers.model(slot,current));
         model.setSaveEnabled(false);
         gap(form,14);
         text(form,search?"Indexing sends passages from this PDF. Hybrid search sends queries. Charges may apply.":
@@ -705,7 +722,7 @@ public final class Reader extends Folio {
         gap(form,12);
         error.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         pad(error,0,8);
-        Dialog dialog=panel(title,form,slot.contains("key"));
+        Dialog dialog=panel(title,form,true);
         dialog.setOnDismissListener(d->pending[0]="");
         credentials.setOnClickListener(v->{
             LinearLayout entry=form();
@@ -723,6 +740,7 @@ public final class Reader extends Folio {
                 String value=key.getText().toString().trim();
                 if (!value.matches("[!-~]{1,4096}")) { key.setError(getString(R.string.enter_key)); return; }
                 dialog.getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+                revision[0]++;
                 pending[0]=value;
                 credentials.setText(R.string.replace_key);
                 error.setText("");
@@ -733,16 +751,17 @@ public final class Reader extends Folio {
         discover.setOnClickListener(v->{
             String choice=selected[0];
             String entered=pending[0];
-            if (!entered.matches("[!-~]{1,4096}") && !(entered.isEmpty() && choice.equals(current) && slot.contains("key"))) {
+            if (!entered.matches("[!-~]{1,4096}") && !(entered.isEmpty() && Answers.saved(slot,choice))) {
                 error.setText(R.string.enter_key); return;
             }
+            int request=++revision[0];
             discover.setEnabled(false);
             error.setText("");
             worker.execute(()->{
                 List<String> models=new ArrayList<>();
                 String issue="";
                 try {
-                    String secret=entered.isEmpty()?Answers.secret(slot,choice):entered;
+                    String secret=entered.isEmpty()?Answers.stored(slot,choice):entered;
                     org.json.JSONArray rows=Answers.request(choice,secret,"models",null).getJSONArray("data");
                     for (int i=0;i<rows.length();i++) {
                         String id=rows.getJSONObject(i).getString("id").replaceFirst("^models/","");
@@ -756,7 +775,7 @@ public final class Reader extends Folio {
                 String failure=issue;
                 runOnUiThread(()->{
                     discover.setEnabled(true);
-                    if (!model.isAttachedToWindow() || !choice.equals(selected[0])) return;
+                    if (!model.isAttachedToWindow() || request!=revision[0] || !choice.equals(selected[0])) return;
                     if (!failure.isEmpty()) { error.setText(failure); return; }
                     LinearLayout list=form();
                     Dialog picker=panel("Choose a model",list,true);
@@ -765,26 +784,50 @@ public final class Reader extends Folio {
             });
         });
         LinearLayout footer=row(form);
-        if (slot.contains("key")) action(footer,"Remove",()->confirm("Remove provider?","The saved key and model will be removed.","Remove",()->{
-            slot.edit().remove("key").remove("iv").remove("model").remove("provider").apply();
-            dialog.dismiss();
-            if ("settings".equals(mode)) settings();
-        })).setTextColor(danger);
+        styleButton(remove,"Remove key");
+        remove.setTextColor(danger);
+        remove.setVisibility(Answers.saved(slot,current)?View.VISIBLE:View.GONE);
+        footer.addView(remove,WRAP,WRAP);
         flex(footer,new Space(this));
-        primary(footer,"Save",()->{
+        java.util.function.Consumer<Boolean> persist=deleting->{
+            if (writing[0]) return;
             String m=model.getText().toString().trim(), k=pending[0], choice=selected[0];
-            try {
-                if (k.isEmpty() && choice.equals(current) && slot.contains("key")) k=Answers.secret(slot,choice);
-                if (!m.matches("[A-Za-z0-9._:/-]{1,120}") || !k.matches("[!-~]{1,4096}") || m.contains(k)) {
-                    error.setText(R.string.enter_model); return;
+            if (!deleting && (!m.matches("[A-Za-z0-9._:/-]{1,120}") ||
+                    (k.isEmpty() && !Answers.saved(slot,choice)) || (!k.isEmpty() && m.contains(k)))) {
+                error.setText(R.string.enter_model); return;
+            }
+            writing[0]=true;
+            revision[0]++;
+            credentials.setEnabled(false);
+            model.setEnabled(false);
+            discover.setEnabled(false);
+            worker.execute(()->{
+                try {
+                    if (deleting) Answers.remove(slot,choice);
+                    else Answers.save(slot,choice,m,k);
+                } catch (Exception e) {
+                    runOnUiThread(()->{
+                        writing[0]=false;
+                        credentials.setEnabled(true);
+                        model.setEnabled(true);
+                        discover.setEnabled(true);
+                        error.setText(R.string.key_failure);
+                    });
+                    return;
                 }
-                Answers.save(slot,choice,m,k);
-                dialog.dismiss();
-                if ("settings".equals(mode)) settings();
-                else if ("history".equals(mode)) history();
-                else notice("Model saved.");
-            } catch (Exception e) { error.setText(R.string.key_failure); }
-        });
+                runOnUiThread(()->{
+                    if (!dialog.isShowing() || isDestroyed()) return;
+                    dialog.dismiss();
+                    if ("settings".equals(mode)) settings();
+                    else if ("history".equals(mode)) history();
+                    else notice(deleting?"Key removed.":"Model saved.");
+                });
+            });
+        };
+        remove.setOnClickListener(v->confirm("Remove "+selected[0]+" key?",
+            "Only the saved key for "+title.toLowerCase(Locale.ROOT)+" will be removed.",
+            "Remove",()->persist.accept(true)));
+        primary(footer,"Save",()->persist.accept(false));
     }
 
     private void index(String id) {

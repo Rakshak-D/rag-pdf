@@ -21,7 +21,7 @@ export interface Upload {
 interface AppDataValue {
   status: AppStatus | null;
   statusError: string | null;
-  refreshStatus: () => Promise<AppStatus | null>;
+  refreshStatus: (fresh?: boolean) => Promise<AppStatus | null>;
   documents: LibraryDocument[];
   documentsLoaded: boolean;
   refreshDocuments: () => Promise<void>;
@@ -75,17 +75,21 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   }, []);
   const dismiss = useCallback((id: number) => setToasts((current) => current.filter((toast) => toast.id !== id)), []);
 
-  const refreshStatus = useCallback(() => {
-    // Coalesce concurrent callers into one request.
-    if (statusInFlight.current) return statusInFlight.current;
-    const task = api.status().then((value) => {
-      setStatus(value);
-      setStatusError(null);
+  const refreshStatus = useCallback((fresh = false) => {
+    // A write must not join an older in-flight GET or let that GET replace the result.
+    if (!fresh && statusInFlight.current) return statusInFlight.current;
+    const task: Promise<AppStatus | null> = api.status().then((value) => {
+      if (statusInFlight.current === task) {
+        setStatus(value);
+        setStatusError(null);
+      }
       return value;
     }).catch((error: unknown) => {
-      setStatusError(errorText(error));
+      if (statusInFlight.current === task) setStatusError(errorText(error));
       return null;
-    }).finally(() => { statusInFlight.current = null; });
+    }).finally(() => {
+      if (statusInFlight.current === task) statusInFlight.current = null;
+    });
     statusInFlight.current = task;
     return task;
   }, []);

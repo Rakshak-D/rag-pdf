@@ -38,34 +38,80 @@ final class Answers {
         switch (provider) {
             case "Gemini": return "https://generativelanguage.googleapis.com/v1beta/openai/";
             case "OpenAI": return "https://api.openai.com/v1/";
+            case "xAI": return "https://api.x.ai/v1/";
             case "Groq": return "https://api.groq.com/openai/v1/";
             default: throw new IOException();
         }
     }
 
-    static void save(SharedPreferences prefs,String provider,String model,String secret) throws Exception {
+    // The active fields remain readable by existing installs. Inactive profiles
+    // keep their encrypted bytes and IV together in the same atomic preference edit.
+    private static String prefix(String provider) { return "profile."+provider+"."; }
+
+    static String provider(SharedPreferences prefs) { return prefs.getString("provider","OpenAI"); }
+
+    static synchronized boolean saved(SharedPreferences prefs,String name) {
+        return (prefs.contains("key") && name.equals(provider(prefs))) || prefs.contains(prefix(name)+"key");
+    }
+
+    static synchronized String model(SharedPreferences prefs,String name) {
+        return prefs.getString(prefs.contains("key") && name.equals(provider(prefs)) ?
+            "model" : prefix(name)+"model","");
+    }
+
+    private static void archive(SharedPreferences prefs,SharedPreferences.Editor edit) {
+        if (!prefs.contains("key")) return;
+        String id=prefix(provider(prefs));
+        edit.putString(id+"model",prefs.getString("model",""))
+            .putString(id+"key",prefs.getString("key",null))
+            .putString(id+"iv",prefs.getString("iv",null))
+            .putBoolean(id+"legacy",!prefs.contains("provider"));
+    }
+
+    static synchronized void save(SharedPreferences prefs,String provider,String model,String secret) throws Exception {
         base(provider);
+        if (secret.isEmpty()) secret=stored(prefs,provider);
+        if (!model.matches("[A-Za-z0-9._:/-]{1,120}") || !secret.matches("[!-~]{1,4096}") ||
+                model.contains(secret)) throw new IOException();
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.ENCRYPT_MODE, key());
         cipher.updateAAD(provider.getBytes(StandardCharsets.UTF_8));
         byte[] ciphertext = cipher.doFinal(secret.getBytes(StandardCharsets.UTF_8));
-        prefs.edit().putString("key", Base64.encodeToString(ciphertext, Base64.NO_WRAP))
+        SharedPreferences.Editor edit=prefs.edit();
+        if (!provider.equals(provider(prefs))) archive(prefs,edit);
+        String id=prefix(provider);
+        if (!edit.remove(id+"key").remove(id+"iv").remove(id+"legacy").remove(id+"model")
+            .putString("key", Base64.encodeToString(ciphertext, Base64.NO_WRAP))
             .putString("iv", Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP))
-            .putString("provider",provider).putString("model", model).apply();
+            .putString("provider",provider).putString("model",model).commit()) throw new IOException();
     }
 
-    static String provider(SharedPreferences prefs) { return prefs.getString("provider","OpenAI"); }
+    static synchronized void remove(SharedPreferences prefs,String name) throws IOException {
+        base(name);
+        String id=prefix(name);
+        SharedPreferences.Editor edit=prefs.edit().putString(id+"model",model(prefs,name))
+            .remove(id+"key").remove(id+"iv").remove(id+"legacy");
+        if (name.equals(provider(prefs))) edit.remove("key").remove("iv").remove("model").remove("provider");
+        if (!edit.commit()) throw new IOException();
+    }
 
-    static String secret(SharedPreferences prefs,String expected) throws Exception {
-        java.util.Map<String,?> values = prefs.getAll();
-        String provider = (String)values.get("provider");
-        if (!expected.equals(provider == null ? "OpenAI" : provider) || !values.containsKey("key"))
-            throw new IOException("Provider changed");
-        Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
-        cipher.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128,
-            Base64.decode((String)values.get("iv"), Base64.NO_WRAP)));
-        if (provider != null) cipher.updateAAD(provider.getBytes(StandardCharsets.UTF_8));
-        return new String(cipher.doFinal(Base64.decode((String)values.get("key"), Base64.NO_WRAP)),
+    static synchronized String secret(SharedPreferences prefs,String expected) throws Exception {
+        if (!expected.equals(provider(prefs)) || !prefs.contains("key")) throw new IOException("Provider changed");
+        return stored(prefs,expected);
+    }
+
+    static synchronized String stored(SharedPreferences prefs,String expected) throws Exception {
+        base(expected);
+        boolean active=prefs.contains("key") && expected.equals(provider(prefs));
+        String id=active?"":prefix(expected);
+        if (!prefs.contains(id+"key")) throw new IOException();
+        boolean legacy=active?!prefs.contains("provider"):prefs.getBoolean(id+"legacy",false);
+        if (legacy && !"OpenAI".equals(expected)) throw new IOException();
+        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.DECRYPT_MODE,key(),new GCMParameterSpec(128,
+            Base64.decode(prefs.getString(id+"iv",""),Base64.NO_WRAP)));
+        if (!legacy) cipher.updateAAD(expected.getBytes(StandardCharsets.UTF_8));
+        return new String(cipher.doFinal(Base64.decode(prefs.getString(id+"key",""),Base64.NO_WRAP)),
             StandardCharsets.UTF_8);
     }
 
@@ -122,9 +168,13 @@ final class Answers {
                 "If insufficient, say so. Do not add page numbers or citations."))
             .put(new JSONObject().put("role","user").put("content",
                 content));
-        JSONObject payload = new JSONObject().put("model",prefs.getString("model",""))
-            .put("messages", messages).put(provider.equals("Gemini") ? "max_tokens" : "max_completion_tokens",512);
-        String key=secret(prefs,provider);
+        String key,model;
+        synchronized (Answers.class) {
+            key=secret(prefs,provider);
+            model=prefs.getString("model","");
+        }
+        JSONObject payload = new JSONObject().put("model",model)
+            .put("messages", messages).put((provider.equals("Gemini") || provider.equals("xAI")) ? "max_tokens" : "max_completion_tokens",512);
         JSONObject choice=http.call(provider,key,"chat/completions",payload)
             .getJSONArray("choices").getJSONObject(0);
         if (!"stop".equals(choice.optString("finish_reason","stop")) || choice.has("error")) throw new IOException();

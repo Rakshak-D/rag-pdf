@@ -332,6 +332,8 @@ public final class CheckReader extends Instrumentation {
             SharedPreferences prefs = context.getSharedPreferences("test",0);
             boolean restart=prefs.contains("previous");
             if (restart && !"fixture-only".equals(Answers.secret(prefs,"OpenAI"))) throw new AssertionError("restart decrypt");
+            if (prefs.contains("profilesTested") && !"gemini-test".equals(Answers.stored(prefs,"Gemini")))
+                throw new AssertionError("inactive key after restart");
             prefs.edit().clear().commit();
             Answers.save(prefs,"test","fixture-only");
             if (prefs.getAll().toString().contains("fixture-only")) throw new AssertionError("plaintext");
@@ -340,7 +342,17 @@ public final class CheckReader extends Instrumentation {
                 Answers.secret(prefs,"Groq");
                 throw new AssertionError("provider mismatch");
             } catch (IOException expected) { }
-            prefs.edit().putBoolean("previous",true).commit();
+            Answers.save(prefs,"xAI","grok","synthetic-xai");
+            Answers.save(prefs,"Gemini","flash","gemini-test");
+            Answers.save(prefs,"xAI","grok2","");
+            if (!"synthetic-xai".equals(Answers.secret(prefs,"xAI")) ||
+                !"flash".equals(Answers.model(prefs,"Gemini"))) throw new AssertionError("provider switch");
+            Answers.save(prefs,"xAI","grok2","replacement");
+            Answers.remove(prefs,"xAI");
+            if (Answers.saved(prefs,"xAI") || !Answers.saved(prefs,"Gemini") ||
+                prefs.getAll().toString().contains("gemini-test")) throw new AssertionError("profile removal");
+            Answers.save(prefs,"OpenAI","test","");
+            prefs.edit().putBoolean("previous",true).putBoolean("profilesTested",true).commit();
             runOnMainSync(()->reader.matches("quartz",false));
             capture(root,"results");
             savePassage(root);

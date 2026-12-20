@@ -6,6 +6,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import secrets
 import shutil
 import subprocess
 import tempfile
@@ -45,8 +46,9 @@ def check(package, home, compact, first):
                 if compact:
                     settings = {"keyword_only": False, "embedding_model": MINI, "retrieval_mode": "text"}
                 assert client.put("/api/settings", json=settings).is_success
-                fixture = {"provider": "Groq", "model": "fixture", "key": "noncredential"}
-                assert client.put("/api/generation", json=fixture).is_success
+                for provider in ("xAI", "Gemini"):
+                    fixture = {"provider": provider, "model": provider.lower(), "key": secrets.token_hex()}
+                    assert client.put("/api/generation", json=fixture).is_success
                 pdf = pdf_bytes(*["A doctor arrived in an ambulance." if i == 6 else "Boat racing in June."
                                   for i in range(10)])
                 start = time.perf_counter()
@@ -63,8 +65,13 @@ def check(package, home, compact, first):
                     assert doc["embedding_model"] == MINI
             else:
                 status = client.get("/api/status").json()
-                assert status["generation"]["has_key"] and status["generation"]["model"] == "fixture"
-                assert "noncredential" not in str(status)
+                generation = status["generation"]
+                assert generation["has_key"] and generation["model"] == "gemini"
+                assert generation["profiles"]["xAI"]["has_key"]
+                assert client.put("/api/generation", json={"provider": "xAI", "key": ""}).is_success
+                restored = client.get("/api/status").json()["generation"]
+                assert restored["provider"] == "xAI" and restored["model"] == "xai" and restored["has_key"]
+                assert restored["profiles"]["Gemini"]["has_key"]
                 assert client.put("/api/generation", json={"provider": "Ollama"}).is_success
             for query in (["physician", "doctor"] if compact else ["doctor"]):
                 start = time.perf_counter()

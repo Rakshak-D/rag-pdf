@@ -240,33 +240,41 @@ def build_routes(services: Services) -> list[Route]:
     async def generation_put(request: Request) -> Response:
         body = await read_json(request)
         slot = body.get("slot", "generation")
+        if slot not in ("generation", "vision", "embedding"):
+            return error("provider_invalid", 400, "Unknown provider capability.")
+        enabling = body.get("provider") != "Ollama" and body.get("remove_key") is not True
         if slot == "embedding":
             semantic = s.embeddings.semantic
-            if body.get("provider") != "Ollama" and body.get("authorize_indexing") is not True:
+            if enabling and body.get("authorize_indexing") is not True:
                 return error("consent_required", 400, "Confirm cloud indexing first.")
             if not semantic.lock.acquire(blocking=False):
                 return error("busy", 409, "Wait for the current embedding request to finish.")
             try:
-                semantic.cloud.configure(body)
-                semantic.pause(None)
-                settings = s.settings.get()
-                if semantic.name or (settings.embedding_model or "").startswith("cloud:"):
-                    s.settings.update({"embedding_model": semantic.name, "keyword_only": not semantic.name,
-                                       "retrieval_mode": "text"})
-                s.embeddings.forget_digests()
-                s.indexer.invalidate_models()
+                def select(conn, provider, model):
+                    name = None if provider == "Ollama" else f"cloud:{provider}:{model}"
+                    conn.execute("DELETE FROM settings WHERE key='cloud.paused'")
+                    if name or (s.settings.get_in(conn).embedding_model or "").startswith("cloud:"):
+                        s.settings.update_in(conn, {"embedding_model": name, "keyword_only": not name,
+                                                    "retrieval_mode": "text"})
+
+                if await run_in_threadpool(semantic.cloud.configure, body, on_selection=select):
+                    semantic.failure = None
+                    s.embeddings.forget_digests()
+                    s.indexer.invalidate_models()
             finally:
                 semantic.lock.release()
             return JSONResponse(semantic.cloud.public())
         selected = s.chat.vision if slot == "vision" else s.chat.generation
-        if slot == "vision" and body.get("provider") != "Ollama" and body.get("authorize_regions") is not True:
+        if slot == "vision" and enabling and body.get("authorize_regions") is not True:
             return error("consent_required", 400, "Confirm sending selected regions.")
-        selected.configure(body)
+        await run_in_threadpool(selected.configure, body)
         return JSONResponse(selected.public())
 
     async def generation_models(request: Request) -> Response:
         body = await read_json(request)
-        slot = body.get("slot")
+        slot = body.get("slot", "generation")
+        if slot not in ("generation", "vision", "embedding"):
+            return error("provider_invalid", 400, "Unknown provider capability.")
         selected = s.chat.vision if slot == "vision" else s.embeddings.semantic.cloud if slot == "embedding" else s.chat.generation
         return JSONResponse(await selected.discover(body))
 
@@ -275,12 +283,19 @@ def build_routes(services: Services) -> list[Route]:
 
     async def settings_put(request: Request) -> Response:
         body = await read_json(request)
-        before = await run_in_threadpool(s.settings.get)
-        if (str(body.get("embedding_model", "")).startswith("cloud:") or
-                (before.keyword_only and body.get("keyword_only") is False
-                 and (before.embedding_model or "").startswith("cloud:") and "embedding_model" not in body)):
+
+        def commit():
+            with s.db.transaction() as conn:
+                before = s.settings.get_in(conn)
+                if (str(body.get("embedding_model", "")).startswith("cloud:") or
+                        (before.keyword_only and body.get("keyword_only") is False
+                         and (before.embedding_model or "").startswith("cloud:") and "embedding_model" not in body)):
+                    return before, None
+                return before, s.settings.update_in(conn, body)
+
+        before, updated = await run_in_threadpool(commit)
+        if updated is None:
             return error("consent_required", 400, "Select the embedding provider and confirm cloud indexing.")
-        updated = await run_in_threadpool(s.settings.update, body)
         if (updated.chat_model, updated.vision_model, updated.embedding_model) != (
                 before.chat_model, before.vision_model, before.embedding_model):
             await run_in_threadpool(s.ollama.invalidate_metadata)

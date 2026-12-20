@@ -84,7 +84,11 @@ class SettingsStore:
 
     def get(self) -> Settings:
         with self._db.connect() as conn:
-            rows = conn.execute("SELECT key, value FROM settings WHERE key LIKE 'user.%'").fetchall()
+            return self.get_in(conn)
+
+    @staticmethod
+    def get_in(conn) -> Settings:
+        rows = conn.execute("SELECT key, value FROM settings WHERE key LIKE 'user.%'").fetchall()
         values: dict[str, Any] = {}
         for row in rows:
             name = row["key"].removeprefix("user.")
@@ -104,18 +108,21 @@ class SettingsStore:
             return Settings(**clean)
 
     def update(self, changes: dict[str, Any]) -> Settings:
+        with self._db.transaction() as conn:
+            return self.update_in(conn, changes)
+
+    def update_in(self, conn, changes: dict[str, Any]) -> Settings:
         unknown = set(changes) - _FIELDS
         if unknown:
             raise SettingsError(sorted(unknown)[0])
-        current = asdict(self.get())
+        current = asdict(self.get_in(conn))
         current.update(changes)
         updated = Settings(**current).validate()
-        with self._db.transaction() as conn:
-            for name in changes:
-                conn.execute(
-                    "INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    (f"user.{name}", dumps(getattr(updated, name))),
-                )
+        for name in changes:
+            conn.execute(
+                "INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (f"user.{name}", dumps(getattr(updated, name))),
+            )
         return updated
 
 

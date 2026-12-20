@@ -36,6 +36,7 @@ export interface ModelInfo {
 export type ThinkingChoice = "off" | "on" | "low" | "medium" | "high" | "max";
 
 export interface Generation {
+  profiles?: Record<string, { model: string; has_key: boolean; unavailable: boolean }>;
   provider: string;
   model: string;
   has_key: boolean;

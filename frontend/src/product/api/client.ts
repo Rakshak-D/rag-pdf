@@ -119,7 +119,7 @@ export const api = {
   installEncoder: (model: string) => request<void>("/api/generation/compact", { method: "POST", body: JSON.stringify({ model }) }),
   discover: (body: { provider: string; key: string; refresh: boolean; slot: string }) =>
     request<Record<string, string>>("/api/generation/models", { method: "POST", body: JSON.stringify({ ...body, details: true }) }),
-  generation: (body: { provider: string; key: string; model: string; slot: string; authorize_indexing: boolean; authorize_regions: boolean }) =>
+  generation: (body: { provider: string; key: string; model: string; slot: string; remove_key?: boolean; authorize_indexing: boolean; authorize_regions: boolean }) =>
     request("/api/generation", { method: "PUT", body: JSON.stringify(body) }),
   updateSettings: (changes: Partial<Settings>) => request<Settings>("/api/settings", { method: "PUT", body: JSON.stringify(changes) }),
   pullModel: (name: string, signal: AbortSignal) => ndjson<PullEvent>("/api/models/pull", { name }, signal),

@@ -36,6 +36,9 @@ def test_browser_session_boundary():
     assert client.get("/api/status", headers=[*headers.items(), ("Origin", ORIGIN)]).status_code == 403
     for blocked in ["/api/v1/status", "/bootstrap-api/jobs", "/", "/api/%76%31/status"]:
         assert client.get(blocked, headers=headers).status_code == 403
+    for private in ("/api/generation", "/api/generation/models"):
+        assert client.put(private, headers=headers, json={"provider": "xAI"}).status_code == 403
+        assert client.post(private, headers=headers, json={"provider": "xAI"}).status_code == 403
     assert client.delete(path, headers=headers).status_code == 204
     assert client.get("/api/status", headers=headers).status_code == 401
     headers["Authorization"] = "Pair " + engine.code.decode()
@@ -43,6 +46,8 @@ def test_browser_session_boundary():
     assert client.post(path, headers=headers).status_code == 401
     headers["Authorization"] = "Pair " + engine.code.decode()
     headers["Authorization"] = "Bearer " + client.post(path, headers=headers).json()["token"]
+    assert client.get("/api/status", headers=headers).json()["ready"]
+    assert client.put("/api/generation", headers=headers, json={}).status_code == 403
     engine.deadline = 0
     assert client.get("/api/status", headers=headers).status_code == 401
 
