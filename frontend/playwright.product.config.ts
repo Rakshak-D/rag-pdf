@@ -1,4 +1,7 @@
 import { defineConfig } from "@playwright/test";
+import { randomUUID } from "node:crypto";
+import { existsSync, lstatSync, readdirSync, realpathSync, rmdirSync, unlinkSync } from "node:fs";
+import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { selectPlaywrightBrowser } from "./e2e/browser-selection";
 
@@ -7,7 +10,24 @@ import { selectPlaywrightBrowser } from "./e2e/browser-selection";
 // scripts/product_acceptance.py.
 const root = fileURLToPath(new URL("..", import.meta.url));
 const python = process.env.PYTHON ?? (process.platform === "win32" ? `${root}rag-env\\Scripts\\python.exe` : `${root}rag-env/bin/python`);
-const run = `${root}.local-temp/e2e-product-${process.pid}`;
+const run = resolve(root, ".local-temp", "e2e-product-" + randomUUID());
+
+// The engine exits before its parent runner. Keep Playwright's failure report,
+// but do not keep a new synthetic library on every run.
+process.once("exit", () => {
+  function discard(path: string) {
+    const stat = lstatSync(path);
+    if (stat.isSymbolicLink() || realpathSync.native(path) !== path) throw new Error("Linked test path");
+    if (stat.isDirectory()) {
+      for (const child of readdirSync(path)) discard(join(path, child));
+      rmdirSync(path);
+    } else if (stat.isFile()) unlinkSync(path);
+  }
+  if (existsSync(run)) {
+    try { discard(run); }
+    catch { console.warn("Test storage retained because a path was linked or still in use."); }
+  }
+});
 const browser = selectPlaywrightBrowser(process.env.E2E_BROWSER, process.platform, process.env.E2E_BROWSER_EXECUTABLE_PATH);
 
 export default defineConfig({

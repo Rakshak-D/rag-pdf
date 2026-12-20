@@ -70,8 +70,8 @@ public final class PdfWorker extends Service {
         if (out.size()>MAX_BYTES) throw new IOException();
     }
 
-    @android.annotation.TargetApi(35)
     private static void extract(PdfRenderer renderer, DataOutputStream out) throws IOException {
+        if (Build.VERSION.SDK_INT < 35) throw new IOException("Native PDF text requires API 35");
         for (int i=0;i<renderer.getPageCount();i++) {
             try (PdfRenderer.Page p = renderer.openPage(i)) {
                 for (PdfPageTextContent block : p.getTextContents()) {

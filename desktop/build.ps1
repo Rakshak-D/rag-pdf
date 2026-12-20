@@ -1,9 +1,11 @@
-param([switch]$Smoke, [string]$InstallerCompiler, [string]$RuntimeArchive, [string]$RuntimeSha256)
+param([switch]$Smoke, [switch]$KeepBuild, [string]$InstallerCompiler, [string]$RuntimeArchive, [string]$RuntimeSha256)
 if ($Smoke -and $InstallerCompiler) { throw 'Build the installer from the portable payload only' }
 $ErrorActionPreference = 'Stop'
 Set-Location (Split-Path $PSScriptRoot)
 $cache = New-Item -Force -ItemType Directory .local-temp
-$out = Join-Path $cache "windows-$(Get-Date -Format yyyyMMdd-HHmmss)"
+if ($cache.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked build cache' }
+$out = Join-Path $cache "windows-$(Get-Date -Format yyyyMMdd-HHmmss)-$([guid]::NewGuid().ToString('N'))"
+if (Test-Path -LiteralPath $out) { throw 'Build directory exists' }
 New-Item -ItemType Directory "$out/runtime","$out/backend","$out/frontend" | Out-Null
 function Get-VerifiedArchive($name, $url, $hash) {
     $path = Join-Path $cache "$name.zip"
@@ -13,7 +15,7 @@ function Get-VerifiedArchive($name, $url, $hash) {
 Get-VerifiedArchive py https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip 9E35319BFFEDAB8B36AD44D8F377CB4F1733BCEC257A0B6D04D94F01486DDB38
 Get-VerifiedArchive wv https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4402.50/microsoft.web.webview2.1.0.4402.50.nupkg CE932A5FC2E49A050839434EEC3D31F8FF0B7CB8E2FFCC79CB541B256F4B1F2B
 Expand-Archive "$cache/py.zip" "$out/runtime"
-Expand-Archive "$cache/wv.zip" "$cache/wv" -Force
+Expand-Archive "$cache/wv.zip" "$out-wv"
 Set-Content "$out/runtime/python313._pth" -Encoding ascii -Value @('python313.zip','.','Lib/site-packages','..')
 if ($RuntimeArchive) {
     # Reuse only pinned, previously verified runtime packages for an offline host rebuild.
@@ -34,11 +36,11 @@ if ($RuntimeArchive) {
         if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
     }
 }
-Copy-Item "$cache/wv/lib/net462/*.Core.dll","$cache/wv/lib/net462/*.WinForms.dll","$cache/wv/runtimes/win-x64/native/WebView2Loader.dll" $out
-Copy-Item "$cache/wv/LICENSE.txt" "$out/WebView2-LICENSE.txt"
+Copy-Item "$out-wv/lib/net462/*.Core.dll","$out-wv/lib/net462/*.WinForms.dll","$out-wv/runtimes/win-x64/native/WebView2Loader.dll" $out
+Copy-Item "$out-wv/LICENSE.txt" "$out/WebView2-LICENSE.txt"
 Copy-Item LICENSE,desktop/engine.py $out
 New-Item -ItemType Directory "$out/notices" | Out-Null
-Copy-Item "$cache/wv/NOTICE.txt" "$out/notices/WebView2-NOTICE.txt"
+Copy-Item "$out-wv/NOTICE.txt" "$out/notices/WebView2-NOTICE.txt"
 Copy-Item desktop/notices/AGPL-3.0-only.txt "$out/notices"
 foreach ($name in 'react','react-dom','react-router','react-router-dom','pdfjs-dist','scheduler','cookie','set-cookie-parser') {
     Get-ChildItem "frontend/node_modules/$name/LICENSE*" | ForEach-Object {
@@ -66,6 +68,30 @@ if ($Smoke) {
         if ($LASTEXITCODE) { throw 'Installer build failed' }
     }
     Compress-Archive "$out/*" "$out.zip"
-    Get-FileHash "$out.zip" | Format-List
+    $stage = @('--portable', "$out.zip")
+    if ($InstallerCompiler) { $stage += @('--setup', "$out-setup.exe") }
+    python -B scripts/stage_downloads.py @stage
+    if ($LASTEXITCODE) { throw 'Distribution verification failed' }
 }
-Write-Output $out
+if ($KeepBuild) {
+    Write-Output $out
+} else {
+    # Only the unique tree created above is disposable. Refuse links at any depth.
+    function Remove-VerifiedBuildItem([string]$Path) {
+        $item = Get-Item -Force -LiteralPath $Path
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Linked build item' }
+        if (!$item.FullName.StartsWith("$out/", [StringComparison]::OrdinalIgnoreCase) -and
+            !$item.FullName.StartsWith("$out\", [StringComparison]::OrdinalIgnoreCase) -and
+            $item.FullName -notin @($out, "$out.zip", "$out-setup.exe", "$out-wv") -and
+            !$item.FullName.StartsWith("$out-wv\", [StringComparison]::OrdinalIgnoreCase)) {
+            throw 'Outside this build'
+        }
+        if ($item.PSIsContainer) {
+            foreach ($entry in $item.EnumerateFileSystemInfos()) { Remove-VerifiedBuildItem $entry.FullName }
+            $item.Delete($false)
+        } else { $item.Delete() }
+    }
+    foreach ($item in @($out, "$out.zip", "$out-setup.exe", "$out-wv")) {
+        if (Test-Path -LiteralPath $item) { Remove-VerifiedBuildItem $item }
+    }
+}

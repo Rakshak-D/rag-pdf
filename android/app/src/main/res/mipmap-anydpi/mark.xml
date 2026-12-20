@@ -3,4 +3,7 @@
     <foreground>
         <inset android:drawable="@drawable/folio_logo_light" android:inset="18%" />
     </foreground>
+    <monochrome>
+        <inset android:drawable="@drawable/folio_logo_mono" android:inset="18%" />
+    </monochrome>
 </adaptive-icon>

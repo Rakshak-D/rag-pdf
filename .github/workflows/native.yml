@@ -38,9 +38,9 @@ jobs:
           $compiler = (Resolve-Path inno/tools/ISCC.exe).Path
           ./desktop/build.ps1 -InstallerCompiler $compiler
           New-Item -ItemType Directory assets
-          Copy-Item .local-temp/windows-*.zip assets/RAG-PDF-Windows-x64.zip
-          Copy-Item .local-temp/windows-*-setup.exe assets/RAG-PDF-Windows-x64-Setup.exe
-          python scripts/verify_distribution.py assets/RAG-PDF-Windows-x64.zip
+          Copy-Item downloads/Windows/RAG-PDF-Portable.zip assets/
+          Copy-Item downloads/Windows/RAG-PDF-Setup.exe assets/
+          python scripts/verify_distribution.py assets/RAG-PDF-Portable.zip
       - name: Build both ABI splits, instrumented test APK and lint
         shell: pwsh
         run: |
@@ -59,8 +59,7 @@ jobs:
             & .tools/gradle-9.9.4/bin/gradle.bat -p android "-PtargetAbi=$abi" :app:assembleDebug @extra
             if ($LASTEXITCODE) { throw "Gradle $abi" }
             $base = 'RAG-PDF-' + $abi.Replace('-v8a','')
-            Copy-Item android/app/build/outputs/apk/debug/app-debug.apk "$base-debug.apk"
-            python scripts/verify_distribution.py "$base-debug.apk"
+            python scripts/verify_distribution.py "downloads/Android/$base-debug.apk"
             if ($LASTEXITCODE) { throw "APK $abi" }
             if ($draft) { Copy-Item android/app/build/outputs/apk/release/app-release-unsigned.apk "assets/$base-unsigned.apk" }
           }
@@ -99,7 +98,7 @@ jobs:
           "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader &
           timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'
           adb shell input keyevent 82
-          adb install android/app/build/outputs/apk/debug/app-debug.apk
+          adb install downloads/Android/RAG-PDF-x86_64-debug.apk
           adb install android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           for rotate in false true; do
             adb shell am force-stop app.ragpdf.debug
@@ -155,8 +154,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           cd assets
-          files=(RAG-PDF-{arm64,x86_64}.apk RAG-PDF-Windows-x64{.zip,-Setup.exe})
+          files=(RAG-PDF-{arm64,x86_64}.apk RAG-PDF-{Portable.zip,Setup.exe})
           python ../scripts/verify_distribution.py "${files[@]:0:3}"
           sha256sum "${files[@]}" > SHA256SUMS.txt
           sha256sum -c SHA256SUMS.txt
-          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "RAG-PDF V1" --notes-file ../docs/operations/release-notes.md "${files[@]}" SHA256SUMS.txt
+          cp ../docs/operations/release-notes.md "$RUNNER_TEMP/notes.md"
+          for name in "${files[@]}" SHA256SUMS.txt; do
+            grep -Fq "\`$name\`" "$RUNNER_TEMP/notes.md"
+            sed -i "s|\`$name\`|[$name]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME/$name)|g" "$RUNNER_TEMP/notes.md"
+          done
+          gh release create "$GITHUB_REF_NAME" --verify-tag --draft --title "RAG-PDF V1" --notes-file "$RUNNER_TEMP/notes.md" "${files[@]}" SHA256SUMS.txt

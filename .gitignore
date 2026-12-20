@@ -178,3 +178,5 @@ embedding.pending
 *.bak
 *.backup
 *.bin
+
+/downloads/

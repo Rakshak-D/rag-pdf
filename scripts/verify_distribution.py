@@ -30,7 +30,7 @@ def verify_elf(blob):
             "Native library lacks 16 KiB segment alignment")
 
 
-def verify(file):
+def verify(file, name_hint=None):
     with zipfile.ZipFile(file) as archive:
         names = set(archive.namelist())
         require(len(names) == len(archive.infolist()) and archive.testzip() is None, "ZIP integrity error")
@@ -48,7 +48,7 @@ def verify(file):
                     and not path.name.lower().startswith(".env")
                     and not path.name.lower().endswith(("-wal", "-shm")), "Unexpected data in distribution")
         if file.suffix == ".apk":
-            abi = file.stem.split("-")[2]
+            abi = Path(name_hint or file).stem.split("-")[2]
             if abi == "arm64":
                 abi = "arm64-v8a"
             require(abi in {"arm64-v8a", "x86_64"}, "Unknown ABI")

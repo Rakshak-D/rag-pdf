@@ -13,8 +13,8 @@ android {
             else if (abi in ["arm64-v8a", "x86_64"]) abiFilters abi
             else throw new GradleException("Unsupported targetAbi")
         }
-        versionCode = 7
-        versionName = '1.0.6'
+        versionCode = 8
+        versionName = '1.0.7'
     }
     buildTypes { debug { applicationIdSuffix '.debug' } }
 }
@@ -96,11 +96,12 @@ def folio = tasks.register('folioResources') {
         if (!svg.contains('viewBox="0 0 32 32"') || svg.count('<path ')!=6 ||
             (svg =~ /<path (.*?) d="([^"]+)"/).count!=6 || svg.count('stroke="#d9f04a"')!=1)
             throw new GradleException("Check native logo against favicon.svg")
-        ['light','dark'].each { mode ->
+        ['light','dark','mono'].each { mode ->
             def logo = vector(32)
             (svg =~ /<path (.*?) d="([^"]+)"/).each { m ->
                 boolean lime = m[1].contains('#d9f04a')
-                logo += path(m[2],lime?5.4:1.9,"@color/folio_${mode}_"+(lime?'hl':'ink'))
+                def ink = mode=='mono' ? '#000000' : "@color/folio_${mode}_"+(lime?'hl':'ink')
+                logo += path(m[2],lime?5.4:1.9,ink)
             }
             new File(drawable,"folio_logo_${mode}.xml").text = logo + '</vector>'
         }
@@ -109,3 +110,18 @@ def folio = tasks.register('folioResources') {
 android.sourceSets.main.res.srcDir(shared.get().asFile)
 android.sourceSets.main.assets.srcDir(new File(web, 'public/fonts'))
 tasks.named("preBuild").configure { dependsOn(folio) }
+
+// Split evaluation builds share the same verified download shelf as the desktop.
+def splitAbi = project.findProperty('targetAbi')
+if (splitAbi) {
+    def stage = rootProject.file('../scripts/stage_downloads.py')
+    def apk = layout.buildDirectory.file('outputs/apk/debug/app-debug.apk')
+    def python = System.getenv('PYTHON') ?: 'python'
+    tasks.matching { it.name == 'assembleDebug' }.configureEach {
+        doLast {
+            def result = new ProcessBuilder(python, '-B', stage.absolutePath, '--abi', splitAbi,
+                '--apk', apk.get().asFile.absolutePath).inheritIO().start()
+            if (result.waitFor() != 0) throw new GradleException('Download verification failed')
+        }
+    }
+}
