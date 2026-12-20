@@ -1,7 +1,9 @@
 /* Technical answers: typeset mathematics, code with a copy control, wide tables and long lines.
    Everything here lives inside .prose; nothing needs layout from the surrounding panel. */
 
-.prose { hyphens: manual; }
+.prose { hyphens: manual; min-width: 0; max-width: 100%; }
+/* Wide tables, code and math scroll inside the message instead of widening the column. */
+.message--assistant { grid-template-columns: minmax(0, 1fr); }
 .prose ul ul, .prose ol ol, .prose ul ol, .prose ol ul { margin-top: 0.3em; padding-left: 1.15em; }
 .prose ul ul { list-style: circle; }
 .prose li::marker { color: var(--faint); }
