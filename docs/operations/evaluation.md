@@ -18,17 +18,17 @@ A second keyword run on the BGE corpus gave the same ranks and 0.92 / 2.68 ms. B
 
 ## Evidence after generation
 
-[Fixed mock answers](../../scripts/evidence_qualification.py) hold page selection constant. The same 15 answers passed through the previous marker filter and the new sentence check. Ten require abstention. Five have gold citations, including multi-page and incomplete comparisons. Wrong sources, dates, units, qualifiers, contradictions and missing values were deliberately injected.
+[Fixed mock answers](../../scripts/evidence_qualification.py) hold page selection constant. The same 15 answers went through the original marker filter, the sentence check at 9e0b112 and the current check. Ten require abstention. Five have gold citations, including multi-page and incomplete comparisons. Wrong sources, dates, units, qualifiers, contradictions and missing values were deliberately injected.
 
-| Metric | Previous | Sentence check |
-|---|---:|---:|
-| Correct abstentions | 1/10 | 9/10 |
-| Unsupported answers retained | 9/10 | 1/10 |
-| Correct cited IDs / all cited IDs | 7/13 | 7/8 |
-| Expected citation IDs covered | 7/8 | 7/8 |
-| Answerable cases with all expected citations | 4/5 | 4/5 |
+| Metric | Marker filter | 9e0b112 | Current |
+|---|---:|---:|---:|
+| Correct abstentions | 1/10 | 9/10 | 10/10 |
+| Unsupported answers retained | 9/10 | 1/10 | 0/10 |
+| Correct cited IDs / all cited IDs | 7/13 | 7/8 | 8/8 |
+| Expected citation IDs covered | 7/8 | 7/8 | 8/8 |
+| Answerable cases with all expected citations | 4/5 | 4/5 | 5/5 |
 
-An invented designer name remained undetected. The desktop gate does not complete an omitted measurement. Its rules cover selected explicit units in text answers and can reject a valid paraphrase. These are regression tests of postprocessing, not a measure of model accuracy or general entailment. Separately, Android instrumentation supplied both surveys and a mock that returned only 184 W. The app added an explicitly labelled Valley excerpt for 162 W. When it cannot isolate one matching quotation it reports the incomplete comparison.
+The desktop check now rejects the invented designer and completes the missing comparison with a labelled quotation from the supplied passages. It declines to select between competing quotations. It recognizes a limited set of English role verbs and qualifiers. It cannot establish arbitrary factual entailment or ensure every citation on the right page supports a claim. Its rules cover selected explicit units in text answers and can reject a valid paraphrase. These are regression tests of postprocessing, not a measure of model accuracy or general entailment. Separately, Android instrumentation supplied both surveys and a mock that returned only 184 W. The app added an explicitly labelled Valley excerpt for 162 W. When it cannot isolate one matching quotation it reports the incomplete comparison.
 
 ## Reproduce
 

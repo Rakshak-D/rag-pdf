@@ -33,7 +33,9 @@ def measure(check):
     for label, question, response, expected in CASES:
         sources = [dict(n=i, document_title=name, page=page, text=text)
                    for i, (name, page, text) in enumerate(PAGES, 1)]
-        answer, ids = check(normalize_citations(response, len(sources))[0], sources)
+        normalized = normalize_citations(response, len(sources))[0]
+        answer, ids = (check(normalized, sources, question) if check is verify_answer
+                       else check(normalized, sources))
         scores["abstentions"] += not expected and is_abstention(answer)
         scores["unsupported"] += not expected and not is_abstention(answer)
         scores["correct_links"] += len(set(ids) & set(expected))

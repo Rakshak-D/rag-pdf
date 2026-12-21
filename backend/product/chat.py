@@ -256,12 +256,88 @@ def supported_measurements(text: str, sources: list[dict[str, Any]]) -> tuple[st
     return _MARKERS.sub(check, text), cited
 
 
-def verify_answer(text: str, sources: list[dict[str, Any]]) -> tuple[str, list[int]]:
+_ROLE = re.compile(
+    r"\b(?:(?P<active>[A-Z][\w'-]*(?:\s+[A-Z][\w'-]*){0,3})\s+"
+    r"(?P<verb>designed|invented|discovered|founded|authored|developed|created|built|wrote|led)\b(?!\s+by\b)"
+    r"|(?P<passive>designed|invented|discovered|founded|authored|developed|created|built|written|led)\s+by\s+"
+    r"(?P<agent>[A-Z][\w'-]*(?:\s+[A-Z][\w'-]*){0,3}))"
+)
+_SUBJECT = re.compile(r"\b([A-Z][\w'-]+)(?:\s+(?:station|array|survey|plant|site))?\s+"
+                      r"(?:produced|reached|generated|recorded|delivered|measured)\b")
+_TIME = re.compile(r"\b(?:noon|midnight|morning|evening|minimum|maximum|(?:19|20)\d\d)\b", re.I)
+
+
+def _roles(text):
+    for match in _ROLE.finditer(text):
+        who = (match["active"] or match["agent"]).casefold()
+        if who in {"it", "the", "they", "he", "she", "we", "this"}:
+            continue
+        verb = match["verb"] or match["passive"]
+        yield who, "written" if verb == "wrote" else verb
+
+
+def _same_qualifiers(claim, line):
+    if bool(re.search(r"\b(?:not|never)\b", claim, re.I)) != bool(re.search(r"\b(?:not|never)\b", line, re.I)):
+        return False
+    return not set(_TIME.findall(claim.lower())) - set(_TIME.findall(line.lower()))
+
+
+def _complete_comparison(answer, cited, sources, question, documents):
+    # Only quote unambiguous measurements present in the approved prompt.
+    if not cited or not re.search(r"\b(?:compare|contrast|versus|vs|both|each)\b", question, re.I):
+        return answer, cited
+    units = {unit for _, unit in _measurements(answer)}
+    if len(units) != 1:
+        return answer, cited
+    unit = next(iter(units))
+    requested = {u for word in re.findall(r"\b\w+\b|%", question)
+                 for _, u in _measurements("1 " + word)}
+    if requested and requested != units:
+        return answer, cited
+    words = set(re.findall(r"\w+", question.casefold()))
+    terms = words - set("what how much the a and at for of by in compare contrast versus vs both each document "
+                        "documents survey surveys output power produced measurements readings results".split())
+    terms -= {w for w in words if _measurements("1 " + w)}
+    groups = {doc["id"]: [] for doc in documents}
+    for source in sources:
+        if source.get("kind") != "figure":
+            groups.setdefault(source.get("document_id", source.get("document_title")), []).append(source)
+    if len(groups) < 2:
+        return answer, cited
+    incomplete = False
+    for group in groups.values():
+        if any(row["n"] in cited for row in group):
+            continue
+        choices = {}
+        for row in group:
+            for line in re.split(r"(?<=[.!?])\s+|\n+", row["text"]):
+                values = _measurements(line)
+                if len(values) != 1 or next(iter(values))[1] != unit or len(line) > 240:
+                    continue
+                if not terms or not terms.issubset(re.findall(r"\w+", line.casefold())):
+                    continue
+                if not _same_qualifiers(question, line) or re.search(r"[\[\]<>*\x60$\\]|https?://", line):
+                    continue
+                choices.setdefault(line.strip(), row)
+        if len(choices) != 1:
+            incomplete = True
+            continue
+        line, row = next(iter(choices.items()))
+        title = re.sub(r"[^\w .-]", " ", row["document_title"])[:120].strip()
+        answer += f"\n\n{title} — Source excerpt\n\n“{line}” [{row['n']}]"
+        row["text"] = line
+        cited.append(row["n"])
+    if incomplete:
+        answer += "\n\nComparison incomplete. Check the remaining documents separately."
+    return answer, cited
+
+
+def verify_answer(text: str, sources: list[dict[str, Any]], question="", documents=()) -> tuple[str, list[int]]:
     """Ground explicit measurements within a single sentence. Never promote a related hit."""
     checked, cited = supported_measurements(text, sources)
-    if not _measurements(text):
+    if not _measurements(text) and not any(_roles(text)):
         return checked, cited
-    abstain = "The documents do not provide enough evidence to verify the reported measurements."
+    abstain = "The documents do not provide enough evidence to verify the claim."
     if _measurements(text) - _measurements(checked):
         return abstain, []
     title_words = {s["n"]: set(re.findall(r"[^\W\d_]{3,}", s.get("document_title", "").lower()))
@@ -272,9 +348,11 @@ def verify_answer(text: str, sources: list[dict[str, Any]]) -> tuple[str, list[i
         segment = checked[offset:markers.start()].strip()
         offset = markers.end()
         values = _measurements(segment)
-        if not values:
+        roles = set(_roles(segment))
+        if not values and not roles:
             continue
         supported = set()
+        supported_roles = set()
         matched = set()
         ids = {int(n) for n in re.findall(r"\d+", markers.group())}
         for source in sources:
@@ -284,30 +362,43 @@ def verify_answer(text: str, sources: list[dict[str, Any]]) -> tuple[str, list[i
             other = set().union(*title_words.values()) - title_words[number]
             for line in re.split(r"(?<=[.!?])\s+", source["text"]):
                 common = values.intersection(_measurements(line))
-                if not common:
+                shared_roles = roles.intersection(_roles(line))
+                if not (common or shared_roles):
                     continue
-                if bool(re.search(r"\b(?:not|never)\b", segment, re.I)) != bool(re.search(r"\b(?:not|never)\b", line, re.I)):
+                claim = segment
+                if len(values) > 1 and common:
+                    parts = re.split(r"\s+(?:and|but|while|whereas|versus)\s+|[,;]\s+|(?<=[.!?])\s+", segment,
+                                     flags=re.I)
+                    aligned = [part for part in parts if _measurements(part) & common]
+                    if len(aligned) == 1:
+                        claim = aligned[0]
+                if not _same_qualifiers(claim, line):
                     continue
-                if set(re.findall(r"\b(?:19|20)\d\d\b", segment)) - set(re.findall(r"\b(?:19|20)\d\d\b", line)):
-                    continue
-                words = set(re.findall(r"\w+", segment.lower()))
+                words = set(re.findall(r"\w+", claim.lower()))
                 location = set(re.findall(r"\w+", line.lower()))
-                if len(values) == 1 and (words & other) - location:
+                if (len(_measurements(claim)) == 1 or roles) and (words & other) - location:
                     continue
-                if words & {"noon", "midnight", "minimum", "maximum"} - location:
+                if roles:
+                    targets = {token.casefold() for token in re.findall(r"\b[A-Z][a-z]+\b", segment)}
+                    targets -= {"the", "a", "in", "it", "by", "according", "at", "on", "was"}
+                    if targets - location - title_words[number]:
+                        continue
+                subjects = {s.casefold() for s in _SUBJECT.findall(claim)} - {"it", "they", "we", "this"}
+                if len(_measurements(claim)) == 1 and subjects - location - title_words[number]:
                     continue
+                supported_roles.update(shared_roles)
                 supported.update(common)
                 matched.add(number)
                 quotes.setdefault(number, set()).add(line)
-        if values - supported or ids - matched:
+        if values - supported or roles - supported_roles or ids - matched:
             return abstain, []
-    if _measurements(checked[offset:]):
+    if _measurements(checked[offset:]) or any(_roles(checked[offset:])):
         return abstain, []
     for source in sources:
         lines = quotes.get(source["n"], set())
         if len(lines) == 1:
             source["text"] = next(iter(lines))
-    return checked, cited
+    return _complete_comparison(checked, cited, sources, question, documents)
 
 
 _LEADING_MARKERS = re.compile(r"(?m)^([ \t]*(?:[-*•]|\d{1,2}[.)])?[ \t]*)(?:\[\d{1,2}\][ \t]*)+")
@@ -1743,7 +1834,7 @@ class ChatService:
             final, cited = (normalize_citations(content.strip(), len(sources)) if mixed_ids is None
                             else evidence.resolve_mixed_citations(content, mixed_ids, sources))
             if mixed_ids is None and mode == "documents" and not pictures:
-                final, cited = verify_answer(final, sources)
+                final, cited = verify_answer(final, sources, question, documents)
             for source in sources:
                 source["cited"] = source["n"] in cited
             for source in sources:
