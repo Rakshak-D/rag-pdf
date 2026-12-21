@@ -396,7 +396,7 @@ export function SettingsScreen() {
               </div>
               <BackupPanel />
               <Row label="License and source" help="GNU AGPL version 3 only. Provided without warranty.">
-                <a className="link-button" href="https://github.com/Rakshak-D/rag-pdf#license" target="_blank" rel="noreferrer">Get source and notices ↗</a>
+                <a className="link-button" href={__SOURCE_URL__} target="_blank" rel="noreferrer">Get source and notices ↗</a>
               </Row>
               {status?.research_enabled ? <p className="setting__note">Research APIs are on for this session (started with <code>--research</code>).</p> : null}
             </section>

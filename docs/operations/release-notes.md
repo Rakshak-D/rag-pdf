@@ -4,6 +4,8 @@ Read, search and compare PDFs on your own machine. Open an answer’s citations 
 
 - Use keyword search offline, choose a local model or connect a cloud provider. You choose when document content can leave the device.
 - Switch answer providers without discarding the model and key saved for each one. Search and figure settings stay independent.
+- Back up locally with optional password protection. Preview before restoring. Keep the original installation and password until recovery has been verified.
+- On Android, search within a conversation, branch an edit, compare selected PDFs, export notes and manage study decks and bookmarks.
 - Read on Android 14 or later with a separate on-device library. The paired browser uses a running local engine.
 
 ## Downloads

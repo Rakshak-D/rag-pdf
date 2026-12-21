@@ -72,7 +72,7 @@ export function Connection({ children }: { children: ReactNode }) {
         {error && <p role="alert">{error}</p>}
         <small>Connecting lets this site read and change your local data for up to two hours. Allow local network access only on your own computer. For private documents, use the fully local app.</small>
       </form> : <p>Pairing is disabled on this domain.</p>}
-      <a href="https://github.com/Rakshak-D/rag-pdf#license" target="_blank" rel="noreferrer">Source and license ↗</a>
+      <a href={__SOURCE_URL__} target="_blank" rel="noreferrer">Source and license ↗</a>
       <a href="https://github.com/Rakshak-D/rag-pdf#quick-start" target="_blank" rel="noreferrer">Setup and local-only instructions ↗</a>
     </section>
   </main>;

@@ -8,18 +8,24 @@ The state database includes provider and model preferences and, on Windows, acco
 
 ## Portable backups
 
-Both formats are unencrypted. Choose a private local destination, keep the original installation and use only your own trusted files. File checks detect damage, not who created the file. Notes, PDF text and conversations may contain anything you typed. Provider credential stores, auth tokens, signing keys, consent and model weights are excluded. A metadata-only backup still includes extracted text.
+Each platform has its own format. Without a password both formats are unencrypted. Choose a private local destination, keep the original installation and use only your own trusted files. File checks detect damage, not who created the file. Notes, PDF text and conversations may contain anything you typed. Provider credential stores, auth tokens, signing keys, consent and model weights are excluded. A metadata-only backup still includes extracted text.
+
+### Optional password protection
+
+Use a unique long passphrase and keep it separately. There is no reset. Desktop uses Web Crypto and Android uses the platform crypto provider. Each file starts with five ASCII bytes (`RAGB1` desktop, `RAGA1` Android), 16 random salt bytes and a 12-byte random nonce. PBKDF2-HMAC-SHA256 with 600,000 iterations derives a 256-bit key. AES-GCM authenticates the five-byte identifier as additional data and appends a 16-byte tag to the ciphertext. Choose a password when saving, then provide it at preview. An authentication failure produces no restored data. Keep the previous good archive if a save fails.
 
 ### Android to Android
 
 1. Update the debug app in place using the same debug signer. If the system reports a signature conflict, stop. Keep all original data.
-2. Stop active answers. Choose **Settings → Back up library → Include PDFs**, select private storage and wait for confirmation. Without PDFs the backup retains searchable text and metadata. Reimport byte-identical originals to reopen pages. The logical archive is limited to roughly 1 GiB with per-field and row limits.
+2. Stop active answers. Choose **Settings → Back up library → Include PDFs**, select private storage and wait for confirmation. Without PDFs the backup retains searchable text and metadata. Reimport byte-identical originals to reopen pages. The logical archive is limited to roughly 1 GiB with per-field and row limits. Password protection limits the logical backup to 16 MiB. Old unencrypted format 1 remains readable. Format 2 adds bookmarks, decks, membership and review history.
 3. Install the separately signed app alongside the debug app. In an empty profile choose **Settings → Restore library**. Compare the preview counts and confirm. Reopening the file verifies the approved digest. A populated database is refused. Failed imports roll back rows. An interruption may leave verified, content-addressed PDF copies which can be reused when retrying. Reading positions are applied after the database commit.
 4. Check conversations, drafts, PDF page opening, saved answers, passages and study progress. Re-enter keys, configure settings and rebuild optional semantic indexes. Keep the debug install and a separate backup until a physical-device restore has been verified. No automatic merge, credential transfer or uninstall is performed.
 
 ### Desktop to desktop
 
-Stop the engine. From the checkout with the Python environment active, use an empty private directory for the destination. These examples use packaged Windows storage.
+For ordinary local use, open **Settings → Backup and restore**. Finish document imports and generations before saving a consistent snapshot. Select original PDFs if needed. The UI supports archives up to 128 MiB. The engine reads committed SQLite state. Browser drafts are separate. Choose the file, verify the preview counts and select **Restore to new profile**. The installer and portable host share the same user data root. Choose the desired profile, close the app and reopen. Return to **Original** to switch back. The browser-only server reports a separate destination and requires an explicit restart with that profile's paths. Hosted pairing excludes these controls. Restoration starts in keyword mode with cloud processing paused. Neither platform merges data.
+
+For larger unencrypted exports use the CLI. Stop the engine. From the checkout with the Python environment active, use an empty private directory for the destination. These examples use packaged Windows storage.
 
 ```powershell
 $profileRoot = Join-Path $env:LOCALAPPDATA RAG-PDF

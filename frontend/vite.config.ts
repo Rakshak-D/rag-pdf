@@ -5,6 +5,19 @@ import { defineConfig } from "vitest/config";
 // Development only: the RAG-PDF server that `npm run dev` proxies API calls to.
 const apiValue = process.env.RAG_PDF_DEV_API ?? "http://127.0.0.1:5173";
 
+// A production hosted build must be tied to an owner-reviewed source asset.
+function sourceOffer(): string {
+  const tag = process.env.RAG_PDF_SOURCE_TAG;
+  const base = "https://github.com/Rakshak-D/rag-pdf";
+  if (!tag && process.env.VERCEL_ENV !== "production") return base + "#license";
+  if (!tag || !/^v1\.\d+\.\d+$/.test(tag) ||
+      !/^[a-f0-9]{40}$/.test(process.env.RAG_PDF_SOURCE_SHA ?? "") ||
+      process.env.RAG_PDF_SOURCE_SHA !== process.env.VERCEL_GIT_COMMIT_SHA) {
+    throw new Error("Review BUILD.json and configure the matching RAG-PDF source tag and commit before hosting.");
+  }
+  return base + "/releases/download/" + tag + "/RAG-PDF-Source.zip";
+}
+
 function loopbackOrigin(value: string): string {
   const target = new URL(value);
   const host = target.hostname.replace(/^\[|\]$/g, "").toLowerCase();
@@ -38,6 +51,7 @@ export default defineConfig(({ command, mode }) => {
     ...(nonce ? { html: { cspNonce: nonce } } : {}),
     cacheDir: ".vite-cache",
     plugins: [react()],
+    define: { __SOURCE_URL__: JSON.stringify(sourceOffer()) },
     build: { chunkSizeWarningLimit: 1600, license: { fileName: "THIRD-PARTY.txt" } },
     server: {
       host: "127.0.0.1",

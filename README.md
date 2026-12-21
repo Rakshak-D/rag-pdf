@@ -44,15 +44,21 @@ Cloud requests may send questions, history, excerpts, figures or the full indexe
 
 Use Python 3.10–3.13 and Node.js 22.13+ or 24. From the repository root, create a virtual environment and activate it with the command for your shell.
 
-```sh
-python -m venv rag-env
-# PowerShell
+**PowerShell**
+
+```powershell
+py -3.10 -m venv rag-env
 .\rag-env\Scripts\Activate.ps1
-# POSIX shell
-. rag-env/bin/activate
+python -m pip install -r requirements.txt
+npm.cmd --prefix frontend ci
+python scripts/start_local_app.py
 ```
 
+**POSIX shell**
+
 ```sh
+python3 -m venv rag-env
+. rag-env/bin/activate
 python -m pip install -r requirements.txt
 npm --prefix frontend ci
 python scripts/start_local_app.py
@@ -66,7 +72,9 @@ Install Ollama separately for local answers. Start the service and choose an ins
 
 ## Backup and recovery
 
-Use **Settings → Back up library** on Android. Keep your debug install through migration. On desktop, stop the engine and follow the [backup and restore instructions](docs/operations/local-storage.md) for a fresh profile. Backups are unencrypted and may contain document text even without PDF files.
+Choose **Settings → Backup and restore** on the local desktop or **Settings → Back up library** on Android. Include PDFs if you want to reopen pages. Set a password for encryption. Without one the archive exposes text even when originals are omitted. Keys stay on the device. Preview the backup before restoring to a new Windows profile or empty Android library. See [limits and recovery](docs/operations/local-storage.md).
+
+The debug and production Android apps install side by side. Keep the debug installation until you have verified the restored library, conversations and notes on your device.
 
 ### Troubleshooting
 
@@ -76,6 +84,23 @@ Use **Settings → Back up library** on Android. Keep your debug install through
 - **Windows launch failed** — check WebView2, the .NET prerequisite and whether another instance is running. Leave system security checks enabled.
 
 ## Development and architecture
+
+```mermaid
+flowchart LR
+  Browser[Browser or Windows WebView2] --> Local[Python on loopback]
+  Hosted[Paired browser] -->|Explicit authorization| Local
+  Local --> Library[(SQLite and PDF files)]
+  Local --> Worker[PyMuPDF worker]
+  Mobile[Native Android] --> Device[(Device library)]
+  Mobile --> Sandbox[Isolated PDF processing]
+  Local --> Ollama
+  Local -->|Optional| Provider[Cloud provider]
+  Mobile -->|Optional| Provider
+```
+
+The desktop engine indexes passages with page coordinates. Keyword search works without an encoder. Hybrid search merges lexical and semantic matches before selecting evidence for the prompt. Open citations to verify the original wording and context.
+
+In a [six-document evaluation](docs/operations/evaluation.md), the expected document and page appeared among the first five results for 29/36 keyword queries, 32/36 with MiniLM hybrid search and 31/36 with BGE hybrid search. These small-sample results measure retrieval. They cannot predict factual accuracy on a new library.
 
 - `backend/product` handles local HTTP, PDF workers, SQLite, search and model adapters. Indexes include model identity and embedding recipe. A replacement is staged separately.
 - `frontend/src/product` supplies the browser and Windows UI. `desktop` packages the engine with a WebView2 host. `android` uses native controls, shared design resources and an isolated PDF process.
