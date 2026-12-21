@@ -19,6 +19,7 @@ import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 GlobalWorkerOptions.workerSrc = workerUrl;
 
 export interface Highlight {
+  quote?: string | undefined;
   page: number;
   rects: number[][];
   /** The evidence is a picture: outline it instead of washing over it. */
@@ -185,6 +186,7 @@ interface PageProps {
   base: { width: number; height: number };
   render: boolean;
   highlight: number[][] | null;
+  phrase?: string | undefined;
   pageCount: number;
   marks: Mark[];
   onMarkClick: ((id: string) => void) | undefined;
@@ -213,8 +215,45 @@ function PageLens({ boxes }: { boxes: Array<{ left: number; top: number; width: 
   );
 }
 
-function PdfPage({ density, pdf, page, scale, base, render, highlight, pageCount, marks, onMarkClick, viewports, highlightFigure, highlightSearched, highlightLens, highlightShape, collected, regions, current }: PageProps) {
+// Only refine a unique text-layer quote inside the cited PDF coordinates.
+function alignedQuote(layer: HTMLElement, phrase: string, bounds: Array<{left:number; top:number; width:number; height:number}>) {
+  if (phrase.length < 16 || phrase.length > 1000) return null;
+  const tokens = (s: string) => s.normalize("NFKC").replace(/\s+/gu, "");
+  const target = tokens(phrase);
+  const spans: Array<{node:Text; start:number; text:string}> = [];
+  let joined = "";
+  const walk = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+    const text = tokens(node.nodeValue ?? "");
+    if (text) spans.push({ node: node as Text, start: joined.length, text });
+    joined += text;
+  }
+  const start = joined.indexOf(target);
+  if (start < 0 || joined.lastIndexOf(target) !== start || target.length < 12) return null;
+  const end = start + target.length;
+  const origin = layer.getBoundingClientRect();
+  const boxes = [];
+  for (const span of spans) {
+    if (span.start >= end || span.start + span.text.length <= start) continue;
+    const raw = span.node.data;
+    if (raw.normalize("NFKC") !== raw) return null;
+    const offsets = Array.from(raw.matchAll(/\S/g), match => match.index!);
+    const range = document.createRange();
+    range.setStart(span.node, offsets[Math.max(0, start - span.start)]!);
+    range.setEnd(span.node, offsets[Math.min(span.text.length, end - span.start) - 1]! + 1);
+    for (const r of Array.from(range.getClientRects())) {
+      const left = r.left - origin.left, top = r.top - origin.top;
+      const x = left + r.width / 2, y = top + r.height / 2;
+      if (!bounds.some(b => x >= b.left - 2 && x <= b.left+b.width+2 && y >= b.top-2 && y <= b.top+b.height+2)) return null;
+      if (r.width && r.height) boxes.push({left,top,width:r.width,height:r.height});
+    }
+  }
+  return boxes.length ? boxes : null;
+}
+
+function PdfPage({ phrase, density, pdf, page, scale, base, render, highlight, pageCount, marks, onMarkClick, viewports, highlightFigure, highlightSearched, highlightLens, highlightShape, collected, regions, current }: PageProps) {
   const sectionRef = useRef<HTMLElement>(null);
+  const [layerRevision, redraw] = useState(0);
   const [found, setFound] = useState<PageRegion[]>([]);
   const [wanted, setWanted] = useState(false);
   const [hovered, setHovered] = useState(-1);
@@ -286,6 +325,7 @@ function PdfPage({ density, pdf, page, scale, base, render, highlight, pageCount
         await layer.render();
         if (!active) return;
         unbind = bindTextSelection(text);
+        redraw(n => n + 1);
       } catch (error) {
         if (active && !(error instanceof Error && error.name === "RenderingCancelledException")) setFailed(true);
       }
@@ -309,16 +349,18 @@ function PdfPage({ density, pdf, page, scale, base, render, highlight, pageCount
       proxy.current = pdfPage;
       if (!active) return;
       const viewport = pdfPage.getViewport({ scale });
-      setBoxes(highlight.filter((rect) => rect.length >= 4).map((rect) => {
+      const broad = highlight.filter((rect) => rect.length >= 4).map((rect) => {
         const box = toViewportRect(viewport, rect);
         const left = Math.max(0, box.left);
         const top = Math.max(0, box.top);
         return { left, top, width: Math.max(0, Math.min(viewport.width, box.left + box.width) - left),
           height: Math.max(0, Math.min(viewport.height, box.top + box.height) - top) };
-      }));
+      });
+      const precise = phrase && textRef.current ? alignedQuote(textRef.current, phrase, broad) : null;
+      setBoxes(precise ?? broad);
     });
     return () => { active = false; };
-  }, [highlight, pdf, page, scale]);
+  }, [highlight, pdf, page, scale, phrase, layerRevision]);
 
   const [markBoxes, setMarkBoxes] = useState<Array<{ id: string; color: string; active: boolean; figure: boolean; boxes: Array<{ left: number; top: number; width: number; height: number }> }>>([]);
   useEffect(() => {
@@ -803,6 +845,7 @@ export const PdfView = forwardRef<PdfViewHandle, PdfViewProps>(function PdfView(
               base={base}
               pageCount={pageCount}
               render={visible.has(page)}
+              phrase={highlight?.page === page && !highlight.figure ? highlight.quote : undefined}
               highlight={highlight && highlight.page === page ? highlight.rects : null}
               marks={marksByPage.get(page) ?? NO_MARKS}
               onMarkClick={onMarkClick}

@@ -364,7 +364,7 @@ mark { padding: 0 1px; border-radius: 2px; background: var(--hl-wash); color: in
 .conversation--panel .message__quote .quote-figure { max-height: 104px; }
 .composer__quote--figure .composer__quote-text { -webkit-line-clamp: 1; }
 /* The figure chip makes the composer taller; "Latest" stays above it. */
-.conversation:has(.composer__quote--figure) .jump-latest { bottom: 178px; }
+@media (min-width: 641px) { .conversation:has(.composer__quote--figure) .jump-latest { bottom: 178px; } }
 .dialog:has(.region-view) { width: min(940px, calc(100vw - 24px)); }
 .composer__quote--figure .composer__quote-meta { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .composer__quote--figure .composer__quote-body { min-width: 0; }

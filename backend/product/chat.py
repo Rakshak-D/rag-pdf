@@ -256,6 +256,60 @@ def supported_measurements(text: str, sources: list[dict[str, Any]]) -> tuple[st
     return _MARKERS.sub(check, text), cited
 
 
+def verify_answer(text: str, sources: list[dict[str, Any]]) -> tuple[str, list[int]]:
+    """Ground explicit measurements within a single sentence. Never promote a related hit."""
+    checked, cited = supported_measurements(text, sources)
+    if not _measurements(text):
+        return checked, cited
+    abstain = "The documents do not provide enough evidence to verify the reported measurements."
+    if _measurements(text) - _measurements(checked):
+        return abstain, []
+    title_words = {s["n"]: set(re.findall(r"[^\W\d_]{3,}", s.get("document_title", "").lower()))
+                   for s in sources}
+    quotes = {}
+    offset = 0
+    for markers in _MARKERS.finditer(checked):
+        segment = checked[offset:markers.start()].strip()
+        offset = markers.end()
+        values = _measurements(segment)
+        if not values:
+            continue
+        supported = set()
+        matched = set()
+        ids = {int(n) for n in re.findall(r"\d+", markers.group())}
+        for source in sources:
+            number = source["n"]
+            if number not in ids or source.get("kind") == "figure":
+                continue
+            other = set().union(*title_words.values()) - title_words[number]
+            for line in re.split(r"(?<=[.!?])\s+", source["text"]):
+                common = values.intersection(_measurements(line))
+                if not common:
+                    continue
+                if bool(re.search(r"\b(?:not|never)\b", segment, re.I)) != bool(re.search(r"\b(?:not|never)\b", line, re.I)):
+                    continue
+                if set(re.findall(r"\b(?:19|20)\d\d\b", segment)) - set(re.findall(r"\b(?:19|20)\d\d\b", line)):
+                    continue
+                words = set(re.findall(r"\w+", segment.lower()))
+                location = set(re.findall(r"\w+", line.lower()))
+                if len(values) == 1 and (words & other) - location:
+                    continue
+                if words & {"noon", "midnight", "minimum", "maximum"} - location:
+                    continue
+                supported.update(common)
+                matched.add(number)
+                quotes.setdefault(number, set()).add(line)
+        if values - supported or ids - matched:
+            return abstain, []
+    if _measurements(checked[offset:]):
+        return abstain, []
+    for source in sources:
+        lines = quotes.get(source["n"], set())
+        if len(lines) == 1:
+            source["text"] = next(iter(lines))
+    return checked, cited
+
+
 _LEADING_MARKERS = re.compile(r"(?m)^([ \t]*(?:[-*•]|\d{1,2}[.)])?[ \t]*)(?:\[\d{1,2}\][ \t]*)+")
 _ABSTENTION = re.compile(
     r"\b(?:do(?:es)?\s+not|don't|doesn't)\s+(?:cover|contain|mention|include|provide|say|discuss|describe|address)"
@@ -1688,8 +1742,8 @@ class ChatService:
 
             final, cited = (normalize_citations(content.strip(), len(sources)) if mixed_ids is None
                             else evidence.resolve_mixed_citations(content, mixed_ids, sources))
-            if cited and mixed_ids is None and mode == "documents":
-                final, cited = supported_measurements(final, sources)
+            if mixed_ids is None and mode == "documents" and not pictures:
+                final, cited = verify_answer(final, sources)
             for source in sources:
                 source["cited"] = source["n"] in cited
             for source in sources:

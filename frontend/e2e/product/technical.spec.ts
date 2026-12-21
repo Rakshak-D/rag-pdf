@@ -58,6 +58,13 @@ for (const width of widths) {
       expect(page_.body).toBeLessThanOrEqual(page_.view);
       expect(page_.scrollers.every((extra) => extra <= 1), "the conversation column widened").toBe(true);
 
+      if (width <= 640) {
+        await page.locator(".conversation__scroll").evaluate(el => { el.scrollTop = 0; });
+        const jump = page.locator(".jump-latest");
+        await expect(jump).toBeVisible();
+        await expect.poll(() => jump.evaluate(el => el.getBoundingClientRect().top -
+          document.querySelector(".conversation__scroll")!.getBoundingClientRect().bottom)).toBeGreaterThanOrEqual(0);
+      }
       // Every wide block lives in its own frame, inside the viewport.
       const frames = await page.locator(".tech, .code").evaluateAll((els) => els.map((el) => {
         const box = el.getBoundingClientRect();

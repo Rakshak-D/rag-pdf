@@ -322,10 +322,10 @@ export function ReaderScreen() {
   const focusSource = useCallback((source: Source) => {
     if (source.document_id !== documentId) {
       navigate(`/documents/${source.document_id}?page=${source.page}`,
-        { state: { highlight: { page: source.page, rects: source.rects, figure: source.kind === "figure", shape: source.shape } } });
+        { state: { highlight: { page: source.page, rects: source.rects, quote: source.text, figure: source.kind === "figure", shape: source.shape } } });
       return;
     }
-    const highlight = { page: source.page, rects: source.rects, figure: source.kind === "figure", shape: source.shape };
+    const highlight = { page: source.page, rects: source.rects, quote: source.text, figure: source.kind === "figure", shape: source.shape };
     const spot = view.current?.spot();
     if (spot) setReturnSpot(previous => previous ?? spot);
     setEvidence(highlight);

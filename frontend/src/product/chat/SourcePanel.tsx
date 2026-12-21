@@ -140,7 +140,7 @@ export function SourcePanel({ source, sources, documents, onSelect, onClose }: S
   const position = sources.findIndex((item) => item.n === source.n);
   const step = (by: number) => { const next = sources[position + by]; if (next) onSelect(next); };
   // A searched passage is outlined differently from a cited one, so it is never mistaken for evidence.
-  const highlight = useMemo(() => ({ page: source.page, rects: source.rects, figure: isFigure, shape: source.shape, searched: !source.cited,
+  const highlight = useMemo(() => ({ page: source.page, rects: source.rects, quote: source.text, figure: isFigure, shape: source.shape, searched: !source.cited,
     lens: !isFigure && source.cited }),
     [source.page, source.rects, isFigure, source.shape, source.cited]);
 
@@ -218,7 +218,7 @@ export function SourcePanel({ source, sources, documents, onSelect, onClose }: S
               <Icon name={saved.has(key) ? "check" : "bookmark"} size={15} />
             </button>
             <Link className="link-button source-panel__open" to={`/documents/${source.document_id}?page=${source.page}`}
-              state={{ highlight: { page: source.page, rects: source.rects, figure: isFigure, shape: source.shape } }}>
+              state={{ highlight: { page: source.page, rects: source.rects, quote: source.text, figure: isFigure, shape: source.shape } }}>
               Open full document <Icon name="external" size={14} />
             </Link>
           </div>
