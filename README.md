@@ -18,9 +18,9 @@ Reading, keyword search and study work locally. Ask general questions without im
 
 Compare the downloaded file’s SHA-256 with the release manifest. Current Windows builds are unsigned and Android evaluation APKs are debug-signed. Read the [compatibility and upgrade notes](docs/operations/v1-final.md) before replacing a build.
 
-![A cited answer beside the highlighted original passage in RAG-PDF](examples/demo/reader.png)
+![A cited answer beside the highlighted original passage in RAG-PDF](docs/assets/evidence.png)
 
-*An answer from Gemma 4 E2B using the [Orbit Field Notes sample](examples/demo/README.md). Always check generated answers against the source.*
+*Synthetic field notes and a simulated provider response. Check generated answers against the source. Try the [Orbit Field Notes sample](examples/demo/README.md).*
 
 ## Use your library
 
@@ -28,7 +28,7 @@ Compare the downloaded file’s SHA-256 with the release manifest. Current Windo
 2. Select one or more documents. Search, ask a question or inspect a figure. Click a citation to see the source.
 3. Save passages and answers to Notebook, review flashcards in Study or compare facts across documents.
 
-<p><img src="examples/demo/library.png" width="69%" alt="Selecting documents for a new question"> <img src="examples/demo/android.png" width="23%" alt="Android citation sheet with source passage"></p>
+<p><img src="docs/assets/equation.png" width="69%" alt="Technical answer with a matrix and equations"> <img src="docs/assets/android.png" width="23%" alt="Android citation sheet with source passage"></p>
 
 ### Models and privacy
 
@@ -79,7 +79,7 @@ Use **Settings → Back up library** on Android. Keep your debug install through
 
 - `backend/product` handles local HTTP, PDF workers, SQLite, search and model adapters. Indexes include model identity and embedding recipe. A replacement is staged separately.
 - `frontend/src/product` supplies the browser and Windows UI. `desktop` packages the engine with a WebView2 host. `android` uses native controls, shared design resources and an isolated PDF process.
-- [Tests, fixtures and research](docs/operations/product-pr-ci.md) · [Developer API](docs/operations/developer-api.yaml) · [Android builds](docs/operations/android-design.md) · [Build and release](docs/operations/v1-final.md)
+- [Tests, fixtures and research](docs/operations/product-pr-ci.md) · [Developer API](docs/operations/developer-api.yaml) · [Android builds](docs/operations/android-design.md) · [Platform comparison](docs/operations/parity.md) · [Build and release](docs/operations/release.md)
 
 ### Testing and contributing
 
@@ -89,4 +89,4 @@ Install test dependencies with `python -m pip install -r requirements/dev.txt`. 
 
 RAG-PDF as a combined application is licensed under [GNU AGPL version 3 only](LICENSE) (SPDX `AGPL-3.0-only`), without warranty. The [existing MIT notice](LICENSE-MIT.txt) continues to apply to earlier MIT material. Dependencies, models and sample documents retain their own terms.
 
-For a released build, open its matching tag on [GitHub Releases](https://github.com/Rakshak-D/rag-pdf/releases) and download **RAG-PDF-Source.zip** and **RAG-PDF-Notices.zip** beside the binaries. Check the revision in BUILD.json and the published SHA256SUMS.txt. These assets are planned for the stable release. For this evaluation use the local source checkout. [Redistribution status and build inputs](docs/operations/redistribution.md) explain outstanding checks.
+For a released build, open its matching tag on [GitHub Releases](https://github.com/Rakshak-D/rag-pdf/releases) and download **RAG-PDF-Source.zip** and **RAG-PDF-Notices.zip** beside the binaries. Check the revision in BUILD.json and the published SHA256SUMS.txt. These assets are planned for the stable release. For this evaluation the matching archives are in the local downloads/Compliance folder. [Redistribution status and build inputs](docs/operations/redistribution.md) explain outstanding checks.
