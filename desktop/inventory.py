@@ -38,7 +38,7 @@ def inspect(folder: Path):
     if pins:
         raise ValueError(f"Missing wheels: {sorted(pins)}")
     record("RAG-PDF", "1.1.0", [folder / "LICENSE", folder / "LICENSE-MIT.txt"])
-    record("CPython", "3.13.17", [folder / "runtime/LICENSE.txt"])
+    record("CPython", "3.13.17", [folder / "runtime/LICENSE.txt", folder / "notices/CPython-dependencies.txt"])
     record("WebView2 SDK", "1.0.4402.50", [folder / "WebView2-LICENSE.txt",
                                            folder / "notices/WebView2-NOTICE.txt"])
     packages = json.loads((ROOT / "frontend/package-lock.json").read_text(encoding="utf-8"))["packages"]
@@ -61,7 +61,7 @@ def inspect(folder: Path):
         "RAG-PDF 2026-12-18. Excluded CLI __main__.py and launcher (CVE-2026-82035). "
         "Upstream wheel metadata describes the original distribution.")
     (folder / "notices/inventory.json").write_text(
-        json.dumps(components, indent=2, sort_keys=True) + "\n", encoding="utf-8")
+        json.dumps(components, indent=2, sort_keys=True) + "\n", encoding="utf-8", newline="\n")
 
 
 if __name__ == "__main__":

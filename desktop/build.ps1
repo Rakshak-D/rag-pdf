@@ -41,7 +41,7 @@ Copy-Item "$out-wv/LICENSE.txt" "$out/WebView2-LICENSE.txt"
 Copy-Item LICENSE,LICENSE-MIT.txt,desktop/engine.py $out
 New-Item -ItemType Directory "$out/notices" | Out-Null
 Copy-Item "$out-wv/NOTICE.txt" "$out/notices/WebView2-NOTICE.txt"
-Copy-Item desktop/notices/AGPL-3.0-only.txt "$out/notices"
+Copy-Item desktop/notices/AGPL-3.0-only.txt,desktop/notices/CPython-dependencies.txt "$out/notices"
 foreach ($name in 'react','react-dom','react-router','react-router-dom','pdfjs-dist','scheduler','cookie','set-cookie-parser') {
     Get-ChildItem "frontend/node_modules/$name/LICENSE*" | ForEach-Object {
         Copy-Item $_.FullName "$out/notices/$name-$($_.Name)"

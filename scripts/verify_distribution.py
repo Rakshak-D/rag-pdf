@@ -6,6 +6,11 @@ import struct
 import zipfile
 from pathlib import Path, PurePosixPath
 
+if __package__:
+    from .native_provenance import PDFIUM, check_windows
+else:
+    from native_provenance import PDFIUM, check_windows
+
 
 # Three sub-kilobyte example graphs are part of the pinned ONNX Runtime wheel.
 ORT_EXAMPLES = {
@@ -28,6 +33,13 @@ def verify_elf(blob):
     loads = [p for p in segments if p[0] == 1]
     require(loads and all(p[7] >= 16384 and (p[2]-p[3]) % 16384 == 0 for p in loads),
             "Native library lacks 16 KiB segment alignment")
+    for segment in segments:
+        if segment[0] == 0x6474E552:  # GNU_RELRO, rounded up by the loader
+            end = segment[3] + segment[6]
+            rounded = (end + 16383) & ~16383
+            if rounded != end:
+                require(not any(p[1] & 2 and p[3] < rounded and p[3] + p[6] > end for p in loads),
+                        "Writable data shares a 16 KiB RELRO page")
 
 
 def verify(file, name_hint=None):
@@ -61,6 +73,11 @@ def verify(file, name_hint=None):
             libs = [x for x in names if x.endswith(".so")]
             expected = ("onnxruntime", "onnxruntime4j_jni", "pdfium", "pdfiumandroid")
             require(set(libs) == {f"lib/{abi}/lib{name}.so" for name in expected}, "Unexpected native set")
+            require(hashlib.sha256(archive.read(f"lib/{abi}/libpdfium.so")).hexdigest() == PDFIUM[abi],
+                    "PDFium differs from chromium/6322")
+            require(hashlib.sha256(archive.read("assets/notices/PDFium-6322.txt")).hexdigest()
+                    == "1ff8076a5b947df188e82cc1a05761622bee30b62c8f646c312e7dbd428eefa1",
+                    "PDFium combined upstream license mismatch")
             for lib in libs:
                 verify_elf(archive.read(lib))
             for notice in ("RAG-PDF", "ONNX-Runtime", "ThirdPartyNotices", "PdfiumAndroid", "PDFium", "Apache-2.0"):
@@ -76,6 +93,10 @@ def verify(file, name_hint=None):
                     "Missing portable components")
             require(not any(n.endswith(("pymupdf/__main__.py", "pymupdf.exe", "Smoke.exe")) for n in names),
                     "Unexpected executable tool")
+            check_windows(archive)
+            require(archive.read("notices/CPython-dependencies.txt").splitlines() ==
+                    (root / "desktop/notices/CPython-dependencies.txt").read_bytes().splitlines(),
+                    "CPython dependency notice mismatch")
             manifest = json.loads(archive.read("notices/inventory.json"))
             require("pymupdf" in manifest and "WebView2 SDK" in manifest, "Incomplete inventory")
             records = [(path, digest) for item in manifest.values()

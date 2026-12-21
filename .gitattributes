@@ -1,0 +1,3 @@
+
+# Exact upstream release bytes, verified in each APK.
+android/app/src/main/assets/notices/PDFium-6322.txt -text -diff
