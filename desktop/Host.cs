@@ -152,6 +152,17 @@ class Host : Form {
             TraceSmoke("Starting isolated engine");
             var elapsed = Stopwatch.StartNew();
 #endif
+            string profileName = "Original";
+#if !SMOKE
+            var marker = Path.Combine(LocalData, "RAG-PDF", "next-profile");
+            if (File.Exists(marker)) {
+                var requested = File.ReadAllText(marker);
+                if (System.Text.RegularExpressions.Regex.IsMatch(requested, @"\ARestore-[0-9a-f]{12}\z") &&
+                    File.Exists(Path.Combine(LocalData, "RAG-PDF", requested, "State", "rag-pdf.sqlite3")))
+                    profileName = requested;
+            }
+#endif
+            info.EnvironmentVariables["RAG_PROFILE"] = profileName;
             engine = Process.Start(info);
             var line = engine.StandardOutput.ReadLineAsync();
             if (await Task.WhenAny(line, Task.Delay(30000)) != line || String.IsNullOrEmpty(line.Result))
@@ -159,7 +170,7 @@ class Host : Form {
             if (closing) return;
             var token = line.Result;
             var profile = Path.Combine(LocalData,
-                                       "RAG-PDF", "WebView");
+                                       "RAG-PDF", profileName == "Original" ? "" : profileName, "WebView");
 #if SMOKE
             profile = Path.Combine(sandbox, "WebView");
 #endif

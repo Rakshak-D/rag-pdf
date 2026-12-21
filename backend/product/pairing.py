@@ -96,7 +96,7 @@ class PairedEngine:
         path = scope["path"]
         if (len(headers) != len(scope["headers"]) or headers.get(b"host") != HOST
                 or headers.get(b"origin") != ORIGIN.encode()
-                or not path.startswith("/api/") or path.startswith(("/api/v1", "/api/generation", "/api/developer", "/api/runtime"))
+                or not path.startswith("/api/") or path.startswith(("/api/v1", "/api/generation", "/api/developer", "/api/runtime", "/api/backup"))
                 or scope.get("raw_path") != path.encode()
                 or any(part in {".", ".."} for part in path.split("/"))):
             await Response(status_code=403)(scope, receive, send)

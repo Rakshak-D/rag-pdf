@@ -1,3 +1,4 @@
+import { BackupPanel } from "./BackupPanel";
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../api/client";
 import type { Generation, ModelInfo, Settings, ThinkingChoice, VisionStatus } from "../api/types";
@@ -393,6 +394,7 @@ export function SettingsScreen() {
                   </dl>
                 ) : null}
               </div>
+              <BackupPanel />
               <Row label="License and source" help="GNU AGPL version 3 only. Provided without warranty.">
                 <a className="link-button" href="https://github.com/Rakshak-D/rag-pdf#license" target="_blank" rel="noreferrer">Get source and notices ↗</a>
               </Row>

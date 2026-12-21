@@ -58,3 +58,34 @@ def test_snapshot_roundtrip_and_rejection(tmp_path, originals):
     with pytest.raises(ValueError):
         backup.preview(archive)
     assert not (tmp_path / "escape").exists()
+
+
+def test_local_profile_transfer(harness, monkeypatch):
+    from backend.product import transfer
+
+    client = harness.client
+
+    def send(action, data=b"", **headers):
+        return client.post("/api/backup/" + action, content=data, headers={"X-RAG-PDF": "1", **headers})
+
+    assert send("export", Authorization="Bearer invalid").status_code == 403
+    assert send("select", b"../unsafe").status_code == 400
+    original = send("export")
+    assert original.status_code == 200
+    data = original.content
+    preview = send("preview", data)
+    assert preview.status_code == 200
+    assert send("restore", data, **{"X-Backup-Digest": "wrong"}).status_code == 400
+    assert send("preview", data[:-8]).status_code == 400
+    digest = {"X-Backup-Digest": preview.json()["sha256"]}
+    restored = send("restore", data, **digest)
+    assert restored.status_code == 200
+    assert restored.json()["profile"].startswith("Restore-")
+    assert send("restore", data, **digest).json()["profile"] != restored.json()["profile"]
+
+    def full(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(transfer.backup, "create", full)
+    assert send("export").status_code == 400
+    assert send("preview", data).status_code == 200

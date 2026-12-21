@@ -610,3 +610,9 @@ a.doc-head__title:hover { text-decoration: underline; }
 .provider-options { padding: 10px 0; border-top: 1px solid var(--line); }
 .provider-options summary { cursor: pointer; font-weight: 550; padding: 6px 0; }
 .provider-options[open] summary { margin-bottom: 6px; }
+
+.setting__info { grid-column: 1 / -1; min-width: 0; overflow-wrap: anywhere; }
+.backup-fields { display: grid; gap: 12px; min-width: 0; padding: 14px 0 0; border: 0; justify-items: start; font-size: 14px; }
+.backup-fields label, .backup-fields input { max-width: 100%; min-width: 0; }
+.backup-fields input:not([type=checkbox]) { display: block; margin-top: 6px; }
+.backup-fields input[type=password] { background: var(--sheet); color: var(--ink); border: 1px solid var(--line); border-radius: var(--radius); padding: 8px; }

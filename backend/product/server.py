@@ -103,7 +103,7 @@ def _static_handler(dist: Path) -> Any:
     return serve
 
 
-def create_app(config: AppConfig, *, services: Services | None = None, start_indexer: bool = True) -> Starlette:
+def create_app(config: AppConfig, *, services: Services | None = None, start_indexer: bool = True, desktop_root=None) -> Starlette:
     services = services or build_services(config)
 
     @asynccontextmanager
@@ -120,6 +120,9 @@ def create_app(config: AppConfig, *, services: Services | None = None, start_ind
             services.ollama.close()
 
     routes: list[Any] = build_routes(services)
+    if not services.chat.generation.local_only:
+        from .transfer import transfer_routes
+        routes.extend(transfer_routes(config, desktop_root))
     if (os.environ.get("RAG_PDF_DEVELOPER_API") == "1" and not config.research_enabled
             and not services.chat.generation.local_only):
         from .developer import developer_routes

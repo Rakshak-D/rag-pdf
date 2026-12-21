@@ -15,13 +15,21 @@ from backend.product.server import create_app
 
 async def main():
     root = Path(os.environ["LOCALAPPDATA"]) / "RAG-PDF"
+    from backend.product.transfer import profiles
+
+    desktop_root = root
+    profile = os.environ.get("RAG_PROFILE", "Original")
+    if profile not in profiles(root):
+        raise ValueError("Invalid profile")
+    if profile != "Original":
+        root = root / profile
     token = secrets.token_urlsafe(32)
     with socket.socket() as listener:
         listener.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         listener.bind(("127.0.0.1", 5197))
         config = AppConfig.from_environment({}, port=5197, state_dir=root / "State",
                                             library_dir=root / "Library", temp_dir=root / "Temp")
-        app = create_app(config)
+        app = create_app(config, desktop_root=desktop_root)
 
         async def authenticated(scope, receive, send):
             if scope["type"] == "http":
