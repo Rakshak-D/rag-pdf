@@ -7,4 +7,3 @@
 # need a separately qualified environment; do not load untrusted weights.
 -r research-ci.txt
 pillow==12.3.0
-rouge-score==0.1.2

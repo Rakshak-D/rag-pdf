@@ -21,7 +21,7 @@ The deterministic browser suite uses a local Ollama stand-in. It verifies the in
 
 ### PDF test fixtures
 
-Some backend and browser regressions and the real-model acceptance suite use the original NASA PDFs to preserve their page geometry and image content. For source distributions that supply these fixtures separately, obtain them from the original publisher and place them under `data/pdf/` with the filenames below. Verify the files with PowerShell's `Get-FileHash`. NASA's terms and any credits in the documents apply.
+Some backend and browser regressions and the real-model acceptance suite use the original NASA PDFs to preserve their page geometry and image content. For source distributions that supply these fixtures separately, obtain them from the original publisher and place them under `data/pdf/` with the filenames below. Verify the files with PowerShell's `Get-FileHash`. NASA's terms and any credits in the documents apply. CI reads the identical three documents from project commit 91afda267acc5a75c513d23590ec7462df108edd and verifies all three publisher hashes before running the suites.
 
 | Local filename | Publisher source | SHA-256 |
 | --- | --- | --- |

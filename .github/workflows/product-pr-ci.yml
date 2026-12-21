@@ -49,31 +49,21 @@ jobs:
       - name: Audit application runtime dependencies
         run: python -m pip_audit -r requirements.txt -r requirements/compact.txt --no-deps --progress-spinner off
 
-      - name: Obtain pinned NASA test fixtures from their publishers
+      - name: Recover exact NASA fixtures from public project history
         run: |
+          # A shallow checkout omits these historic PDFs. Preserve the original
+          # bytes and geometry without depending on the availability of NTRS.
+          revision=91afda267acc5a75c513d23590ec7462df108edd
+          git fetch --no-tags --depth=1 https://github.com/Rakshak-D/rag-pdf.git "$revision"
           mkdir -p data/pdf
           fixture() {
-            local name="$1" digest="$2" url="$3"
-            if [ ! -f "data/pdf/$name" ]; then
-              local partial
-              partial=$(mktemp "data/pdf/.fixture.XXXXXX")
-              if ! curl --fail --silent --show-error --location \
-                --connect-timeout 15 --max-time 60 --retry 3 --retry-connrefused \
-                --retry-max-time 240 --output "$partial" "$url"; then
-                rm -f -- "$partial"
-                return 1
-              fi
-              if ! printf '%s  %s\n' "$digest" "$partial" | sha256sum --check; then
-                rm -f -- "$partial"
-                return 1
-              fi
-              mv -- "$partial" "data/pdf/$name"
-            fi
+            local name="$1" digest="$2"
+            git show "$revision:data/pdf/$name" > "data/pdf/$name"
             printf '%s  %s\n' "$digest" "data/pdf/$name" | sha256sum --check
           }
-          fixture 'mars-science-laboratory.pdf' '2baee40744fc1c35b3ad015f8672a45710ac6bd9124a4041cfc0d7bfba4e10f6' 'https://mars.nasa.gov/internal_resources/824/'
-          fixture 'highlights_of_hubbles_exploration_of_the_universe.pdf' '48c868ae611dd61a998f78b7b6da3762ccd74d490487a2538458ff176e3fa47b' 'https://www.nasa.gov/wp-content/uploads/2017/01/highlights_of_hubbles_exploration_of_the_universe_0.pdf?emrc=712e38'
-          fixture 'Voyager Grand Tour PDF.pdf' 'b620fa483aafbf01104aaf0e433f1dd67d6de65fd881897cee9079e73de69c91' 'https://ntrs.nasa.gov/api/citations/20170009181/downloads/20170009181.pdf'
+          fixture 'mars-science-laboratory.pdf' '2baee40744fc1c35b3ad015f8672a45710ac6bd9124a4041cfc0d7bfba4e10f6'
+          fixture 'highlights_of_hubbles_exploration_of_the_universe.pdf' '48c868ae611dd61a998f78b7b6da3762ccd74d490487a2538458ff176e3fa47b'
+          fixture 'Voyager Grand Tour PDF.pdf' 'b620fa483aafbf01104aaf0e433f1dd67d6de65fd881897cee9079e73de69c91'
 
       - name: Application backend tests
         run: python -m pytest -q tests/product
