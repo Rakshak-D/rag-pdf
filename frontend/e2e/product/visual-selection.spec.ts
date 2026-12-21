@@ -84,7 +84,16 @@ test("a picture can be selected, asked about, cited, saved and found again", asy
   await bar.getByRole("button", { name: "Explain", exact: true }).click();
   const stream = await submitted;
   expect(stream.ok()).toBe(true);
-  expect(await stream.finished()).toBeNull();
+  // Read through EOF. Playwright's finished() waits for requestfinished
+  // and can stay pending on a failed request. Also reject a valid HTTP 200
+  // that ended with an interrupted or failed application-level stream.
+  const events = (await stream.text()).trim().split("\n").map((line) => JSON.parse(line));
+  const accepted = events.find((event) => event.type === "accepted");
+  expect(accepted?.message_id).toBeTruthy();
+  expect(events.filter((event) => event.type === "error")).toEqual([]);
+  expect(events.filter((event) => event.type === "done")).toMatchObject([
+    { message: { id: accepted.message_id, role: "assistant", status: "complete" } },
+  ]);
   const answer = page.locator(".reader__panel .message--assistant").last();
   await expect(answer).toHaveAttribute("aria-busy", "false", { timeout: 30_000 });
   await expect(answer).toContainText("Looked at a figure");
