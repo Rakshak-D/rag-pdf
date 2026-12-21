@@ -47,6 +47,12 @@ def verify(file, name_hint=None):
                                                 ".keystore", ".p12", ".key", ".gguf", ".safetensors"}
                     and not path.name.lower().startswith(".env")
                     and not path.name.lower().endswith(("-wal", "-shm")), "Unexpected data in distribution")
+        root = Path(__file__).resolve().parents[1]
+        prefix = "assets/notices/" if file.suffix == ".apk" else ""
+        for notice in ("LICENSE", "LICENSE-MIT.txt"):
+            filename = "AGPL-3.0-only.txt" if prefix and notice == "LICENSE" else notice
+            require(archive.read(prefix + filename).splitlines() == (root / notice).read_bytes().splitlines(),
+                    "Project license mismatch")
         if file.suffix == ".apk":
             abi = Path(name_hint or file).stem.split("-")[2]
             if abi == "arm64":

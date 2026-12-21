@@ -10,8 +10,8 @@ from verify_distribution import verify
 
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / "downloads"
-PORTABLE = "Windows/RAG-PDF-Portable.zip"
-SETUP = "Windows/RAG-PDF-Setup.exe"
+PORTABLE = "Windows/RAG-PDF-Windows-x64.zip"
+SETUP = "Windows/RAG-PDF-Windows-x64-Setup.exe"
 ANDROID = {"arm64-v8a": "Android/RAG-PDF-arm64-debug.apk",
            "x86_64": "Android/RAG-PDF-x86_64-debug.apk"}
 MANIFEST = OUTPUT / "SHA256SUMS.txt"

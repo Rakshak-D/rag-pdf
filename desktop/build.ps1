@@ -38,7 +38,7 @@ if ($RuntimeArchive) {
 }
 Copy-Item "$out-wv/lib/net462/*.Core.dll","$out-wv/lib/net462/*.WinForms.dll","$out-wv/runtimes/win-x64/native/WebView2Loader.dll" $out
 Copy-Item "$out-wv/LICENSE.txt" "$out/WebView2-LICENSE.txt"
-Copy-Item LICENSE,desktop/engine.py $out
+Copy-Item LICENSE,LICENSE-MIT.txt,desktop/engine.py $out
 New-Item -ItemType Directory "$out/notices" | Out-Null
 Copy-Item "$out-wv/NOTICE.txt" "$out/notices/WebView2-NOTICE.txt"
 Copy-Item desktop/notices/AGPL-3.0-only.txt "$out/notices"

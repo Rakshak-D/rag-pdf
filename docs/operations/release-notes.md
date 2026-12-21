@@ -8,8 +8,10 @@ Read, search and compare PDFs on your own machine. Open an answer’s citations 
 
 ## Downloads
 
-- **Windows x64** — run `RAG-PDF-Setup.exe` or extract the entire `RAG-PDF-Portable.zip`. WebView2 is required. The Windows packages are unsigned.
+- **Windows x64** — run `RAG-PDF-Windows-x64-Setup.exe` or extract the entire `RAG-PDF-Windows-x64.zip`. WebView2 is required. The Windows packages are unsigned.
 - **Android** — use `RAG-PDF-arm64.apk` for ARM64 phones or `RAG-PDF-x86_64.apk` for compatible emulators. The evaluation app has a separate application ID. Keep it installed if it holds documents or notes.
 - Compare each download with `SHA256SUMS.txt`. Back up your library and state before upgrading.
+
+Download `RAG-PDF-Source.zip` and `RAG-PDF-Notices.zip` alongside these assets. The combined application is AGPL-3.0-only, without warranty. Earlier MIT material and third-party notices retain their own terms. Read BUILD.json for the matching revision.
 
 Check the cited page before relying on an answer. Scans without text may need OCR. Cloud requests can incur fees. See the README for supported models, data handling and licensing.

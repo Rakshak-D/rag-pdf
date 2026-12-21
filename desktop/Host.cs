@@ -11,11 +11,15 @@ using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 
 [assembly: System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
-[assembly: System.Reflection.AssemblyFileVersion("1.0.6.0")]
+[assembly: System.Reflection.AssemblyFileVersion("1.1.0.0")]
 [assembly: System.Reflection.AssemblyVersion("1.0.0.0")]
 [assembly: System.Reflection.AssemblyProduct("RAG-PDF")]
 
 class Host : Form {
+    // Use the same per-process profile as the embedded engine, including in
+    // an isolated evaluation account. Never mix WebView data between profiles.
+    static readonly string LocalData = Environment.GetEnvironmentVariable("LOCALAPPDATA")
+        ?? Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
     const string Origin = "http://127.0.0.1:5197/";
     readonly WebView2 view = new WebView2 { Dock = DockStyle.Fill };
     Process engine;
@@ -87,7 +91,7 @@ class Host : Form {
         });
     }";
     string palette;
-    readonly string paletteFile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+    readonly string paletteFile = Path.Combine(LocalData,
                                                 "RAG-PDF", "frame.txt");
 
     void ApplyPalette(string value) {
@@ -154,7 +158,7 @@ class Host : Form {
                 throw new InvalidOperationException();
             if (closing) return;
             var token = line.Result;
-            var profile = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            var profile = Path.Combine(LocalData,
                                        "RAG-PDF", "WebView");
 #if SMOKE
             profile = Path.Combine(sandbox, "WebView");

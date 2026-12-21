@@ -1,8 +1,9 @@
 [Setup]
 AppId=RAG-PDF
 AppName=RAG-PDF
-AppVersion=1.0.6
-VersionInfoVersion=1.0.6.0
+AppVersion=1.1.0
+LicenseFile=..\LICENSE
+VersionInfoVersion=1.1.0.0
 DefaultDirName={autopf}\RAG-PDF
 DefaultGroupName=RAG-PDF
 PrivilegesRequired=lowest

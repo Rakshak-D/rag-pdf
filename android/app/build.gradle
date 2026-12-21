@@ -13,12 +13,13 @@ android {
             else if (abi in ["arm64-v8a", "x86_64"]) abiFilters abi
             else throw new GradleException("Unsupported targetAbi")
         }
-        versionCode = 10
-        versionName = '1.0.9'
+        versionCode = 11
+        versionName = '1.1.0'
     }
     buildTypes { debug { applicationIdSuffix '.debug' } }
 }
 dependencies {
+    testImplementation 'junit:junit:4.13.2'
     implementation 'com.microsoft.onnxruntime:onnxruntime-android:1.23.2'
     implementation 'io.legere:pdfiumandroid:2.0.3'
     // PdfiumCore initializes a coroutine mutex even for the synchronous API.
@@ -117,7 +118,14 @@ def technical = tasks.register('technicalAsset', Copy) {
     into(technicalAssets)
 }
 android.sourceSets.androidTest.assets.srcDir(technicalAssets.get().asFile)
-tasks.named("preBuild").configure { dependsOn(folio, technical) }
+def legalAssets = layout.buildDirectory.dir('generated/legalAssets')
+def legal = tasks.register('legalAssets', Copy) {
+    from(file('../../LICENSE')) { rename { 'AGPL-3.0-only.txt' } }
+    from(file('../../LICENSE-MIT.txt'))
+    into(legalAssets.map { it.dir('notices') })
+}
+android.sourceSets.main.assets.srcDir(legalAssets.get().asFile)
+tasks.named("preBuild").configure { dependsOn(folio, technical, legal) }
 
 // Split evaluation builds share the same verified download shelf as the desktop.
 def splitAbi = project.findProperty('targetAbi')

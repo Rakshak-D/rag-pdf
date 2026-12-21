@@ -87,7 +87,7 @@ The versionCode 6 repeat on the same API 35 host and library gave reader p95 of 
 
 In `downloads/` compare the APKs against SHA256SUMS.txt. Both evaluation APKs use the debug identity. VersionCode 7 adds independent protected provider profiles including xAI answers. VersionCode 6 device and rendering results above are historical. Production requires a separately authorized signing identity.
 
-Use Android 14 or newer. Choose ARM64 for a compatible phone and x86_64 for the tested emulator. Transfer the matching APK and open it in the system installer or run the following from downloads/Android, replacing SERIAL with the intended test device. The debug signer SHA-256 is 945a34c5fdef798eee9719265f2e16838c3faeefd0ddb69abbd9fb3c1633df36. Package app.ragpdf.debug advances to versionCode 10, versionName 1.0.9. An upgrade requires a matching signer. Stop on a signature conflict. Uninstalling or clearing app data deletes the local library.
+Use Android 14 or newer. Choose ARM64 for a compatible phone and x86_64 for the tested emulator. Transfer the matching APK and open it in the system installer or run the following from downloads/Android, replacing SERIAL with the intended test device. The debug signer SHA-256 is 945a34c5fdef798eee9719265f2e16838c3faeefd0ddb69abbd9fb3c1633df36. The design baseline used versionCode 10. Current evaluation builds use versionCode 11 and versionName 1.1.0. An upgrade requires a matching signer. Stop on a signature conflict. Uninstalling or clearing app data deletes the local library.
 
 ```powershell
 Get-FileHash .\RAG-PDF-arm64-debug.apk -Algorithm SHA256

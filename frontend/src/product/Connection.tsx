@@ -21,6 +21,16 @@ export function Connection({ children }: { children: ReactNode }) {
     return () => { clearInterval(timer); window.removeEventListener("pagehide", leave); window.removeEventListener("pageshow", restore); };
   }, [connected]);
 
+  // A hard reload can cancel pagehide's DELETE. Reprint only in the local
+  // terminal. Requesting a code neither grants access nor evicts another tab.
+  useEffect(() => {
+    if (!hosted || connected || performance.getEntriesByType("navigation")
+      .every(entry => (entry as PerformanceNavigationTiming).type !== "reload")) return;
+    let active = true;
+    void requestPairingCode().then(ok => { if (active) setRequested(ok); }).catch(() => {});
+    return () => { active = false; };
+  }, [connected]);
+
   if (connected || /^(127\.0\.0\.1|localhost|\[::1\])$/.test(location.hostname)) return children;
   return <main className="pairing">
     <section>
@@ -62,6 +72,7 @@ export function Connection({ children }: { children: ReactNode }) {
         {error && <p role="alert">{error}</p>}
         <small>Connecting lets this site read and change your local data for up to two hours. Allow local network access only on your own computer. For private documents, use the fully local app.</small>
       </form> : <p>Pairing is disabled on this domain.</p>}
+      <a href="https://github.com/Rakshak-D/rag-pdf#license" target="_blank" rel="noreferrer">Source and license ↗</a>
       <a href="https://github.com/Rakshak-D/rag-pdf#quick-start" target="_blank" rel="noreferrer">Setup and local-only instructions ↗</a>
     </section>
   </main>;

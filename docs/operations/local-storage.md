@@ -6,6 +6,30 @@ The source launcher defaults to the checkout. Packaged Windows uses `%LOCALAPPDA
 
 The state database includes provider and model preferences and, on Windows, account-protected DPAPI blobs. A matching legacy slot file migrates at startup. Keep any remaining protected files with the backup. Protect backups like the originals. Restore the whole matching state with the same Windows account. Lost or previously overwritten credentials require replacement. Android preferences use Keystore encryption. Provider keys are separate for answers, embeddings and vision. Saving one does not grant access to another capability.
 
+## Portable backups
+
+Both formats are unencrypted. Choose a private local destination, keep the original installation and use only your own trusted files. File checks detect damage, not who created the file. Notes, PDF text and conversations may contain anything you typed. Provider credential stores, auth tokens, signing keys, consent and model weights are excluded. A metadata-only backup still includes extracted text.
+
+### Android to Android
+
+1. Update the debug app in place using the same debug signer. If the system reports a signature conflict, stop. Keep all original data.
+2. Stop active answers. Choose **Settings → Back up library → Include PDFs**, select private storage and wait for confirmation. Without PDFs the backup retains searchable text and metadata. Reimport byte-identical originals to reopen pages. The logical archive is limited to roughly 1 GiB with per-field and row limits.
+3. Install the separately signed app alongside the debug app. In an empty profile choose **Settings → Restore library**. Compare the preview counts and confirm. Reopening the file verifies the approved digest. A populated database is refused. Failed imports roll back rows. An interruption may leave verified, content-addressed PDF copies which can be reused when retrying. Reading positions are applied after the database commit.
+4. Check conversations, drafts, PDF page opening, saved answers, passages and study progress. Re-enter keys, configure settings and rebuild optional semantic indexes. Keep the debug install and a separate backup until a physical-device restore has been verified. No automatic merge, credential transfer or uninstall is performed.
+
+### Desktop to desktop
+
+Stop the engine. From the checkout with the Python environment active, use an empty private directory for the destination. These examples use packaged Windows storage.
+
+```powershell
+$profileRoot = Join-Path $env:LOCALAPPDATA RAG-PDF
+python -m backend.product.backup create private.zip --database "$profileRoot/State/rag-pdf.sqlite3" --library "$profileRoot/Library"
+python -m backend.product.backup preview private.zip
+python -m backend.product.backup restore private.zip --sha256 <digest-from-preview> --destination restored
+```
+
+For a source installation use the paths in Settings. Omit `--library` only if the matching PDF files are available separately. Copy those files into the new Library before opening it. The CLI requires the same schema, validates rows against a fresh database, rebuilds text-search triggers and publishes a new profile only after validation. It refuses existing destinations. Backups have a 4 GiB expanded limit and a 64 MiB record limit. Check free space first. To inspect the restore with the source engine set RAG_PDF_STATE_DIR and RAG_PDF_LIBRARY_DIR to absolute paths to the new State and Library folders. Start with keyword search. Reconfigure providers and verify data before any manual profile switch. Browser drafts and browser reading positions stay with the original browser. Preserve the previous profile separately. Never mix two sets of SQLite sidecar files.
+
 ## Application (RAG-PDF)
 
 | Purpose | Location | Owner and lifecycle |

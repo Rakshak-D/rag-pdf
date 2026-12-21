@@ -375,7 +375,7 @@ export function SettingsScreen() {
 
             <section className="settings-section" id="settings-storage" aria-labelledby="storage-heading">
               <h2 id="storage-heading">Storage</h2>
-              <Row label="On this computer" help="Documents, conversations, notes and indexes never leave it.">
+              <Row label="On this computer" help="Stored locally. Cloud features send selected content to your provider.">
                 <span className="setting__value">{documents.length} {documents.length === 1 ? "document" : "documents"}</span>
               </Row>
               <div className="setting setting--disclosure">
@@ -393,6 +393,9 @@ export function SettingsScreen() {
                   </dl>
                 ) : null}
               </div>
+              <Row label="License and source" help="GNU AGPL version 3 only. Provided without warranty.">
+                <a className="link-button" href="https://github.com/Rakshak-D/rag-pdf#license" target="_blank" rel="noreferrer">Get source and notices ↗</a>
+              </Row>
               {status?.research_enabled ? <p className="setting__note">Research APIs are on for this session (started with <code>--research</code>).</p> : null}
             </section>
           </div>
