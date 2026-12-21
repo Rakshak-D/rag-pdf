@@ -4,8 +4,9 @@ param([Parameter(Mandatory)][string]$Setup, [Parameter(Mandatory)][string]$Porta
 $ErrorActionPreference = 'Stop'
 $info = (Get-Item -LiteralPath $Setup).VersionInfo
 $expected = (Get-FileHash -LiteralPath $Portable).Hash
+$expected = [Convert]::ToBase64String([Convert]::FromHexString($expected))
 if ($info.FileVersion.Trim() -ne '1.1.0.0' -or $info.ProductName.Trim() -ne 'RAG-PDF' -or
-    $info.FileDescription.Trim() -ne "RAG-PDF payload $expected") { throw 'Setup metadata mismatch' }
+    $info.FileDescription.Trim() -cne "RAG-PDF sha256=$expected") { throw 'Setup metadata mismatch' }
 $application = (Get-Item -LiteralPath (Join-Path $Payload 'RAG-PDF.exe')).VersionInfo
 if ($application.FileVersion -ne '1.1.0.0' -or $application.ProductName -ne 'RAG-PDF') { throw 'Host version' }
 Add-Type -AssemblyName System.IO.Compression.FileSystem

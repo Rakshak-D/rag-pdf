@@ -1,5 +1,6 @@
 """Fail closed on mixed candidates, substituted archives and incomplete manifests."""
 import argparse
+import base64
 import json
 import subprocess
 import tempfile
@@ -21,7 +22,7 @@ def windows(portable, setup):
     require(data[:2] == b"MZ" and len(data) > 1_000_000, "Invalid installer")
     offset = int.from_bytes(data[60:64], "little")
     require(data[offset:offset + 4] == b"PE\0\0", "Missing PE header")
-    marker = "RAG-PDF payload " + digest(portable).upper()
+    marker = "RAG-PDF sha256=" + base64.b64encode(bytes.fromhex(digest(portable))).decode()
     require(marker.encode("utf-16le") in data, "Installer belongs to another payload")
     require("1.1.0.0".encode("utf-16le") in data, "Installer version")
     with ZipFile(portable) as z:

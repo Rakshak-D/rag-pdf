@@ -38,6 +38,7 @@ jobs:
       - name: Compile portable host and installer
         shell: pwsh
         run: |
+          ./scripts/tests/cleanup.ps1
           npm.cmd --prefix frontend ci --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE) { throw 'npm ci' }
           Invoke-WebRequest https://api.nuget.org/v3-flatcontainer/tools.innosetup/6.4.3/tools.innosetup.6.4.3.nupkg -OutFile inno.zip
@@ -130,6 +131,9 @@ jobs:
             grep -F "PASS share" result.txt
           done
           grep -F "previous key recovered true" result.txt
+          adb shell pm clear app.ragpdf.debug
+          adb shell am instrument -w -e chat shots-tools app.ragpdf.debug.test/app.ragpdf.CheckReader | tee result.txt
+          grep -F "PASS chat shots-tools" result.txt
 
   sign:
     needs: [product, packages, instrumentation]

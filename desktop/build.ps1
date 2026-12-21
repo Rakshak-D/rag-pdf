@@ -66,6 +66,7 @@ if ($Smoke) {
     Compress-Archive "$out/*" "$out.zip"
     if ($InstallerCompiler) {
         $digest = (Get-FileHash -LiteralPath "$out.zip").Hash
+        $digest = [Convert]::ToBase64String([Convert]::FromHexString($digest))
         & $InstallerCompiler "/DPayload=$out" "/DPortableSHA=$digest" "/O$cache" "/F$(Split-Path $out -Leaf)-setup" desktop/setup.iss
         if ($LASTEXITCODE) { throw 'Installer build failed' }
         & "$PSScriptRoot/verify_setup.ps1" -Setup "$out-setup.exe" -Portable "$out.zip" -Payload $out
