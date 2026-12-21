@@ -4,7 +4,7 @@ import hashlib
 import json
 import tempfile
 from pathlib import Path
-from statistics import median
+from statistics import median, quantiles
 from time import perf_counter
 
 import pymupdf
@@ -115,7 +115,10 @@ def run(root, args, name, files):
             print(json.dumps({"encoder": name, "method": method, "index_s": round(seconds, 3),
                               "pages": sum(d["page_count"] for d in catalog),
                               "passages": sum(d["chunk_count"] for d in catalog),
-                              "median_ms": round(median(delays), 2), "scores": scores, "absent_hits": absent,
+                              "median_ms": round(median(delays), 2),
+                              "p95_ms": round(quantiles(delays, n=20, method="inclusive")[-1], 2),
+                              "mrr_at_5": round(sum(1/d["rank"] for d in details if d["rank"])/len(details), 4),
+                              "scores": scores, "absent_hits": absent,
                               "details": details}), flush=True)
 
 

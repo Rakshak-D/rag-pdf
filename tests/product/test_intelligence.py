@@ -674,3 +674,31 @@ def test_a_failed_upgrade_to_5_leaves_schema_4_untouched(tmp_path, monkeypatch):
         assert check.execute("SELECT value FROM settings WHERE key = 'schema_version'").fetchone()[0] == "4"
         assert "shape" not in [column[1] for column in check.execute("PRAGMA table_info(notes)")]
         assert check.execute("SELECT name FROM sqlite_master WHERE name = 'memories'").fetchone() is None
+
+
+def test_detachment_excludes_previous_question_and_answer_from_transport(harness):
+    doc = harness.wait_document(harness.upload(pdf_bytes("Orchid turbine output reached 184 watts at noon."))["id"])
+    chat = conversation(harness, document_ids=[doc["id"]])
+    harness.fake.answer = "Orchid reached 184 watts [1]."
+    ask(harness, chat, "What was the Orchid turbine output?")
+    assert "Orchid" in json.dumps(harness.fake.answer_requests[-1])
+    result = harness.client.put(f"/api/conversations/{chat}/documents", json={"document_ids": []}, headers=HEADERS)
+    assert result.status_code == 200
+    harness.fake.answer = "A short greeting."
+    ask(harness, chat, "Write a short greeting.")
+    request = json.dumps(harness.fake.answer_requests[-1])
+    assert "short greeting" in request and "Orchid" not in request and "184" not in request
+
+
+def test_numeric_citations_require_the_claimed_measurement():
+    from backend.product.chat import supported_measurements
+
+    sources = [{"n": 1, "text": "Ridge produced 184 watts at noon."},
+               {"n": 2, "text": "Valley reached 162 watts at noon."}]
+    def check(text):
+        return supported_measurements(text, sources)
+
+    assert check("Output was 184 W [1][2].") == ("Output was 184 W [1].", [1])
+    assert check("Ridge 184 watts [1], Valley 162 watts [2].")[1] == [1, 2]
+    assert check("Output was 184 kW [1].")[1] == []
+    assert check("Output was 84 watts [1].")[1] == []

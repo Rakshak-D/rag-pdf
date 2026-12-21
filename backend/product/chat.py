@@ -221,6 +221,41 @@ def normalize_citations(text: str, count: int) -> tuple[str, list[int]]:
     return stripped, [n for n in cited if n in remaining]
 
 
+_MEASURE = re.compile(
+    r"(?<![\w.,+-])([+-]?\d+(?:[.,]\d+)*)\s*(kilowatts?|watts?|kWh|kW|W|MW|kg|mg|km|cm|mm|Hz|MHz|GHz|mL|MPa|%)(?!\w)"
+)
+_MARKERS = re.compile(r"(?:\[\d{1,2}\])+")
+
+
+def _measurements(text: str) -> set[tuple[str, str]]:
+    aliases = {"watt": "W", "watts": "W", "kilowatt": "kW", "kilowatts": "kW"}
+    return {(value, aliases.get(unit, unit)) for value, unit in _MEASURE.findall(text.replace("−", "-"))}
+
+
+def supported_measurements(text: str, sources: list[dict[str, Any]]) -> tuple[str, list[int]]:
+    """Reject explicit numeric mismatches, leaving retrieved rows available as searched."""
+    passages = {s["n"]: _measurements(s["text"]) for s in sources if s.get("kind") != "figure"}
+    cited: list[int] = []
+    start = 0
+
+    def check(match: re.Match[str]) -> str:
+        nonlocal start
+        clause = re.split(r"(?<=[.!?])\s+|[\n;]", text[start:match.start()].rstrip())[-1]
+        values = _measurements(clause)
+        start = match.end()
+        retained = []
+        for marker in re.findall(r"\[(\d{1,2})\]", match.group()):
+            n = int(marker)
+            if values and n in passages and not values.intersection(passages[n]):
+                continue
+            retained.append(f"[{n}]")
+            if n not in cited:
+                cited.append(n)
+        return "".join(retained)
+
+    return _MARKERS.sub(check, text), cited
+
+
 _LEADING_MARKERS = re.compile(r"(?m)^([ \t]*(?:[-*•]|\d{1,2}[.)])?[ \t]*)(?:\[\d{1,2}\][ \t]*)+")
 _ABSTENTION = re.compile(
     r"\b(?:do(?:es)?\s+not|don't|doesn't)\s+(?:cover|contain|mention|include|provide|say|discuss|describe|address)"
@@ -839,10 +874,19 @@ class ChatService:
     def _history(self, conversation_id: str, before_seq: int) -> list[dict[str, str]]:
         with self._db.connect() as conn:
             rows = conn.execute(
-                "SELECT role, content FROM messages WHERE conversation_id = ? AND seq < ? AND status IN ('complete', 'stopped') "
+                "SELECT role, content, scope FROM messages WHERE conversation_id = ? AND seq < ? AND status IN ('complete', 'stopped') "
                 "AND content != '' ORDER BY seq DESC LIMIT ?", (conversation_id, before_seq, MAX_HISTORY_MESSAGES)
             ).fetchall()
-        history = [{"role": row["role"], "content": row["content"][:2000]} for row in reversed(rows)]
+        # Both sides of a previous exchange can quote a removed PDF. Stop at
+        # the boundary so earlier turns never get joined across a missing pair.
+        allowed = {doc["id"] for doc in self.documents(conversation_id)}
+        history = []
+        for row in rows:
+            scope = loads(row["scope"], None)
+            if not isinstance(scope, list) or not allowed.issuperset(scope):
+                break
+            history.append({"role": row["role"], "content": row["content"][:2000]})
+        history.reverse()
         while history and history[0]["role"] != "user":
             history.pop(0)
         return history
@@ -1644,6 +1688,8 @@ class ChatService:
 
             final, cited = (normalize_citations(content.strip(), len(sources)) if mixed_ids is None
                             else evidence.resolve_mixed_citations(content, mixed_ids, sources))
+            if cited and mixed_ids is None and mode == "documents":
+                final, cited = supported_measurements(final, sources)
             for source in sources:
                 source["cited"] = source["n"] in cited
             for source in sources:
