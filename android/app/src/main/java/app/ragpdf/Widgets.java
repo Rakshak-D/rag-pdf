@@ -48,8 +48,8 @@ final class SheetColumn extends LinearLayout {
                 moving=true;
                 post(()->{
                     ((ViewGroup)footer.getParent()).removeView(footer);
-                    if (wantInside) content.addView(footer,new LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT));
-                    else addView(footer,new LayoutParams(LayoutParams.MATCH_PARENT,LayoutParams.WRAP_CONTENT));
+                    if (wantInside) content.addView(footer);
+                    else addView(footer);
                     inside=wantInside;
                     moving=false;
                     requestLayout();

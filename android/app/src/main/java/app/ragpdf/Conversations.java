@@ -47,6 +47,10 @@ final class Conversations {
             db.execSQL("CREATE TABLE IF NOT EXISTS facts(fact TEXT,book TEXT,value TEXT,page INTEGER,boxes TEXT,PRIMARY KEY(fact,book))");
             db.execSQL("CREATE TABLE IF NOT EXISTS pins(chat INTEGER PRIMARY KEY)");
             db.execSQL("CREATE TABLE IF NOT EXISTS schedule(entry INTEGER PRIMARY KEY,days INTEGER,due INTEGER)");
+            db.execSQL("CREATE TABLE IF NOT EXISTS bookmarks(book TEXT NOT NULL,page INTEGER NOT NULL,PRIMARY KEY(book,page))");
+            db.execSQL("CREATE TABLE IF NOT EXISTS decks(id INTEGER PRIMARY KEY,name TEXT UNIQUE NOT NULL,cursor INTEGER NOT NULL DEFAULT 0)");
+            db.execSQL("CREATE TABLE IF NOT EXISTS members(deck INTEGER,entry INTEGER,PRIMARY KEY(deck,entry))");
+            db.execSQL("CREATE TABLE IF NOT EXISTS grades(id INTEGER PRIMARY KEY,entry INTEGER,known INTEGER,reviewed INTEGER)");
             if (db.getVersion()<1) {
                 try (Cursor c=db.rawQuery("SELECT a.book,b.title,a.question,a.answer,a.page,a.boxes FROM answers a "+
                         "LEFT JOIN books b ON b.id=a.book ORDER BY a.book,a.rowid",null)) {
@@ -102,6 +106,32 @@ final class Conversations {
             // Even detaching and re-attaching the same PDF starts a fresh transmission boundary.
             db.execSQL("UPDATE chats SET epoch=epoch+1,updated=? WHERE id=?",new Object[]{System.currentTimeMillis(),id});
             db.setTransactionSuccessful();
+        } finally { db.endTransaction(); }
+    }
+
+    long branch(long parent,long before,String question) {
+        db.beginTransaction();
+        try {
+            long branch=create("");
+            attach(branch,books(parent));
+            String epoch=value("SELECT epoch FROM chats WHERE id=?",""+parent);
+            String next=value("SELECT epoch FROM chats WHERE id=?",""+branch);
+            // Copy only completed predecessors inside the current attachment boundary.
+            try (Cursor c=db.rawQuery("SELECT id FROM turns WHERE chat=? AND epoch=? AND id<? "+
+                    "AND state='Complete' AND scope IN ('General','PDF') ORDER BY id",
+                    new String[]{""+parent,epoch,""+before})) {
+                while (c.moveToNext()) {
+                    db.execSQL("INSERT INTO turns(chat,epoch,question,answer,state,provider,model,scope) "+
+                            "SELECT ?,?,question,answer,state,provider,model,scope FROM turns WHERE id=?",
+                            new Object[]{branch,next,c.getLong(0)});
+                    String copy=value("SELECT max(id) FROM turns WHERE chat=?",""+branch);
+                    db.execSQL("INSERT INTO sources SELECT ?,book,title,page,boxes,body FROM sources WHERE turn=?",
+                            new Object[]{copy,c.getLong(0)});
+                }
+            }
+            db.execSQL("UPDATE chats SET draft=? WHERE id=?",new Object[]{question,branch});
+            db.setTransactionSuccessful();
+            return branch;
         } finally { db.endTransaction(); }
     }
 
@@ -176,6 +206,27 @@ final class Conversations {
             }
         }
         return matches;
+    }
+
+    private void completeComparison(String question,List<String> books,List<Source> sent,StringBuilder answer) {
+        List<String> titles=new ArrayList<>();
+        for (Source src:sent) titles.add(src.title);
+        for (String id:books) {
+            String title=value("SELECT title FROM books WHERE id=?",id);
+            Set<String> quotes=new LinkedHashSet<>();
+            boolean supported=false;
+            for (int i=0;i<sent.size();i++) {
+                Source src=sent.get(i);
+                if (!id.equals(src.book)) continue;
+                if (!Evidence.support(answer.toString(),src.body,i,titles).isEmpty()) supported=true;
+                String line=Evidence.measurementLine(question,src.body);
+                if (!line.isEmpty()) quotes.add(line);
+            }
+            if (supported || title==null) continue;
+            answer.append("\n\n").append(title.replaceAll("[^\\p{L}\\p{N} ._-]"," ")).append(" — ");
+            if (quotes.size()==1) answer.append("Source excerpt\n\n").append(quotes.iterator().next());
+            else answer.append("Comparison incomplete. Check this document separately.");
+        }
     }
 
     private void saveSupport(long turn,List<Source> sent,String answer,boolean selected) {
@@ -278,6 +329,13 @@ final class Conversations {
                         overlap.retainAll(query);
                         return overlap.size();
                     }).reversed());
+                    if (Evidence.comparison(question)) {
+                        Set<String> represented=new HashSet<>();
+                        List<Source> first=new ArrayList<>();
+                        for (Source src:sent) if (represented.add(src.book)) first.add(src);
+                        sent.removeAll(first);
+                        sent.addAll(0,first);
+                    }
                     if (sent.size()>8) sent.subList(8,sent.size()).clear();
                     for (Source src:sent)
                         passages.put(new JSONObject().put("document",src.title).put("page",src.page+1).put("text",src.body));
@@ -295,6 +353,8 @@ final class Conversations {
                     if (!image.compress(Bitmap.CompressFormat.PNG,100,out)) throw new IOException();
                     png=out.toByteArray();
                 }
+                if (scope.equals("PDF") && Evidence.comparison(question))
+                    instruction+=" Compare each document separately. Give a result or identify missing evidence for each.";
                 JSONObject body=Cloud.payload(provider,model,limit,instruction,prior,prompt,png);
                 long[] last={0};
                 if (job.cancelled) return;
@@ -328,8 +388,11 @@ final class Conversations {
                     try {
                         db.beginTransaction();
                         try {
-                            if (!job.cancelled && state.equals("Complete"))
+                            if (!job.cancelled && state.equals("Complete")) {
+                                if (scope.equals("PDF") && books.size()>1 && Evidence.comparison(question))
+                                    completeComparison(question,books,sent,reply);
                                 saveSupport(turn,sent,reply.toString(),selection!=null);
+                            }
                             update(turn,reply.toString(),job.cancelled?"Cancelled":state);
                             db.setTransactionSuccessful();
                         } finally { db.endTransaction(); }

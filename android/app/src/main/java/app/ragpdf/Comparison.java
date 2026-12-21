@@ -41,16 +41,24 @@ final class Comparison {
         LinearLayout body=host.form(),rows=host.column();
         Dialog dialog=host.panel("Compare PDFs",body,false);
         EditText term=host.field(body,"Fact or phrase");
+        host.label(body,"Separate up to five facts with semicolons. Check differences against each source.",14);
+        List<java.util.function.Supplier<String>> export=new ArrayList<>();
         Button find=host.primary(body,"Find evidence",()->{
-            String fact=term.getText().toString().trim();
-            if (fact.isEmpty() || fact.length()>100) { term.setError("Enter up to 100 characters."); return; }
-            rows.removeAllViews();
-            host.heading(rows,fact,18);
+            Set<String> queries=new LinkedHashSet<>();
+            for (String q:term.getText().toString().split(";")) if (!q.isBlank()) queries.add(q.trim());
+            if (queries.isEmpty() || queries.size()>5 || queries.stream().anyMatch(q->q.length()>100)) {
+                term.setError("Enter one to five facts of up to 100 characters each."); return;
+            }
+            rows.removeAllViews(); export.clear();
             int ticket=++version;
+            for (String fact:queries) {
+            host.heading(rows,fact,18);
             for (String book:ids) {
                 LinearLayout item=host.column();
                 rows.addView(item,Folio.FILL,Folio.WRAP);
                 host.heading(item,host.title(book),17);
+                int slot=export.size();
+                export.add(null);
                 TextView pending=host.label(item,"Searching…",15);
                 worker.execute(()->{
                     try {
@@ -68,6 +76,8 @@ final class Comparison {
                             }
                             EditText cell=host.field(item,"Your value");
                             cell.setText(prior);
+                            String citation=src==null?"No matching evidence":("p. "+(src.page+1)+"\n"+src.body);
+                            export.set(slot,()->fact+" — "+host.title(book)+"\n"+citation+"\nYour value: "+cell.getText());
                             ChatDesk.watch(cell,s->{
                                 try {
                                     host.db.execSQL("INSERT OR REPLACE INTO facts VALUES(?,?,?,?,?)",
@@ -81,6 +91,13 @@ final class Comparison {
                     }
                 });
             }
+            }
+        });
+        host.action(body,"Export comparison",()->{
+            if (export.isEmpty() || export.contains(null)) { host.notice("Finish finding evidence first."); return; }
+            StringBuilder output=new StringBuilder();
+            for (java.util.function.Supplier<String> entry:export) output.append(entry.get()).append("\n\n");
+            host.exportComparison(output.toString());
         });
         Set<String> saved=new TreeSet<>();
         for (String id:ids) try (Cursor c=host.db.rawQuery("SELECT fact FROM facts WHERE book=?",new String[]{id})) {

@@ -410,10 +410,7 @@ abstract class ChatDesk extends Folio {
                         chats.value("SELECT epoch FROM chats WHERE id=?",""+chat));
                     if (same && !chats.busy()) {
                         icon(actions,R.drawable.folio_pencil,"Edit in a new chat",()->{
-                            long branch=chats.create("");
-                            chats.attach(branch,books);
-                            db.execSQL("UPDATE chats SET draft=? WHERE id=?",new Object[]{question,branch});
-                            choose(branch);
+                            choose(chats.branch(chat,turn,question));
                         });
                     }
                     if (same && c.isLast() && !chats.busy()) {
@@ -672,6 +669,37 @@ abstract class ChatDesk extends Folio {
         Dialog d=panel("Conversation",body,false);
         EditText name=field(body,"Conversation name");
         name.setText(chats.value("SELECT title FROM chats WHERE id=?",""+target));
+        action(body,"Find in conversation",()->{
+            d.dismiss();
+            LinearLayout search=form();
+            panel("Find in conversation",search,false);
+            EditText term=field(search,"Find text");
+            LinearLayout nav=actions(search);
+            TextView position=label(search,"",14);
+            position.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
+            TextView result=label(search,"",16);
+            result.setTextIsSelectable(true);
+            List<Long> ids=new ArrayList<>();
+            int[] index={0};
+            Runnable show=()->{
+                position.setText(ids.isEmpty()?"No matches":(index[0]+1)+" / "+ids.size());
+                result.setText(ids.isEmpty()?"":chats.value("SELECT question||char(10)||char(10)||answer FROM turns WHERE id=?",""+ids.get(index[0])));
+            };
+            for (int step:new int[]{-1,1}) action(nav,step<0?"Previous":"Next",()->{
+                if (ids.isEmpty()) return;
+                index[0]=Math.floorMod(index[0]+step,ids.size());
+                show.run();
+            });
+            watch(term,s->{
+                ids.clear(); index[0]=0;
+                if (!s.isBlank()) try (Cursor c=db.rawQuery("SELECT id FROM turns WHERE chat=? AND "+
+                        "(instr(lower(question),lower(?)) OR instr(lower(answer),lower(?))) ORDER BY id",
+                        new String[]{""+target,s,s})) {
+                    while (c.moveToNext()) ids.add(c.getLong(0));
+                }
+                show.run();
+            });
+        });
         action(body,"Rename",()->{
             String title=name.getText().toString().trim();
             if (title.isEmpty() || title.length()>120) { name.setError("Enter 1 to 120 characters."); return; }

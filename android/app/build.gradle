@@ -13,7 +13,7 @@ android {
             else if (abi in ["arm64-v8a", "x86_64"]) abiFilters abi
             else throw new GradleException("Unsupported targetAbi")
         }
-        versionCode = 11
+        versionCode = 12
         versionName = '1.1.0'
     }
     buildTypes { debug { applicationIdSuffix '.debug' } }

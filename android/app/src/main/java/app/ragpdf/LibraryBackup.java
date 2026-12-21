@@ -16,7 +16,8 @@ final class LibraryBackup {
         "chats id,title,draft,epoch,updated", "attached chat,book",
         "turns id,chat,epoch,question,answer,state,provider,model,scope",
         "sources turn,book,title,page,boxes,body", "memos id,turn,body,draft",
-        "review entry,known", "facts fact,book,value,page,boxes", "pins chat", "schedule entry,days,due"
+        "review entry,known", "facts fact,book,value,page,boxes", "pins chat", "schedule entry,days,due",
+        "bookmarks book,page", "decks id,name,cursor", "members deck,entry", "grades id,entry,known,reviewed"
     };
     private static final int MAX_FIELD=600000;
     private static final long LIMIT=1024L*1024*1024;
@@ -29,7 +30,7 @@ final class LibraryBackup {
         try (DataOutputStream out=new DataOutputStream(new DigestOutputStream(new BufferedOutputStream(stream),hash))) {
             db.beginTransactionNonExclusive();
             try {
-                out.writeUTF("RAG-PDF/Android/1");
+                out.writeUTF("RAG-PDF/Android/2");
                 out.writeBoolean(originals);
                 for (String spec:TABLES) {
                     String[] parts=spec.split(" ");
@@ -85,7 +86,9 @@ final class LibraryBackup {
         long remaining=LIMIT;
         boolean apply=approved!=null;
         try (DataInputStream in=new DataInputStream(new DigestInputStream(new BufferedInputStream(stream),hash))) {
-            require(in.readUTF().equals("RAG-PDF/Android/1"));
+            String format=in.readUTF();
+            boolean legacy=format.equals("RAG-PDF/Android/1");
+            require(legacy || format.equals("RAG-PDF/Android/2"));
             result.originals=in.readBoolean();
             if (apply) db.beginTransaction();
             try {
@@ -96,6 +99,7 @@ final class LibraryBackup {
                     }
                 }
                 for (String spec:TABLES) {
+                    if (legacy && spec.startsWith("bookmarks ")) break;
                     String[] parts=spec.split(" "),columns=parts[1].split(",");
                     String table=parts[0];
                     int count=in.readInt();

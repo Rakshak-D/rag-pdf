@@ -28,12 +28,21 @@ final class ChatJourney {
         ByteArrayOutputStream out=new ByteArrayOutputStream();
         LibraryBackup.write(store.db,a.prefs,a.getFilesDir(),out,true);
         byte[] data=out.toByteArray();
+        char[] password="test only fixture".toCharArray();
+        ByteArrayOutputStream encrypted=new ByteArrayOutputStream();
+        try (OutputStream sink=ProtectedBackup.writer(encrypted,password)) { sink.write(data); }
+        byte[] locked=encrypted.toByteArray();
+        check(Arrays.equals(data,ProtectedBackup.reader(new ByteArrayInputStream(locked),password).readAllBytes()),"encrypted backup");
+        try {
+            ProtectedBackup.reader(new ByteArrayInputStream(locked),"wrong".toCharArray());
+            throw new AssertionError("wrong password accepted");
+        } catch (javax.crypto.AEADBadTagException expected) { /* no plaintext returned */ }
         check(!new String(data,StandardCharsets.ISO_8859_1).contains(secret),"keys excluded");
         LibraryBackup.Preview preview=LibraryBackup.read(new ByteArrayInputStream(data),null,null,null,null);
         check(preview.books>=2 && preview.chats>=2 && preview.notes>0,"backup preview");
         try (android.database.sqlite.SQLiteDatabase copy=android.database.sqlite.SQLiteDatabase.create(null);
              android.database.Cursor schema=store.db.rawQuery("SELECT sql FROM sqlite_master WHERE type='table' AND name IN "+
-             "('books','passages','chats','attached','turns','sources','memos','review','facts','saved','pins','schedule')",null)) {
+             "('books','passages','chats','attached','turns','sources','memos','review','facts','saved','pins','schedule','bookmarks','decks','members','grades')",null)) {
             while (schema.moveToNext()) copy.execSQL(schema.getString(0));
             SharedPreferences empty=a.getSharedPreferences("restore_test",0);
             data[data.length-1]^=1;
@@ -220,6 +229,18 @@ final class ChatJourney {
     }
 
     private void contracts() throws Exception {
+        List<String> found=ModelCatalog.list("Gemini","synthetic",1,(provider,key,path,body)->{
+            if (path.equals("models?pageSize=100"))
+                return new JSONObject("{\"models\":[{\"name\":\"models/g\",\"supportedGenerationMethods\":[\"generateContent\"]}],\"nextPageToken\":\"a&b\"}");
+            check(path.equals("models?pageSize=100&pageToken=a%26b"),"escaped cursor");
+            return new JSONObject("{\"models\":[{\"name\":\"models/e\",\"supportedGenerationMethods\":[\"embedContent\"]}]}");
+        });
+        check(found.equals(Collections.singletonList("e")),"embedding capabilities");
+        check(ModelCatalog.list("OpenRouter","synthetic",2,(p,k,r,b)->new JSONObject(
+                "{\"data\":[{\"id\":\"text\",\"architecture\":{\"input_modalities\":[\"text\"]}}]}")).isEmpty(),"vision filter");
+        check(ModelCatalog.list("Anthropic","synthetic",0,(p,k,r,b)->r.equals("models")?
+            new JSONObject("{\"data\":[{\"id\":\"a\"}],\"has_more\":true,\"last_id\":\"a\"}"):
+            new JSONObject("{\"data\":[{\"id\":\"b\"}]}")).size()==2,"cursor pagination");
         for (String name:new String[]{"OpenAI","Groq","xAI","Gemini","OpenRouter","Anthropic"}) {
             boolean claude="Anthropic".equals(name);
             JSONObject body=Cloud.payload(name,"test",4096,"Instruction",new JSONArray(),"hello",new byte[]{1});
@@ -521,6 +542,39 @@ final class ChatJourney {
             return;
         }
         if (mode.equals("sheet")) { sheets(); return; }
+        if (mode.equals("shots-tools")) {
+            TextView[] progress={null};
+            test.runOnMainSync(()->progress[0]=new TextView(a));
+            FieldNotes.prepare(a,progress[0]);
+            String id=sql("SELECT id FROM books WHERE title LIKE 'Ridge%'");
+            store.db.execSQL("INSERT OR IGNORE INTO saved(book,page,body,boxes,question) VALUES(?,1,?,?,?)",
+                    new Object[]{id,"At noon, the ridge array produced 184 watts.","","What was produced at noon?"});
+            store.db.execSQL("INSERT INTO memos(body) VALUES('Check the noon meter readings.')");
+            store.db.execSQL("INSERT OR IGNORE INTO bookmarks VALUES(?,1)",new Object[]{id});
+            long original=store.create("Survey discussion");
+            store.attach(original,Collections.singletonList(id));
+            store.db.execSQL("INSERT INTO turns(chat,epoch,question,answer,state,provider,model,scope) VALUES(?,1,'Which station?','Ridge','Complete','xAI','grok-3','PDF')",new Object[]{original});
+            store.db.execSQL("INSERT INTO turns(chat,epoch,question,answer,state,provider,model,scope) VALUES(?,1,'Dependent?','Later','Complete','xAI','grok-3','PDF')",new Object[]{original});
+            long branch=store.branch(original,Long.parseLong(sql("SELECT max(id) FROM turns")),"Edited question");
+            check("1".equals(sql("SELECT count(*) FROM turns WHERE chat="+branch)),"only previous context");
+            check("2".equals(sql("SELECT count(*) FROM turns WHERE chat="+original)),"preserved branch");
+            check(!store.authorized(a.prefs,branch,store.books(branch),"xAI"),"new consent");
+            tap("Library"); tap("Library options"); waitFor("Most pages"); capture("sorting"); tap("Title");
+            tap("Notebook"); tap("More"); waitFor("Export selected"); capture("notes-export");
+            tap("Study decks"); tap("Create deck"); waitFor("Save deck");
+            EditText deckName=(EditText)waitFor("Deck name");
+            test.runOnMainSync(()->deckName.setText("Solar survey"));
+            android.widget.CheckBox pick=(android.widget.CheckBox)waitFor("What was produced at noon?");
+            test.runOnMainSync(pick::performClick);
+            check(pick.isChecked(),"selected question");
+            tap("Save deck"); waitFor("Review deck"); capture("decks");
+            tap("Review deck"); waitFor("Reveal passage"); tap("Reveal passage"); tap("Known");
+            check("1".equals(sql("SELECT count(*) FROM grades")),"review history");
+            try (OutputStream output=a.openFileOutput("migration.backup",0)) {
+                LibraryBackup.write(store.db,a.prefs,a.getFilesDir(),output,true);
+            }
+            return;
+        }
         if (mode.equals("shots-math")) { mathScreens(); return; }
         if (mode.equals("shots-home")) { homes(); return; }
         if (mode.equals("shots-work")) { workspaces(); return; }
@@ -615,12 +669,17 @@ final class ChatJourney {
             test.runOnMainSync(()->a.importForChat(android.net.Uri.fromFile(file)));
             waitFor("2 PDFs");
         } else { tap("Attach documents"); tap("Valley solar survey.pdf"); tap("Apply"); }
-        ask("Compare noon watts",true,"Complete");
+        ask("What was produced at noon?",true,"Complete");
         check(sent.contains("162") && sent.contains("184"),"multiple sources");
         check("1".equals(sql("SELECT count(*) FROM sources WHERE turn=(SELECT max(id) FROM turns)")),"only supported sources");
         check(sql("SELECT body FROM sources ORDER BY rowid DESC LIMIT 1").contains("184"),"Ridge supports 184");
         check(!"match:at".equals(sql("SELECT boxes FROM sources ORDER BY rowid DESC LIMIT 1")),"no stopword highlight");
         capture("multiple");
+        ask("Compare noon watts",false,"Complete");
+        check(sent.contains("162") && sent.contains("184"),"comparison context");
+        check(latest("answer").contains("162") && latest("answer").contains("184"),"complete partial mock with source excerpt");
+        check("2".equals(sql("SELECT count(DISTINCT book) FROM sources WHERE turn=(SELECT max(id) FROM turns)")),"comparison attribution");
+        capture("completed");
         ask("Separate the measurements at noon",false,"Complete");
         check("2".equals(sql("SELECT count(DISTINCT book) FROM sources WHERE turn=(SELECT max(id) FROM turns)")),"separate claims");
         check("0".equals(sql("SELECT count(*) FROM sources WHERE title LIKE 'Valley%' AND body LIKE '%184%'")),"no cross attribution");

@@ -118,6 +118,7 @@ public final class Reader extends ChatDesk {
             returnPage=state.getInt("returnPage",-1);
             returnBoxes=state.getString("returnBoxes","");
             revealed=state.getBoolean("revealed");
+            deck=state.getLong("deck",0);
             notebookOffset=state.getInt("notebook",-1);
             studying=state.getBoolean("studying");
             comparing=state.getBoolean("comparing");
@@ -199,6 +200,7 @@ public final class Reader extends ChatDesk {
         out.putBoolean("revealed",revealed);
         out.putInt("returnPage",returnPage);
         out.putString("returnBoxes",returnBoxes);
+        out.putLong("deck",deck);
         out.putInt("notebook",notebookOffset);
         out.putBoolean("studying",studying);
         out.putBoolean("comparing",comparing);
@@ -275,7 +277,64 @@ public final class Reader extends ChatDesk {
             .addCategory(Intent.CATEGORY_OPENABLE).setType("application/pdf"),1);
     }
 
-    private void library() {
+    long deck;
+    private List<String> exportBooks;
+    private Set<String> exportNotes;
+    private String exportFacts;
+
+    void exportFiles(List<String> books,Set<String> notes) {
+        exportBooks=books;
+        exportNotes=notes;
+        exportFacts=null;
+        createExport(books==null?"Notebook.txt":"Documents.zip",books==null?"text/plain":"application/zip");
+    }
+
+    void exportComparison(String facts) {
+        exportFacts=facts;
+        exportBooks=null;
+        exportNotes=null;
+        createExport("Comparison.txt","text/plain");
+    }
+
+    private void createExport(String name,String type) {
+        startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                .setType(type).putExtra(Intent.EXTRA_TITLE,name),6);
+    }
+
+    private void writeExport(Uri destination) {
+        List<String> books=exportBooks;
+        Set<String> notes=exportNotes;
+        String facts=exportFacts;
+        exportBooks=null; exportNotes=null; exportFacts=null;
+        if (books==null && notes==null && facts==null) { notice("Choose the export again."); return; }
+        worker.execute(()->{
+            try (OutputStream out=getContentResolver().openOutputStream(destination,"wt")) {
+                if (books!=null) {
+                    try (java.util.zip.ZipOutputStream zip=new java.util.zip.ZipOutputStream(out)) {
+                        int i=0;
+                        for (String book:books) {
+                            if (!book.matches("[0-9a-f]{1,64}")) throw new IOException();
+                            String name=clean(title(book)).replaceAll("[^\\p{L}\\p{N} _-]","_");
+                            zip.putNextEntry(new java.util.zip.ZipEntry(++i+"-"+name+".pdf"));
+                            try (InputStream input=new FileInputStream(new File(getFilesDir(),book+".pdf"))) {
+                                input.transferTo(zip);
+                            }
+                            zip.closeEntry();
+                        }
+                    }
+                } else try (Writer writer=new OutputStreamWriter(out,java.nio.charset.StandardCharsets.UTF_8)) {
+                    if (facts!=null) writer.write(facts);
+                    else try (Cursor c=db.rawQuery(WorkspaceTools.NOTES,null)) {
+                        while (c.moveToNext()) if (notes.isEmpty() || notes.contains(c.getString(0)))
+                            writer.write(c.getString(2)+"\n"+c.getString(1)+"\n\n");
+                    }
+                }
+                runOnUiThread(()->notice("Export saved."));
+            } catch (Exception e) { runOnUiThread(()->notice("Incomplete export. Check storage and original files.")); }
+        });
+    }
+
+    void library() {
         revision++;
         doc=null;
         comparing=false;
@@ -294,7 +353,8 @@ public final class Reader extends ChatDesk {
         mark.setCompoundDrawablePadding(dp(6));
         flex(top,mark);
         LinearLayout items=list();
-        String q="SELECT id,title,pages FROM books ORDER BY id=? DESC,rowid DESC";
+        int sort=prefs.getInt("sort",0);
+        String q="SELECT id,title,pages FROM books ORDER BY "+(sort==1?"title COLLATE NOCASE,":sort==2?"pages DESC,":"")+"id=? DESC,rowid DESC";
         String recent=prefs.getString("recent","");
         try (Cursor c=db.rawQuery(q,new String[]{recent})) {
             if (c.getCount()==0) {
@@ -315,6 +375,7 @@ public final class Reader extends ChatDesk {
             gap(items,8);
             heading(items,"Library",30);
             gap(items,14);
+            icon(top,R.drawable.folio_more,"Library options",()->new WorkspaceTools(this).library());
             EditText filter=filterInput=field(items,"Filter by title");
             filter.setSingleLine();
             filter.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(500)});
@@ -416,6 +477,9 @@ public final class Reader extends ChatDesk {
         if (!study || offset!=notebookOffset) revealed=false;
         notebookOffset=offset;
         studying=study;
+        if (!study) deck=0;
+        String subset=deck==0?"":" AND s.rowid IN (SELECT entry FROM members WHERE deck="+deck+")";
+        if (deck!=0) db.execSQL("UPDATE decks SET cursor=? WHERE id=?",new Object[]{offset,deck});
         boolean paired=comparing && second!=0;
         boolean focus=study || comparing;
         up=()->{
@@ -430,12 +494,12 @@ public final class Reader extends ChatDesk {
         LinearLayout top=bar(title,focus?"Notebook":null,focus?up:null);
         divider(root);
         int count=0,questions=0;
-        try (Cursor c=db.rawQuery("SELECT count(*),count(nullif(question,'')) FROM saved",null)) {
+        try (Cursor c=db.rawQuery("SELECT count(*),count(nullif(question,'')) FROM saved s WHERE 1=1"+subset,null)) {
             if (c.moveToFirst()) { count=c.getInt(0); questions=c.getInt(1); }
         }
         if (!focus) icon(top,R.drawable.folio_plus,"New note",()->editMemo(0));
         if (!focus) {
-            // Everything the notebook can turn its passages into, each named, in one row that scrolls rather than squeezes.
+            // Keep passage comparison visible even when the study actions need to scroll.
             HorizontalScrollView strip=new HorizontalScrollView(this);
             strip.setHorizontalScrollBarEnabled(true);
             strip.setScrollbarFadingEnabled(false);
@@ -446,15 +510,21 @@ public final class Reader extends ChatDesk {
             tools.setGravity(Gravity.CENTER_VERTICAL);
             tools.setPadding(dp(16),dp(8),dp(16),dp(8));
             strip.addView(tools);
-            if (questions>0) tool(tools,"Study",R.drawable.folio_cards,()->notebook(0,true));
+            if (questions>0) tool(tools,"Study",R.drawable.folio_cards,()->{ deck=0; notebook(0,true); });
             tool(tools,"Make cards",R.drawable.folio_layers,this::studyCards);
-            if (count>1) tool(tools,"Compare passages",R.drawable.folio_list,()->{
+            LinearLayout secondaryTools=row(root);
+            if (getResources().getConfiguration().screenWidthDp<260*getResources().getConfiguration().fontScale)
+                secondaryTools.setOrientation(LinearLayout.VERTICAL);
+            secondaryTools.setPadding(dp(16),0,dp(16),0);
+            if (count>1) tool(secondaryTools,"Compare passages",R.drawable.folio_list,()->{
                 comparing=true;
                 first=second=0;
                 notebook(offset,false);
             });
             tool(tools,"Fact table",R.drawable.folio_table,()->new Comparison(this,worker).pick());
             root.addView(strip,FILL,WRAP);
+            secondaryTools.bringToFront();
+            tool(secondaryTools,"More",R.drawable.folio_more,()->new WorkspaceTools(this).notebook());
             divider(root);
         }
         if (study && questions>0) {
@@ -494,7 +564,7 @@ public final class Reader extends ChatDesk {
         }
         int limit=study?1:12;
         String select="SELECT s.rowid,s.book,s.page,s.body,s.boxes,s.question,coalesce(b.title,'Removed PDF'),b.id FROM saved s LEFT JOIN books b ON s.book=b.id ";
-        String sql=select+(study?"LEFT JOIN schedule t ON t.entry=s.rowid WHERE s.question<>'' ORDER BY coalesce(t.due,0),":"ORDER BY ")+
+        String sql=select+(study?"LEFT JOIN schedule t ON t.entry=s.rowid WHERE s.question<>''"+subset+" ORDER BY coalesce(t.due,0),":"ORDER BY ")+
             "s.rowid DESC LIMIT ? OFFSET ?";
         String[] args={""+(limit+1),""+offset};
         if (paired) {
@@ -592,6 +662,7 @@ public final class Reader extends ChatDesk {
                     for (int score:new int[]{0,1}) action(rate,score==1?"Known":"Again",()->{
                         db.beginTransaction();
                         try {
+                            db.execSQL("INSERT INTO grades(entry,known,reviewed) VALUES(?,?,?)",new Object[]{entry,score,System.currentTimeMillis()});
                             db.execSQL("INSERT OR REPLACE INTO review VALUES(?,?)",new Object[]{entry,score});
                             String previous=chats.value("SELECT days FROM schedule WHERE entry=?",""+entry);
                             int days=score==0?0:previous==null?1:Math.min(90,Math.max(1,Integer.parseInt(previous)*2));
@@ -734,6 +805,8 @@ public final class Reader extends ChatDesk {
             options.dismiss();
             confirm("Remove passage?","The study question will also be removed.","Remove",()->{
                 try {
+                    db.delete("members","entry=?",new String[]{""+entry});
+                    db.delete("grades","entry=?",new String[]{""+entry});
                     db.delete("schedule","entry=?",new String[]{""+entry});
                     db.delete("review","entry=?",new String[]{""+entry});
                     db.delete("saved","rowid=?",new String[]{""+entry});
@@ -779,7 +852,7 @@ public final class Reader extends ChatDesk {
             recreate();
         });
         section(items,"Storage");
-        tool(items,"Back up library","Unencrypted file",0,()->{
+        tool(items,"Back up library","Optional password protection",0,()->{
             LinearLayout body=form();
             Dialog d=panel("Back up library",body,false);
             label(body,"Includes chats, drafts, saved passages, study progress and searchable text. Keep this file private. Provider keys and settings stay on this device.",15);
@@ -1015,12 +1088,7 @@ public final class Reader extends ChatDesk {
                 String issue="";
                 try {
                     String secret=entered.isEmpty()?Answers.stored(slot,choice):entered;
-                    org.json.JSONArray rows=Answers.request(choice,secret,"models",null).getJSONArray("data");
-                    for (int i=0;i<rows.length();i++) {
-                        String id=rows.getJSONObject(i).getString("id").replaceFirst("^models/","");
-                        if (id.matches("[A-Za-z0-9._:/-]{1,120}") && !id.contains(secret)) models.add(id);
-                    }
-                    Collections.sort(models);
+                    models.addAll(ModelCatalog.list(choice,secret,target,Answers::request));
                     if (models.isEmpty()) issue="No models listed. Enter an ID manually.";
                 } catch (Exception e) {
                     issue=e instanceof Answers.Failure?e.getMessage():"Cannot list models. Enter an ID manually.";
@@ -1146,23 +1214,51 @@ public final class Reader extends ChatDesk {
         });
     }
 
-    private void backup(int code,Uri uri,LibraryBackup.Preview approved) {
+    private void backupPrompt(int code,Uri uri) {
+        LinearLayout body=form();
+        Dialog dialog=panel(code==5?"Open backup":"Protect backup",body,true);
+        label(body,code==5?"Enter the password for an encrypted backup. Leave blank for unencrypted files.":
+            "Without a password the backup is unencrypted. Encrypted backups are limited to 16 MiB. Keep the password safe.",15);
+        EditText input=field(body,"Backup password");
+        input.setInputType(InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        input.setSaveEnabled(false);
+        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        input.setFreezesText(false);
+        action(body,code==5?"Preview":"Save backup",()->{
+            if (code!=5 && input.length()>0 && input.length()<12) {
+                input.setError("Use at least 12 characters."); return;
+            }
+            char[] pass=new char[input.length()];
+            input.getText().getChars(0,pass.length,pass,0);
+            input.setText("");
+            dialog.dismiss();
+            backup(code,uri,null,pass);
+        });
+    }
+
+    private void backup(int code,Uri uri,LibraryBackup.Preview approved,char[] password) {
         if (chats.busy()) { notice("Stop the active answer first."); return; }
         busy(code==5?"Checking backup…":"Writing backup…");
         worker.execute(()->{
             try {
                 if (code==5) {
-                    LibraryBackup.Preview preview=LibraryBackup.read(getContentResolver().openInputStream(uri),
-                        db,prefs,getFilesDir(),approved);
+                    LibraryBackup.Preview preview;
+                    try (InputStream raw=getContentResolver().openInputStream(uri)) {
+                        preview=LibraryBackup.read(ProtectedBackup.reader(raw,password),db,prefs,getFilesDir(),approved);
+                    }
                     if (approved==null) {
+                        char[] copy=password.clone();
                         runOnUiThread(()->{
-                            if (isDestroyed()) return;
+                            if (isDestroyed()) { Arrays.fill(copy,(char)0); return; }
                             settings();
-                            confirm("Restore library?",preview.summary(),"Restore",()->backup(5,uri,preview));
+                            confirm("Restore library?",preview.summary(),"Restore",()->backup(5,uri,preview,copy.clone()))
+                                .setOnDismissListener(x->Arrays.fill(copy,(char)0));
                         });
                         return;
                     }
-                } else LibraryBackup.write(db,prefs,getFilesDir(),getContentResolver().openOutputStream(uri,"wt"),code==3);
+                } else try (OutputStream raw=getContentResolver().openOutputStream(uri,"wt")) {
+                    LibraryBackup.write(db,prefs,getFilesDir(),ProtectedBackup.writer(raw,password),code==3);
+                }
                 runOnUiThread(()->{
                     if (isDestroyed()) return;
                     if (code==5) { chat=0; choose(0); } else settings();
@@ -1170,17 +1266,22 @@ public final class Reader extends ChatDesk {
                 });
             } catch (Exception error) {
                 runOnUiThread(()->{
-                    if (!isDestroyed()) { settings(); notice("Check the file, available space and backup size. Restore needs an empty library."); }
+                    if (!isDestroyed()) { settings(); notice("Check the password, file size and free space. Restore needs an empty library."); }
                 });
-            }
+            } finally { Arrays.fill(password,(char)0); }
         });
     }
 
     @Override protected void onActivityResult(int code,int result,Intent data) {
         super.onActivityResult(code,result,data);
+        if (code==6) {
+            if (result==RESULT_OK && data!=null && data.getData()!=null && "content".equals(data.getData().getScheme()))
+                writeExport(data.getData());
+            return;
+        }
         if (code>=3 && code<=5 && result==RESULT_OK && data!=null && data.getData()!=null &&
                 "content".equals(data.getData().getScheme())) {
-            backup(code,data.getData(),null);
+            backupPrompt(code,data.getData());
             return;
         }
         if ((code != 1 && code != 2) || result != RESULT_OK || data == null || data.getData() == null) return;
@@ -1423,6 +1524,23 @@ public final class Reader extends ChatDesk {
         icon(top,R.drawable.folio_more,"Reader options",()->{
             LinearLayout menu=form();
             Dialog d=panel("Reader",menu,false);
+            tool(menu,"Bookmarks","Save or reopen pages",R.drawable.folio_bookmark,()->{
+                d.dismiss();
+                LinearLayout list=form();
+                Dialog bookmarks=panel("Bookmarks",list,false);
+                boolean present=chats.value("SELECT page FROM bookmarks WHERE book=? AND page=?",id,""+page)!=null;
+                action(list,present?"Remove this bookmark":"Bookmark this page",()->{
+                    db.execSQL(present?"DELETE FROM bookmarks WHERE book=? AND page=?":"INSERT OR IGNORE INTO bookmarks VALUES(?,?)",
+                        new Object[]{id,page});
+                    bookmarks.dismiss();
+                });
+                try (Cursor pages=db.rawQuery("SELECT page FROM bookmarks WHERE book=? ORDER BY page",new String[]{id})) {
+                    while (pages.moveToNext()) {
+                        int target=pages.getInt(0);
+                        action(list,"Page "+(target+1),()->{ bookmarks.dismiss(); open(id,target,""); });
+                    }
+                }
+            });
             tool(menu,"Full screen","Use Back to restore controls",0,()->{ d.dismiss(); fullScreen(true); });
             tool(menu,"Index","Search settings for this PDF",R.drawable.folio_layers,()->{d.dismiss(); index(id);});
             tool(menu,"Manage document","Rename or remove this PDF",0,()->{d.dismiss(); manage(id);});
@@ -1496,7 +1614,7 @@ public final class Reader extends ChatDesk {
                         db.beginTransaction();
                         try {
                             db.execSQL("UPDATE chats SET epoch=epoch+1 WHERE id IN (SELECT chat FROM attached WHERE book=?)",new Object[]{id});
-                            for (String table:new String[]{"attached","spaces","vectors","passages","facts"})
+                            for (String table:new String[]{"attached","spaces","vectors","passages","facts","bookmarks"})
                                 db.delete(table,"book=?",new String[]{id});
                             db.delete("books","id=?",new String[]{id});
                             db.setTransactionSuccessful();

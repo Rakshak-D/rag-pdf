@@ -135,12 +135,15 @@ final class Answers {
     }
 
     static HttpsURLConnection connect(String provider,String secret,String route) throws Exception {
-        HttpsURLConnection c=(HttpsURLConnection)new URL(base(provider)+route).openConnection();
+        boolean nativeList=provider.equals("Gemini") && route.startsWith("models?");
+        String url=nativeList?"https://generativelanguage.googleapis.com/v1beta/":base(provider);
+        HttpsURLConnection c=(HttpsURLConnection)new URL(url+route).openConnection();
         c.setInstanceFollowRedirects(false);
         c.setConnectTimeout(10000);
         c.setReadTimeout(60000);
         c.setUseCaches(false);
-        if (provider.equals("Anthropic")) {
+        if (nativeList) c.setRequestProperty("x-goog-api-key",secret);
+        else if (provider.equals("Anthropic")) {
             c.setRequestProperty("x-api-key",secret);
             c.setRequestProperty("anthropic-version","2023-06-01");
         } else c.setRequestProperty("Authorization","Bearer "+secret);

@@ -48,6 +48,22 @@ final class Evidence {
         return found;
     }
 
+    static boolean comparison(String question) {
+        return normalize(question).matches("(?s).*\\b(compare|comparison|versus|vs|separately|contrast)\\b.*");
+    }
+
+    // Only supplement from a verbatim, unambiguous measurement in the actual model context.
+    static String measurementLine(String query,String body) {
+        Set<String> wanted=terms(query);
+        if (wanted.stream().allMatch(t->UNIT.matcher(t).matches())) return "";
+        for (String line:body.split("(?<=[.!?])\\s+|\\R+")) {
+            if (line.length()>240 || !terms(line).containsAll(wanted)) continue;
+            List<String> values=measurements(line);
+            if (values.size()==1 && values.get(0).contains(" ")) return line.trim();
+        }
+        return "";
+    }
+
     static String support(String answer,String body,int doc,List<String> titles) {
         Set<String> other=new HashSet<>();
         for (String title:titles) other.addAll(terms(title));
