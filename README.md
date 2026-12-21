@@ -2,21 +2,23 @@
 
 Ask a question across PDFs, open the cited page and check the highlighted passage. Keep the original, your notes and your search index on your device.
 
-[GitHub Releases](https://github.com/Rakshak-D/rag-pdf/releases) · [Run from source](#run-from-source) · [Backup](#backup-and-recovery) · [License and source](#license)
+**[Download for Android (APK)](https://github.com/Rakshak-D/rag-pdf/releases/download/v1.1.0/RAG-PDF-arm64.apk)** · **[Download for Windows (Installer)](https://github.com/Rakshak-D/rag-pdf/releases/download/v1.1.0/RAG-PDF-Windows-x64-Setup.exe)**
+
+Android 14+ (ARM64) · Windows 10+ (x64) · [All downloads and release notes](https://github.com/Rakshak-D/rag-pdf/releases/tag/v1.1.0)
 
 Reading, keyword search and study work locally. Ask general questions without importing a PDF. Generating answers needs a model. On Windows choose local Ollama or a supported provider. The native Android app uses a configured cloud provider for answers.
 
 ## Install
 
-**The stable build is not published.** Earlier releases may use different filenames. Look for the stable V1 assets below once signing and redistribution review are complete. The packaged apps need no programming tools.
+The packaged apps need no programming tools. You can also [run from source](#run-from-source).
 
 | Platform | Choose | Getting started |
 |---|---|---|
-| Windows x64 | `RAG-PDF-Windows-x64-Setup.exe` or `RAG-PDF-Windows-x64.zip` | Install for your account or extract the whole ZIP and open RAG-PDF. Requires Windows 10 build 19041 or later, .NET Framework 4.8, WebView2 and the [Microsoft VC++ x64 runtime](https://aka.ms/vc14/vc_redist.x64.exe) (14.51.36247 or newer). |
-| Android 14+ | **`RAG-PDF-arm64.apk`** for ARM64 phones | Open the APK with the system installer. Physical ARM64 qualification is pending. |
+| Windows x64 | [Installer](https://github.com/Rakshak-D/rag-pdf/releases/download/v1.1.0/RAG-PDF-Windows-x64-Setup.exe) or [portable ZIP](https://github.com/Rakshak-D/rag-pdf/releases/download/v1.1.0/RAG-PDF-Windows-x64.zip) | Install for your account or extract the whole ZIP and open RAG-PDF. Requires Windows 10 build 19041 or later, .NET Framework 4.8, WebView2 and the [Microsoft VC++ x64 runtime](https://aka.ms/vc14/vc_redist.x64.exe) (14.51.36247 or newer). |
+| Android 14+ | [ARM64 APK](https://github.com/Rakshak-D/rag-pdf/releases/download/v1.1.0/RAG-PDF-arm64.apk) for phones or [x86-64 APK](https://github.com/Rakshak-D/rag-pdf/releases/download/v1.1.0/RAG-PDF-x86_64.apk) for emulators | Open the APK with the system installer. |
 | Browser | [Local setup](#run-from-source) or [hosted interface](https://rag-pdf-rakshak.vercel.app/) | Both need a local engine. [Pairing](docs/operations/hosted.md) is limited to local models. |
 
-Compare the downloaded file’s SHA-256 with the release manifest. Current Windows builds are unsigned and Android evaluation APKs are debug-signed. Read the [compatibility and upgrade notes](docs/operations/v1-final.md) before replacing a build.
+Compare the downloaded file’s SHA-256 with the [release checksums](https://github.com/Rakshak-D/rag-pdf/releases/download/v1.1.0/SHA256SUMS.txt). The Android APKs are release-signed. The Windows builds are unsigned, so SmartScreen may show a warning. Read the [compatibility and upgrade notes](docs/operations/v1-final.md) before replacing a build.
 
 ![A cited answer beside the highlighted original passage in RAG-PDF](docs/assets/evidence.png)
 
@@ -114,4 +116,6 @@ Install test dependencies with `python -m pip install -r requirements/dev.txt`. 
 
 RAG-PDF as a combined application is licensed under [GNU AGPL version 3 only](LICENSE) (SPDX `AGPL-3.0-only`), without warranty. The [existing MIT notice](LICENSE-MIT.txt) continues to apply to earlier MIT material. Dependencies, models and sample documents retain their own terms.
 
-For a released build, open its matching tag on [GitHub Releases](https://github.com/Rakshak-D/rag-pdf/releases) and download **RAG-PDF-Source.zip** and **RAG-PDF-Notices.zip** beside the binaries. Check the revision in BUILD.json and the published SHA256SUMS.txt. These assets are planned for the stable release. [Redistribution status and build inputs](docs/operations/redistribution.md) explain outstanding checks.
+[Corresponding source](https://github.com/Rakshak-D/rag-pdf/releases/download/v1.1.0/RAG-PDF-Source.zip) · [Third-party notices](https://github.com/Rakshak-D/rag-pdf/releases/download/v1.1.0/RAG-PDF-Notices.zip) · [Redistribution and build inputs](docs/operations/redistribution.md)
+
+For other versions, use the matching tag on [GitHub Releases](https://github.com/Rakshak-D/rag-pdf/releases). Verify the revision in `BUILD.json` and the checksums in `SHA256SUMS.txt`.
