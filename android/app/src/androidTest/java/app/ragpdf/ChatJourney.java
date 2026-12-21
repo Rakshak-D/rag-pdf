@@ -30,7 +30,12 @@ final class ChatJourney {
         byte[] data=out.toByteArray();
         char[] password="test only fixture".toCharArray();
         ByteArrayOutputStream encrypted=new ByteArrayOutputStream();
-        try (OutputStream sink=ProtectedBackup.writer(encrypted,password)) { sink.write(data); }
+        ProtectedBackup.save(a.getCacheDir(),password,()->encrypted,sink->sink.write(data));
+        try {
+            ProtectedBackup.save(a.getCacheDir(),password,()->{throw new AssertionError("destination opened");},
+                sink->sink.write(new byte[16*1024*1024+1]));
+            throw new AssertionError("oversized backup accepted");
+        } catch (ProtectedBackup.TooLarge expected) { /* previous backup untouched */ }
         byte[] locked=encrypted.toByteArray();
         check(Arrays.equals(data,ProtectedBackup.reader(new ByteArrayInputStream(locked),password).readAllBytes()),"encrypted backup");
         try {

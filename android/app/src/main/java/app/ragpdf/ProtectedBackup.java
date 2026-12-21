@@ -11,6 +11,30 @@ final class ProtectedBackup {
     private static final byte[] MAGIC={'R','A','G','A','1'};
     private static final int LIMIT=16*1024*1024;
 
+    static final class TooLarge extends IOException {}
+
+    interface Destination { OutputStream open() throws IOException; }
+    interface Snapshot { void write(OutputStream stream) throws Exception; }
+
+    static void save(File cache,char[] password,Destination destination,Snapshot snapshot) throws Exception {
+        if (password.length==0) {
+            try (OutputStream raw=destination.open()) { snapshot.write(raw); }
+            return;
+        }
+        // Do not truncate a document until the full authenticated ciphertext exists.
+        File staged=File.createTempFile("encrypted-", ".tmp",cache);
+        try {
+            try (OutputStream raw=new FileOutputStream(staged);
+                 OutputStream encrypted=writer(raw,password)) {
+                snapshot.write(encrypted);
+            }
+            try (InputStream input=new FileInputStream(staged);
+                 OutputStream output=destination.open()) {
+                input.transferTo(output);
+            }
+        } finally { staged.delete(); }
+    }
+
     private static Cipher cipher(int mode,char[] password,byte[] salt,byte[] iv) throws GeneralSecurityException {
         PBEKeySpec spec=new PBEKeySpec(password,salt,600000,256);
         try {
@@ -34,11 +58,11 @@ final class ProtectedBackup {
         return new FilterOutputStream(new CipherOutputStream(raw,c)) {
             int remaining=LIMIT;
             @Override public void write(byte[] bytes,int start,int count) throws IOException {
-                if ((remaining-=count)<0) throw new IOException("Encrypted backup too large");
+                if ((remaining-=count)<0) throw new TooLarge();
                 out.write(bytes,start,count);
             }
             @Override public void write(int b) throws IOException {
-                if (--remaining<0) throw new IOException("Encrypted backup too large");
+                if (--remaining<0) throw new TooLarge();
                 out.write(b);
             }
         };
@@ -51,7 +75,7 @@ final class ProtectedBackup {
         stream.readFully(magic); stream.readFully(salt); stream.readFully(iv);
         if (!Arrays.equals(magic,MAGIC)) throw new IOException();
         byte[] bytes=stream.readNBytes(LIMIT+17);
-        if (bytes.length>LIMIT+16) throw new IOException();
+        if (bytes.length>LIMIT+16) throw new TooLarge();
         return new ByteArrayInputStream(cipher(Cipher.DECRYPT_MODE,password,salt,iv).doFinal(bytes));
     }
 }

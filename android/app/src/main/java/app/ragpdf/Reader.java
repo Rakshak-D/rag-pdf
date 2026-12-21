@@ -1256,8 +1256,9 @@ public final class Reader extends ChatDesk {
                         });
                         return;
                     }
-                } else try (OutputStream raw=getContentResolver().openOutputStream(uri,"wt")) {
-                    LibraryBackup.write(db,prefs,getFilesDir(),ProtectedBackup.writer(raw,password),code==3);
+                } else {
+                    ProtectedBackup.save(getCacheDir(),password,()->getContentResolver().openOutputStream(uri,"wt"),
+                        stream->LibraryBackup.write(db,prefs,getFilesDir(),stream,code==3));
                 }
                 runOnUiThread(()->{
                     if (isDestroyed()) return;
@@ -1266,7 +1267,9 @@ public final class Reader extends ChatDesk {
                 });
             } catch (Exception error) {
                 runOnUiThread(()->{
-                    if (!isDestroyed()) { settings(); notice("Check the password, file size and free space. Restore needs an empty library."); }
+                    if (!isDestroyed()) { settings(); notice(error instanceof ProtectedBackup.TooLarge
+                        ? "Encrypted backups support up to 16 MiB. Try backing up without PDFs."
+                        : "Check the password, file size and free space. Restore needs an empty library."); }
                 });
             } finally { Arrays.fill(password,(char)0); }
         });
