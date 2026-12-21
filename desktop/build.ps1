@@ -63,11 +63,13 @@ if ($Smoke) {
     & "$out/Smoke.exe"
     if ($LASTEXITCODE) { throw 'Window smoke test failed' }
 } else {
-    if ($InstallerCompiler) {
-        & $InstallerCompiler "/DPayload=$out" "/O$cache" "/F$(Split-Path $out -Leaf)-setup" desktop/setup.iss
-        if ($LASTEXITCODE) { throw 'Installer build failed' }
-    }
     Compress-Archive "$out/*" "$out.zip"
+    if ($InstallerCompiler) {
+        $digest = (Get-FileHash -LiteralPath "$out.zip").Hash
+        & $InstallerCompiler "/DPayload=$out" "/DPortableSHA=$digest" "/O$cache" "/F$(Split-Path $out -Leaf)-setup" desktop/setup.iss
+        if ($LASTEXITCODE) { throw 'Installer build failed' }
+        & "$PSScriptRoot/verify_setup.ps1" -Setup "$out-setup.exe" -Portable "$out.zip" -Payload $out
+    }
     $stage = @('--portable', "$out.zip")
     if ($InstallerCompiler) { $stage += @('--setup', "$out-setup.exe") }
     python -B scripts/stage_downloads.py @stage

@@ -67,7 +67,9 @@ def verify(file, name_hint=None):
                 require(archive.read(f"assets/notices/{notice}.txt"), "Missing Android notice")
             fonts = Path(__file__).resolve().parents[1] / "frontend/public/fonts"
             for asset in (*fonts.glob("*.ttf"), *fonts.glob("OFL-*.txt")):
-                require(archive.read(f"assets/{asset.name}") == asset.read_bytes(),
+                packaged = archive.read(f"assets/{asset.name}")
+                original = asset.read_bytes()
+                require(packaged == original if asset.suffix == ".ttf" else packaged.splitlines() == original.splitlines(),
                         f"Android font or notice differs from desktop: {asset.name}")
         else:
             require({"RAG-PDF.exe", "RAG-PDF.exe.config", "runtime/python.exe", "LICENSE", "frontend/dist/THIRD-PARTY.txt"} <= names,

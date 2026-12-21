@@ -1,6 +1,7 @@
 name: Product pull request checks
 
 on:
+  workflow_call:
   pull_request:
     branches:
       - main
@@ -101,7 +102,7 @@ jobs:
   backend-checks:
     name: Backend tests and Python static analysis
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 35
     env:
       PYTHONDONTWRITEBYTECODE: "1"
       PIP_DISABLE_PIP_VERSION_CHECK: "1"
@@ -117,7 +118,9 @@ jobs:
           python-version: "3.10.22"
 
       - name: Install pinned backend CI dependencies
-        run: python -m pip install --no-input -r requirements/research-ci.txt
+        run: |
+          python -m pip install --no-input -r requirements/research-ci.txt pillow==12.3.0
+          python -m pip install --no-input --index-url https://download.pytorch.org/whl/cpu torch==2.5.1+cpu
 
       - name: Cache pinned tokenizer data before offline tests
         env:
@@ -129,22 +132,7 @@ jobs:
           TIKTOKEN_CACHE_DIR: ${{ runner.temp }}/tiktoken-cache
         run: >-
           python -m pytest -p no:cacheprovider -q
-          tests/unit/test_api_schemas.py
-          tests/unit/test_bm25.py
-          tests/unit/test_context_contracts.py
-          tests/unit/test_fusion_engine.py
-          tests/unit/test_index_inventory.py
-          tests/unit/test_index_writer_lease.py
-          tests/unit/test_ingestion_chunking.py
-          tests/unit/test_manifest.py
-          tests/unit/test_model_lifecycle.py
-          tests/unit/test_paths_and_fingerprint.py
-          tests/unit/test_retrieval_contracts.py
-          tests/unit/test_run_plans.py
-          tests/unit/test_general_chat.py
-          tests/unit/test_generation_contracts.py
-          tests/unit/test_mode_aware_retrieval.py
-          tests/unit/test_remediation_phase2.py
+          tests/unit
           tests/integration/test_chroma_store.py
           tests/integration/test_ask_api.py
           tests/integration/test_general_chat_api.py

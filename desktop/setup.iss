@@ -4,6 +4,7 @@ AppName=RAG-PDF
 AppVersion=1.1.0
 LicenseFile=..\LICENSE
 VersionInfoVersion=1.1.0.0
+VersionInfoDescription=RAG-PDF payload {#PortableSHA}
 DefaultDirName={autopf}\RAG-PDF
 DefaultGroupName=RAG-PDF
 PrivilegesRequired=lowest
