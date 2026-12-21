@@ -341,3 +341,30 @@ test("BH-03: a value you edited is replaced only after you say so", async ({ pag
   await ask.getByRole("button", { name: "Replace" }).click();
   await expect(cell).not.toContainText("Curiosity, my wording", { timeout: 30_000 });
 });
+
+test.use({ video: process.env.RAG_PDF_RECORD ? "on" : "off" });
+test.describe("reading position", () => {
+  test("following a citation keeps an exact return point", async ({ page }) => {
+    await openReader(page);
+    const found = page.locator('.pdf-page[data-page="1"] .region-found').first();
+    await expect(found).toBeAttached();
+    const box = await found.boundingBox();
+    if (!box) throw new Error("No figure");
+    await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
+    await page.getByRole("toolbar", { name: "Selected area" }).getByRole("button", { name: "Explain", exact: true }).click();
+    await answered(page);
+    const reader = page.locator(".reader__doc .pdf-view");
+    await reader.evaluate(node => { node.dispatchEvent(new WheelEvent("wheel")); node.scrollTop = 630; });
+    await expect.poll(() => reader.evaluate(node => node.scrollTop)).toBe(630);
+    await page.locator(".message--assistant").last().locator(".source-chip", { hasText: "Figure" }).click();
+    const back = page.getByRole("button", { name: /Return to page/ });
+    await expect(back).toBeVisible();
+    await expect.poll(() => reader.evaluate(node => node.scrollTop)).toBeLessThan(600);
+    if (process.env.RAG_PDF_RECORD) await page.screenshot({ path: "../.local-temp/reader-return.png" });
+    await back.focus();
+    await page.keyboard.press("Enter");
+    await expect(back).toHaveCount(0);
+    await expect.poll(() => reader.evaluate(node => Math.abs(node.scrollTop - 630))).toBeLessThan(2);
+    await expect(reader).toBeFocused();
+  });
+});

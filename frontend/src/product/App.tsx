@@ -19,10 +19,12 @@ import { ReaderScreen } from "./viewer/ReaderScreen";
 const SIDEBAR_KEY = "rag-pdf.sidebar";
 
 function ServerBanner() {
+  const { pathname } = useLocation();
   const { statusError, status } = useAppData();
   if (statusError) return <div className="banner banner--error" role="alert"><Icon name="alert" size={15} />{statusError}</div>;
-  if (status && !status.ollama.reachable) {
-    return <div className="banner" role="status"><Icon name="alert" size={15} />Ollama isn’t running. Answers and indexing resume when it starts. <Link to="/settings">Details</Link></div>;
+  // Settings is where it is fixed; the new-chat home already says it in its setup card and under the message box.
+  if (pathname !== "/settings" && pathname !== "/" && status && !status.generation?.model && !status.ollama.reachable) {
+    return <div className="banner" role="status"><Icon name="alert" size={15} />Ollama isn’t running. {status.keyword_only ? "Keyword search is available." : /^(onnx|cloud|research):/.test(status.embedding_model.name ?? "") ? "Search is available." : "Answers and indexing resume when it starts."} <Link to="/settings">Details</Link></div>;
   }
   return null;
 }

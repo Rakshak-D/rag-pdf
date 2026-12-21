@@ -36,6 +36,9 @@ def test_browser_session_boundary():
     assert client.get("/api/status", headers=[*headers.items(), ("Origin", ORIGIN)]).status_code == 403
     for blocked in ["/api/v1/status", "/bootstrap-api/jobs", "/", "/api/%76%31/status"]:
         assert client.get(blocked, headers=headers).status_code == 403
+    for private in ("/api/generation", "/api/generation/models"):
+        assert client.put(private, headers=headers, json={"provider": "xAI"}).status_code == 403
+        assert client.post(private, headers=headers, json={"provider": "xAI"}).status_code == 403
     assert client.delete(path, headers=headers).status_code == 204
     assert client.get("/api/status", headers=headers).status_code == 401
     headers["Authorization"] = "Pair " + engine.code.decode()
@@ -43,8 +46,41 @@ def test_browser_session_boundary():
     assert client.post(path, headers=headers).status_code == 401
     headers["Authorization"] = "Pair " + engine.code.decode()
     headers["Authorization"] = "Bearer " + client.post(path, headers=headers).json()["token"]
+    assert client.get("/api/status", headers=headers).json()["ready"]
+    assert client.put("/api/generation", headers=headers, json={}).status_code == 403
     engine.deadline = 0
     assert client.get("/api/status", headers=headers).status_code == 401
+
+
+def test_recover_without_pagehide_and_rotate_only_on_proof():
+    engine = PairedEngine(SimpleNamespace(app_state=None))
+    engine.issue()
+    client = TestClient(engine, base_url="http://127.0.0.1:5173")
+    headers = {"Origin": ORIGIN, "X-RAG-PDF": "1", "Authorization": "Pair request"}
+
+    def exchange(code):
+        return client.post("/api/pair", headers={**headers, "Authorization": "Pair " + code.decode()})
+
+    old = exchange(engine.code).json()["token"]
+    expiry = engine.deadline
+    path = "/api/pair/code"
+    assert client.post(path, headers={**headers, "Origin": "https://other.example"}).status_code == 403
+    assert client.post(path, headers={**headers, "X-RAG-PDF": "0"}).status_code == 403
+    assert not engine.code
+    response = client.post(path, headers=headers)
+    assert response.status_code == 204 and not response.content
+    assert engine.token.decode() == old and engine.deadline == expiry
+    code = engine.code
+    client.post(path, headers=headers)
+    assert engine.code == code
+    engine.code_deadline = 0
+    assert exchange(code).status_code == 401 and engine.token.decode() == old
+    client.post(path, headers=headers)
+    replacement = engine.code
+    assert exchange(replacement).json()["token"] != old
+    assert exchange(replacement).status_code == 401
+    assert client.delete("/api/pair", headers={**headers, "Authorization": "Bearer " + old}).status_code == 401
+    assert engine.token
 
 
 def test_paired_model_gate_checks_before_sending_input():

@@ -19,6 +19,7 @@ import workerUrl from "pdfjs-dist/build/pdf.worker.min.mjs?url";
 GlobalWorkerOptions.workerSrc = workerUrl;
 
 export interface Highlight {
+  quote?: string | undefined;
   page: number;
   rects: number[][];
   /** The evidence is a picture: outline it instead of washing over it. */
@@ -27,14 +28,21 @@ export interface Highlight {
   shape?: number[][] | undefined;
   /** Searched but not cited: marked differently from evidence. */
   searched?: boolean;
+  /** Quietly dim the rest of the page so the passage stands out (a cited passage in the source panel). */
+  lens?: boolean;
 }
 
+export interface ReadingSpot { page: number; fraction: number }
 export interface PdfViewHandle {
+  spot: () => ReadingSpot | null;
+  restore: (spot: ReadingSpot) => void;
   scrollToPage: (page: number, behavior?: ScrollBehavior) => void;
   /** Scroll so a PDF-space rectangle on `page` sits in the upper third of the view. */
   scrollToRect: (page: number, rect: number[] | undefined, behavior?: ScrollBehavior) => void;
   /** Go to an outline entry or a page: it stays the current place until the reader scrolls. */
   jumpTo: (anchor: Anchor) => void;
+  /** Width of a page in PDF points (the first page's), or 0 before the document has loaded. */
+  pageWidth: () => number;
 }
 
 /** A saved highlight drawn on its page. */
@@ -171,18 +179,21 @@ function usePdf(url: string): LoadState {
 }
 
 interface PageProps {
+  density: number;
   pdf: PDFDocumentProxy;
   page: number;
   scale: number;
   base: { width: number; height: number };
   render: boolean;
   highlight: number[][] | null;
+  phrase?: string | undefined;
   pageCount: number;
   marks: Mark[];
   onMarkClick: ((id: string) => void) | undefined;
   viewports: Map<number, Viewport>;
   highlightFigure: boolean;
   highlightSearched: boolean;
+  highlightLens: boolean;
   highlightShape: number[][] | undefined;
   collected: CollectedMark[];
   regions: RegionControls | undefined;
@@ -190,8 +201,59 @@ interface PageProps {
   current: boolean;
 }
 
-function PdfPage({ pdf, page, scale, base, render, highlight, pageCount, marks, onMarkClick, viewports, highlightFigure, highlightSearched, highlightShape, collected, regions, current }: PageProps) {
+/** A soft spotlight: everything but the evidence is dimmed a little. One element, so it costs nothing while scrolling. */
+function PageLens({ boxes }: { boxes: Array<{ left: number; top: number; width: number; height: number }> }) {
+  const left = Math.min(...boxes.map((box) => box.left));
+  const top = Math.min(...boxes.map((box) => box.top));
+  const right = Math.max(...boxes.map((box) => box.left + box.width));
+  const bottom = Math.max(...boxes.map((box) => box.top + box.height));
+  const pad = 10;
+  return (
+    <div className="pdf-page__lens" aria-hidden="true">
+      <div className="pdf-page__lens-hole" style={{ left: left - pad, top: top - pad, width: right - left + pad * 2, height: bottom - top + pad * 2 }} />
+    </div>
+  );
+}
+
+// Only refine a unique text-layer quote inside the cited PDF coordinates.
+function alignedQuote(layer: HTMLElement, phrase: string, bounds: Array<{left:number; top:number; width:number; height:number}>) {
+  if (phrase.length < 16 || phrase.length > 1000) return null;
+  const tokens = (s: string) => s.normalize("NFKC").replace(/\s+/gu, "");
+  const target = tokens(phrase);
+  const spans: Array<{node:Text; start:number; text:string}> = [];
+  let joined = "";
+  const walk = document.createTreeWalker(layer, NodeFilter.SHOW_TEXT);
+  for (let node = walk.nextNode(); node; node = walk.nextNode()) {
+    const text = tokens(node.nodeValue ?? "");
+    if (text) spans.push({ node: node as Text, start: joined.length, text });
+    joined += text;
+  }
+  const start = joined.indexOf(target);
+  if (start < 0 || joined.lastIndexOf(target) !== start || target.length < 12) return null;
+  const end = start + target.length;
+  const origin = layer.getBoundingClientRect();
+  const boxes = [];
+  for (const span of spans) {
+    if (span.start >= end || span.start + span.text.length <= start) continue;
+    const raw = span.node.data;
+    if (raw.normalize("NFKC") !== raw) return null;
+    const offsets = Array.from(raw.matchAll(/\S/g), match => match.index!);
+    const range = document.createRange();
+    range.setStart(span.node, offsets[Math.max(0, start - span.start)]!);
+    range.setEnd(span.node, offsets[Math.min(span.text.length, end - span.start) - 1]! + 1);
+    for (const r of Array.from(range.getClientRects())) {
+      const left = r.left - origin.left, top = r.top - origin.top;
+      const x = left + r.width / 2, y = top + r.height / 2;
+      if (!bounds.some(b => x >= b.left - 2 && x <= b.left+b.width+2 && y >= b.top-2 && y <= b.top+b.height+2)) return null;
+      if (r.width && r.height) boxes.push({left,top,width:r.width,height:r.height});
+    }
+  }
+  return boxes.length ? boxes : null;
+}
+
+function PdfPage({ phrase, density, pdf, page, scale, base, render, highlight, pageCount, marks, onMarkClick, viewports, highlightFigure, highlightSearched, highlightLens, highlightShape, collected, regions, current }: PageProps) {
   const sectionRef = useRef<HTMLElement>(null);
+  const [layerRevision, redraw] = useState(0);
   const [found, setFound] = useState<PageRegion[]>([]);
   const [wanted, setWanted] = useState(false);
   const [hovered, setHovered] = useState(-1);
@@ -217,6 +279,7 @@ function PdfPage({ pdf, page, scale, base, render, highlight, pageCount, marks, 
 
   useEffect(() => {
     if (!render) return undefined;
+    setFailed(false);
     let active = true;
     let task: RenderTask | null = null;
     let layer: TextLayer | null = null;
@@ -232,11 +295,15 @@ function PdfPage({ pdf, page, scale, base, render, highlight, pageCount, marks, 
         const canvas = canvasRef.current;
         const text = textRef.current;
         if (!canvas || !text) return;
-        const ratio = Math.min(window.devicePixelRatio || 1, 2, Math.sqrt(MAX_CANVAS_PIXELS / Math.max(1, viewport.width * viewport.height)));
-        canvas.width = Math.floor(viewport.width * ratio);
-        canvas.height = Math.floor(viewport.height * ratio);
-        canvas.style.width = `${Math.floor(viewport.width)}px`;
-        canvas.style.height = `${Math.floor(viewport.height)}px`;
+        const memory = (navigator as Navigator & { deviceMemory?: number }).deviceMemory;
+        const budget = memory && memory <= 4 ? MAX_CANVAS_PIXELS / 2 : MAX_CANVAS_PIXELS;
+        const ratio = Math.min(density, 8192 / Math.max(viewport.width, viewport.height),
+          Math.sqrt(budget / Math.max(1, viewport.width * viewport.height)));
+        canvas.width = Math.max(1, Math.round(viewport.width * ratio));
+        canvas.height = Math.max(1, Math.round(viewport.height * ratio));
+        // Keep CSS and evidence in viewport coordinates. Round only the backing store.
+        canvas.style.width = `${viewport.width}px`;
+        canvas.style.height = `${viewport.height}px`;
         const context = canvas.getContext("2d", { alpha: false });
         if (!context) throw new Error("canvas unavailable");
         task = pdfPage.render({
@@ -244,7 +311,7 @@ function PdfPage({ pdf, page, scale, base, render, highlight, pageCount, marks, 
           canvasContext: context,
           viewport,
           annotationMode: AnnotationMode.DISABLE,
-          ...(ratio === 1 ? {} : { transform: [ratio, 0, 0, ratio, 0, 0] }),
+          transform: [canvas.width / viewport.width, 0, 0, canvas.height / viewport.height, 0, 0],
         });
         await task.promise;
         if (!active) return;
@@ -252,10 +319,13 @@ function PdfPage({ pdf, page, scale, base, render, highlight, pageCount, marks, 
         text.style.setProperty("--total-scale-factor", String(scale));
         text.style.setProperty("--scale-round-x", "1px");
         text.style.setProperty("--scale-round-y", "1px");
-        layer = new TextLayer({ textContentSource: await pdfPage.getTextContent(), container: text, viewport });
+        const textContentSource = await pdfPage.getTextContent();
+        if (!active) return;
+        layer = new TextLayer({ textContentSource, container: text, viewport });
         await layer.render();
         if (!active) return;
         unbind = bindTextSelection(text);
+        redraw(n => n + 1);
       } catch (error) {
         if (active && !(error instanceof Error && error.name === "RenderingCancelledException")) setFailed(true);
       }
@@ -270,7 +340,7 @@ function PdfPage({ pdf, page, scale, base, render, highlight, pageCount, marks, 
       if (canvas) { canvas.width = 0; canvas.height = 0; }
       textRef.current?.replaceChildren();
     };
-  }, [pdf, page, scale, render, viewports]);
+  }, [pdf, page, scale, render, viewports, density]);
 
   useEffect(() => {
     if (!highlight || !highlight.length) { setBoxes([]); return; }
@@ -279,13 +349,18 @@ function PdfPage({ pdf, page, scale, base, render, highlight, pageCount, marks, 
       proxy.current = pdfPage;
       if (!active) return;
       const viewport = pdfPage.getViewport({ scale });
-      setBoxes(highlight.filter((rect) => rect.length >= 4).map((rect) => {
+      const broad = highlight.filter((rect) => rect.length >= 4).map((rect) => {
         const box = toViewportRect(viewport, rect);
-        return { left: box.left - 2, top: box.top - 2, width: box.width + 4, height: box.height + 4 };
-      }));
+        const left = Math.max(0, box.left);
+        const top = Math.max(0, box.top);
+        return { left, top, width: Math.max(0, Math.min(viewport.width, box.left + box.width) - left),
+          height: Math.max(0, Math.min(viewport.height, box.top + box.height) - top) };
+      });
+      const precise = phrase && textRef.current ? alignedQuote(textRef.current, phrase, broad) : null;
+      setBoxes(precise ?? broad);
     });
     return () => { active = false; };
-  }, [highlight, pdf, page, scale]);
+  }, [highlight, pdf, page, scale, phrase, layerRevision]);
 
   const [markBoxes, setMarkBoxes] = useState<Array<{ id: string; color: string; active: boolean; figure: boolean; boxes: Array<{ left: number; top: number; width: number; height: number }> }>>([]);
   useEffect(() => {
@@ -449,6 +524,7 @@ function PdfPage({ pdf, page, scale, base, render, highlight, pageCount, marks, 
       {drawn.highlight ? (
         <svg className="pdf-outline pdf-outline--evidence" width={width} height={height} data-evidence="first" aria-hidden="true"><polygon points={drawn.highlight} /></svg>
       ) : null}
+      {highlightLens && !drawn.highlight && boxes.length ? <PageLens boxes={boxes} /> : null}
       {!drawn.highlight && boxes.map((box, index) => (
         <div key={index} className={`pdf-page__highlight${highlightFigure ? " pdf-page__highlight--figure" : ""}${highlightSearched ? " pdf-page__highlight--searched" : ""}`} style={box}
           data-evidence={index === 0 ? "first" : undefined} aria-hidden="true" />
@@ -491,6 +567,14 @@ export const PdfView = forwardRef<PdfViewHandle, PdfViewProps>(function PdfView(
 ) {
   const [inView, setInView] = useState(initialPage);
   const state = usePdf(url);
+  const [density, setDensity] = useState(() => window.devicePixelRatio || 1);
+  useEffect(() => {
+    // A monitor move can change the raster scale without changing the layout.
+    const query = window.matchMedia?.(`(resolution: ${density}dppx)`);
+    const sync = () => setDensity(window.devicePixelRatio || 1);
+    query?.addEventListener?.("change", sync);
+    return () => query?.removeEventListener?.("change", sync);
+  }, [density]);
   const viewports = useRef(new Map<number, Viewport>()).current;
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -525,18 +609,22 @@ export const PdfView = forwardRef<PdfViewHandle, PdfViewProps>(function PdfView(
   const pageElement = (page: number) => scroller.current?.querySelector<HTMLElement>(`[data-page="${page}"]`) ?? null;
 
   /** Scroll a target into place at the current scale. */
+  const scrollRequest = useRef(0);
   const apply = useCallback(async (target: Target, behavior: ScrollBehavior) => {
     const root = scroller.current;
+    const request = ++scrollRequest.current;
     const element = pageElement(target.page);
     if (!root || !element || state.kind !== "ready") return;
     let top = element.offsetTop - 12;
     // With the whole page in view, a citation is shown as the page itself, nothing cut off.
     if (target.rect && target.rect.length >= 4 && !(fitMode === "page" && target.align === "third" && element.offsetHeight <= root.clientHeight)) {
       const pdfPage = await state.pdf.getPage(target.page);
+      if (request !== scrollRequest.current || pinned.current !== target || scroller.current !== root) return;
       const box = toViewportRect(pdfPage.getViewport({ scale }), target.rect);
       top = element.offsetTop + box.top - (target.align === "third" ? root.clientHeight / 3 : Math.min(20, readingLine(root.clientHeight) / 2));
     }
-    root.scrollTo({ top: Math.max(0, top), behavior });
+    const reduce = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    root.scrollTo({ top: Math.max(0, top), behavior: reduce ? "instant" : behavior });
   }, [state, scale, fitMode]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Reported through a ref, so scrolling never re-binds listeners.
@@ -578,15 +666,37 @@ export const PdfView = forwardRef<PdfViewHandle, PdfViewProps>(function PdfView(
     pinned.current = target;
     announce(target.page, target.key || null);
     // Gliding across many pages would draw every one of them on the way.
-    const far = Math.abs(target.page - (place.current?.page ?? target.page)) > 2;
+    // Outline navigation updates the page field immediately. Bring the sheet into
+    // view synchronously even when its precise PDF coordinates are still loading.
+    const distance = Math.abs(target.page - (place.current?.page ?? initialPage));
+    const far = distance > 2 || (target.align === "top" && distance > 0);
+    if (far && target.rect) {
+      const element = pageElement(target.page);
+      if (element) scroller.current?.scrollTo({ top: Math.max(0, element.offsetTop - 12), behavior: "instant" });
+    }
     void apply(target, far ? "auto" : behavior);
-  }, [apply]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [apply, initialPage]); // eslint-disable-line react-hooks/exhaustive-deps
 
   useImperativeHandle(ref, () => ({
     scrollToPage: (page: number, behavior: ScrollBehavior = "auto") => go({ key: "", page, align: "top" }, behavior),
     scrollToRect: (page: number, rect: number[] | undefined, behavior: ScrollBehavior = "smooth") => go({ key: "", page, rect, align: "third" }, behavior),
+    spot: () => place.current,
+    restore: (spot: ReadingSpot) => {
+      const root = scroller.current;
+      const sheet = pageElement(spot.page);
+      if (!root || !sheet) return;
+      ++scrollRequest.current;
+      pinned.current = null;
+      settling.current = 0;
+      const near = Math.abs(spot.page - currentPage.current) <= 2;
+      const motion = !window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+      root.scrollTo({ top: sheet.offsetTop + spot.fraction * sheet.offsetHeight - readingLine(root.clientHeight),
+        behavior: motion && near ? "smooth" : "instant" });
+      root.focus({ preventScroll: true });
+    },
     jumpTo: (anchor: Anchor) => go({ ...anchor, align: "top" }, "smooth"),
-  }), [go]);
+    pageWidth: () => (state.kind === "ready" ? state.base.width : 0),
+  }), [go, state]);
 
   useEffect(() => {
     const root = scroller.current;
@@ -727,6 +837,7 @@ export const PdfView = forwardRef<PdfViewHandle, PdfViewProps>(function PdfView(
         <div className="pdf-view__pages">
           {Array.from({ length: pageCount }, (_, index) => index + 1).map((page) => (
             <PdfPage
+              density={density}
               key={page}
               pdf={state.pdf}
               page={page}
@@ -734,12 +845,14 @@ export const PdfView = forwardRef<PdfViewHandle, PdfViewProps>(function PdfView(
               base={base}
               pageCount={pageCount}
               render={visible.has(page)}
+              phrase={highlight?.page === page && !highlight.figure ? highlight.quote : undefined}
               highlight={highlight && highlight.page === page ? highlight.rects : null}
               marks={marksByPage.get(page) ?? NO_MARKS}
               onMarkClick={onMarkClick}
               viewports={viewports}
               highlightFigure={Boolean(highlight?.figure)}
               highlightSearched={Boolean(highlight?.searched)}
+              highlightLens={Boolean(highlight?.lens)}
               highlightShape={highlight?.page === page ? highlight.shape : undefined}
               collected={collectedByPage.get(page) ?? NO_COLLECTED}
               regions={regions}

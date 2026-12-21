@@ -54,7 +54,7 @@ export function Sidebar({ onNavigate, collapsed, onToggle }: { onNavigate: () =>
   }, [conversations, filter]);
   const processing = documents.filter((doc) => doc.status === "queued" || doc.status === "processing").length;
   const answering = [...live.values()].some((item) => ["sending", "thinking", "writing"].includes(item.phase));
-  const ollamaDown = status !== null && !status.ollama.reachable;
+  const ollamaDown = status !== null && !status.generation?.model && !status.ollama.reachable;
   const model = status?.chat_model.name?.replace(/:latest$/, "") ?? null;
   const modelState = status === null ? "unknown" : ollamaDown ? "down" : model ? "ok" : "missing";
 

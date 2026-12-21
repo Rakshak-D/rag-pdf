@@ -30,7 +30,7 @@ export function MemorySection({ enabled, onEnabled }: { enabled: boolean; onEnab
       <div className="setting">
         <div className="setting__text">
           <label className="setting__label" htmlFor="memory-on">Use memory</label>
-          <span className="setting__help">Only what you save here is remembered. It is given to answers that don't use documents, and stays on this computer.</span>
+          <span className="setting__help">Only local general chat uses these entries. Earlier answers can still appear in chat history sent to a cloud provider.</span>
         </div>
         <div className="setting__control">
           <label className="switch"><input id="memory-on" type="checkbox" role="switch" checked={enabled} onChange={(event) => onEnabled(event.target.checked)} /><span aria-hidden="true" /></label>

@@ -48,6 +48,7 @@ class Settings:
     retrieval_mode: str | None = None
     #: The picture model in specialized mode.
     visual_model: str | None = None
+    keyword_only: bool = False
 
     def validate(self) -> "Settings":
         for name in ("chat_model", "embedding_model", "vision_model", "visual_model"):
@@ -65,6 +66,8 @@ class Settings:
             raise SettingsError("retrieval_mode")
         if self.thinking not in THINKING_CHOICES:
             raise SettingsError("thinking")
+        if not isinstance(self.keyword_only, bool):
+            raise SettingsError("keyword_only")
         if not isinstance(self.memory_enabled, bool):
             raise SettingsError("memory_enabled")
         if not isinstance(self.keep_alive, str) or not _KEEP_ALIVE.fullmatch(self.keep_alive):
@@ -81,7 +84,11 @@ class SettingsStore:
 
     def get(self) -> Settings:
         with self._db.connect() as conn:
-            rows = conn.execute("SELECT key, value FROM settings WHERE key LIKE 'user.%'").fetchall()
+            return self.get_in(conn)
+
+    @staticmethod
+    def get_in(conn) -> Settings:
+        rows = conn.execute("SELECT key, value FROM settings WHERE key LIKE 'user.%'").fetchall()
         values: dict[str, Any] = {}
         for row in rows:
             name = row["key"].removeprefix("user.")
@@ -101,18 +108,21 @@ class SettingsStore:
             return Settings(**clean)
 
     def update(self, changes: dict[str, Any]) -> Settings:
+        with self._db.transaction() as conn:
+            return self.update_in(conn, changes)
+
+    def update_in(self, conn, changes: dict[str, Any]) -> Settings:
         unknown = set(changes) - _FIELDS
         if unknown:
             raise SettingsError(sorted(unknown)[0])
-        current = asdict(self.get())
+        current = asdict(self.get_in(conn))
         current.update(changes)
         updated = Settings(**current).validate()
-        with self._db.transaction() as conn:
-            for name in changes:
-                conn.execute(
-                    "INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
-                    (f"user.{name}", dumps(getattr(updated, name))),
-                )
+        for name in changes:
+            conn.execute(
+                "INSERT INTO settings(key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+                (f"user.{name}", dumps(getattr(updated, name))),
+            )
         return updated
 
 
@@ -135,7 +145,7 @@ def pick_embedding_model(models: list[ModelInfo], preferred: str | None) -> str 
     if preferred:
         return preferred if preferred in names else None
     # Research models are only ever chosen by hand.
-    embedders = [model for model in embedders if not is_research(model.name)]
+    embedders = [model for model in embedders if not is_research(model.name) and not model.name.startswith(("cloud:", "onnx:"))]
     for model in embedders:
         if model.name.split(":")[0] == RECOMMENDED_EMBEDDING_MODEL:
             return model.name

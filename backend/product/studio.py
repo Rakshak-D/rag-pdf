@@ -779,13 +779,13 @@ class Studio:
             return None
         model, installed = await self._chat.chat_model()
         settings = await run_in_threadpool(self._settings.get)
-        searchers = await run_in_threadpool(self._retriever.models)
-        embedder = await run_in_threadpool(active_model, self._db, searchers, settings.embedding_model)
+        searchers = [] if settings.keyword_only else await run_in_threadpool(self._retriever.models)
+        embedder = "" if settings.keyword_only else await run_in_threadpool(active_model, self._db, searchers, settings.embedding_model)
         cell: dict[str, Any] = {"document_id": document_id, "field": field, "status": "failed", "value": "", "verified": False,
                                 "page": None, "quote": "", "rects": [], "model": model, "reason": None}
         if doc.get("status") == "missing":
             cell.update(value="This document was removed.", reason="removed")
-        elif doc.get("status") != "ready" or not doc.get("chunk_count") or not embedder or doc.get("embedding_model") != embedder:
+        elif doc.get("status") != "ready" or not doc.get("chunk_count") or (not settings.keyword_only and (not embedder or doc.get("embedding_model") != embedder)):
             cell.update(value="This document cannot be searched yet.", reason="not_searchable")
         else:
             try:

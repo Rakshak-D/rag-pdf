@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import TYPE_CHECKING, Any, Dict, List, Optional, Tuple
 import hashlib
 import json
 import logging
@@ -28,7 +28,6 @@ from langchain_core.documents import Document
 
 from backend.config.paths import PathContainmentError, resolve_disjoint_paths, resolve_owned_path
 from backend.config.schema import ResolvedRunConfig
-from backend.experiments.run_plan import RunPlan
 from backend.engine.manifest import (
     DocumentManifest,
     ManifestMismatchError,
@@ -37,6 +36,9 @@ from backend.engine.manifest import (
     stage_document_snapshot,
 )
 
+
+if TYPE_CHECKING:
+    from backend.experiments.run_plan import RunPlan
 
 LOGGER = logging.getLogger(__name__)
 
@@ -60,6 +62,8 @@ def _validated_config(config: ResolvedRunConfig) -> ResolvedRunConfig:
 
 
 def _execution_config(config_or_plan: ResolvedRunConfig | RunPlan) -> ResolvedRunConfig:
+    from backend.experiments.run_plan import RunPlan
+
     if isinstance(config_or_plan, RunPlan):
         config_or_plan.verify_integrity()
         config = config_or_plan.resolved_config()
@@ -424,6 +428,8 @@ def extract_pdfs(
     manifest = build_document_manifest(input_dir)
     _reject_duplicate_stems(manifest)
     _validate_image_output_paths(config, storage_root, manifest, image_output_root)
+    from backend.experiments.run_plan import RunPlan
+
     if isinstance(config_or_plan, RunPlan):
         if manifest.content_hash != config_or_plan.document_manifest_hash:
             raise ManifestMismatchError(

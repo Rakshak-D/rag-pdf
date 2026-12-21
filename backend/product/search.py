@@ -44,14 +44,14 @@ class Search:
         self._retriever = retriever
         self._settings = settings
 
-    def run(self, query: str, scope: str = "all", limit: int = 30) -> dict[str, Any]:
+    def run(self, query: str, scope: str = "all", limit: int = 30, *, allow_cloud: bool = True) -> dict[str, Any]:
         query = " ".join(query.split())[:MAX_QUERY]
         result: dict[str, Any] = {"query": query, "terms": terms(query), "passages": [], "documents": [],
                                   "conversations": [], "notes": [], "semantic": False}
         if not query:
             return result
         if scope in {"all", "passages"}:
-            result["passages"], result["semantic"] = self.passages(query, limit)
+            result["passages"], result["semantic"] = self.passages(query, limit, allow_cloud=allow_cloud)
         if scope in {"all", "documents"}:
             result["documents"] = self.documents(query)
         if scope in {"all", "conversations"}:
@@ -60,7 +60,7 @@ class Search:
             result["notes"] = self.notes(query)
         return result
 
-    def passages(self, query: str, limit: int) -> tuple[list[dict[str, Any]], bool]:
+    def passages(self, query: str, limit: int, *, allow_cloud: bool = True) -> tuple[list[dict[str, Any]], bool]:
         with self._db.connect() as conn:
             ready = [public_document(row) for row in conn.execute(
                 f"SELECT {DOCUMENT_COLUMNS} FROM documents d WHERE d.status = 'ready' AND d.chunk_count > 0")]
@@ -68,9 +68,9 @@ class Search:
             return [], False
         try:
             settings = self._settings.get()
-            embedder = active_model(self._db, self._retriever.models(), settings.embedding_model)
+            embedder = None if settings.keyword_only else active_model(self._db, self._retriever.models(), settings.embedding_model)
             embedded = [doc for doc in ready if embedder and doc["embedding_model"] == embedder]
-            if embedder and embedded:
+            if embedder and embedded and (allow_cloud or not embedder.startswith("cloud:")):
                 hits = self._retriever.search([query], embedded, embedder, limit * 2, balanced=False)
                 ids = {doc["id"] for doc in embedded}
                 rest = [doc for doc in ready if doc["id"] not in ids]

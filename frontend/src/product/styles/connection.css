@@ -34,3 +34,4 @@
 .pairing input:focus-visible { outline: 2px solid var(--ink); outline-offset: 2px; }
 .sidebar__bottom button.model-status { width: 100%; background: transparent; border: 0; cursor: pointer; }
 .sidebar__bottom button.model-status:hover { background: var(--desk-2); }
+.pairing form > button { margin-top: .75rem; }

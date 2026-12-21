@@ -29,6 +29,7 @@ from starlette.concurrency import run_in_threadpool
 from . import evidence, figures, thinking
 from .db import Database, dumps, loads, now
 from .library import DOCUMENT_COLUMNS, LibraryError, public_document, valid_document_id
+from .generation import Generation
 from .memory import Memory
 from .ollama import OllamaClient, OllamaError
 from .picture_search import PictureSearch
@@ -218,6 +219,186 @@ def normalize_citations(text: str, count: int) -> tuple[str, list[int]]:
         return normalized, cited
     remaining = {int(n) for n in re.findall(r"\[(\d{1,2})\]", stripped)}
     return stripped, [n for n in cited if n in remaining]
+
+
+_MEASURE = re.compile(
+    r"(?<![\w.,+-])([+-]?\d+(?:[.,]\d+)*)\s*(kilowatts?|watts?|kWh|kW|W|MW|kg|mg|km|cm|mm|Hz|MHz|GHz|mL|MPa|%)(?!\w)"
+)
+_MARKERS = re.compile(r"(?:\[\d{1,2}\])+")
+
+
+def _measurements(text: str) -> set[tuple[str, str]]:
+    aliases = {"watt": "W", "watts": "W", "kilowatt": "kW", "kilowatts": "kW"}
+    return {(value, aliases.get(unit, unit)) for value, unit in _MEASURE.findall(text.replace("−", "-"))}
+
+
+def supported_measurements(text: str, sources: list[dict[str, Any]]) -> tuple[str, list[int]]:
+    """Reject explicit numeric mismatches, leaving retrieved rows available as searched."""
+    passages = {s["n"]: _measurements(s["text"]) for s in sources if s.get("kind") != "figure"}
+    cited: list[int] = []
+    start = 0
+
+    def check(match: re.Match[str]) -> str:
+        nonlocal start
+        clause = re.split(r"(?<=[.!?])\s+|[\n;]", text[start:match.start()].rstrip())[-1]
+        values = _measurements(clause)
+        start = match.end()
+        retained = []
+        for marker in re.findall(r"\[(\d{1,2})\]", match.group()):
+            n = int(marker)
+            if values and n in passages and not values.intersection(passages[n]):
+                continue
+            retained.append(f"[{n}]")
+            if n not in cited:
+                cited.append(n)
+        return "".join(retained)
+
+    return _MARKERS.sub(check, text), cited
+
+
+_ROLE = re.compile(
+    r"\b(?:(?P<active>[A-Z][\w'-]*(?:\s+[A-Z][\w'-]*){0,3})\s+"
+    r"(?P<verb>designed|invented|discovered|founded|authored|developed|created|built|wrote|led)\b(?!\s+by\b)"
+    r"|(?P<passive>designed|invented|discovered|founded|authored|developed|created|built|written|led)\s+by\s+"
+    r"(?P<agent>[A-Z][\w'-]*(?:\s+[A-Z][\w'-]*){0,3}))"
+)
+_SUBJECT = re.compile(r"\b([A-Z][\w'-]+)(?:\s+(?:station|array|survey|plant|site))?\s+"
+                      r"(?:produced|reached|generated|recorded|delivered|measured)\b")
+_TIME = re.compile(r"\b(?:noon|midnight|morning|evening|minimum|maximum|(?:19|20)\d\d)\b", re.I)
+
+
+def _roles(text):
+    for match in _ROLE.finditer(text):
+        who = (match["active"] or match["agent"]).casefold()
+        if who in {"it", "the", "they", "he", "she", "we", "this"}:
+            continue
+        verb = match["verb"] or match["passive"]
+        yield who, "written" if verb == "wrote" else verb
+
+
+def _same_qualifiers(claim, line):
+    if bool(re.search(r"\b(?:not|never)\b", claim, re.I)) != bool(re.search(r"\b(?:not|never)\b", line, re.I)):
+        return False
+    return not set(_TIME.findall(claim.lower())) - set(_TIME.findall(line.lower()))
+
+
+def _complete_comparison(answer, cited, sources, question, documents):
+    # Only quote unambiguous measurements present in the approved prompt.
+    if not cited or not re.search(r"\b(?:compare|contrast|versus|vs|both|each)\b", question, re.I):
+        return answer, cited
+    units = {unit for _, unit in _measurements(answer)}
+    if len(units) != 1:
+        return answer, cited
+    unit = next(iter(units))
+    requested = {u for word in re.findall(r"\b\w+\b|%", question)
+                 for _, u in _measurements("1 " + word)}
+    if requested and requested != units:
+        return answer, cited
+    words = set(re.findall(r"\w+", question.casefold()))
+    terms = words - set("what how much the a and at for of by in compare contrast versus vs both each document "
+                        "documents survey surveys output power produced measurements readings results".split())
+    terms -= {w for w in words if _measurements("1 " + w)}
+    groups = {doc["id"]: [] for doc in documents}
+    for source in sources:
+        if source.get("kind") != "figure":
+            groups.setdefault(source.get("document_id", source.get("document_title")), []).append(source)
+    if len(groups) < 2:
+        return answer, cited
+    incomplete = False
+    for group in groups.values():
+        if any(row["n"] in cited for row in group):
+            continue
+        choices = {}
+        for row in group:
+            for line in re.split(r"(?<=[.!?])\s+|\n+", row["text"]):
+                values = _measurements(line)
+                if len(values) != 1 or next(iter(values))[1] != unit or len(line) > 240:
+                    continue
+                if not terms or not terms.issubset(re.findall(r"\w+", line.casefold())):
+                    continue
+                if not _same_qualifiers(question, line) or re.search(r"[\[\]<>*\x60$\\]|https?://", line):
+                    continue
+                choices.setdefault(line.strip(), row)
+        if len(choices) != 1:
+            incomplete = True
+            continue
+        line, row = next(iter(choices.items()))
+        title = re.sub(r"[^\w .-]", " ", row["document_title"])[:120].strip()
+        answer += f"\n\n{title} — Source excerpt\n\n“{line}” [{row['n']}]"
+        row["text"] = line
+        cited.append(row["n"])
+    if incomplete:
+        answer += "\n\nComparison incomplete. Check the remaining documents separately."
+    return answer, cited
+
+
+def verify_answer(text: str, sources: list[dict[str, Any]], question="", documents=()) -> tuple[str, list[int]]:
+    """Ground explicit measurements within a single sentence. Never promote a related hit."""
+    checked, cited = supported_measurements(text, sources)
+    if not _measurements(text) and not any(_roles(text)):
+        return checked, cited
+    abstain = "The documents do not provide enough evidence to verify the claim."
+    if _measurements(text) - _measurements(checked):
+        return abstain, []
+    title_words = {s["n"]: set(re.findall(r"[^\W\d_]{3,}", s.get("document_title", "").lower()))
+                   for s in sources}
+    quotes = {}
+    offset = 0
+    for markers in _MARKERS.finditer(checked):
+        segment = checked[offset:markers.start()].strip()
+        offset = markers.end()
+        values = _measurements(segment)
+        roles = set(_roles(segment))
+        if not values and not roles:
+            continue
+        supported = set()
+        supported_roles = set()
+        matched = set()
+        ids = {int(n) for n in re.findall(r"\d+", markers.group())}
+        for source in sources:
+            number = source["n"]
+            if number not in ids or source.get("kind") == "figure":
+                continue
+            other = set().union(*title_words.values()) - title_words[number]
+            for line in re.split(r"(?<=[.!?])\s+", source["text"]):
+                common = values.intersection(_measurements(line))
+                shared_roles = roles.intersection(_roles(line))
+                if not (common or shared_roles):
+                    continue
+                claim = segment
+                if len(values) > 1 and common:
+                    parts = re.split(r"\s+(?:and|but|while|whereas|versus)\s+|[,;]\s+|(?<=[.!?])\s+", segment,
+                                     flags=re.I)
+                    aligned = [part for part in parts if _measurements(part) & common]
+                    if len(aligned) == 1:
+                        claim = aligned[0]
+                if not _same_qualifiers(claim, line):
+                    continue
+                words = set(re.findall(r"\w+", claim.lower()))
+                location = set(re.findall(r"\w+", line.lower()))
+                if (len(_measurements(claim)) == 1 or roles) and (words & other) - location:
+                    continue
+                if roles:
+                    targets = {token.casefold() for token in re.findall(r"\b[A-Z][a-z]+\b", segment)}
+                    targets -= {"the", "a", "in", "it", "by", "according", "at", "on", "was"}
+                    if targets - location - title_words[number]:
+                        continue
+                subjects = {s.casefold() for s in _SUBJECT.findall(claim)} - {"it", "they", "we", "this"}
+                if len(_measurements(claim)) == 1 and subjects - location - title_words[number]:
+                    continue
+                supported_roles.update(shared_roles)
+                supported.update(common)
+                matched.add(number)
+                quotes.setdefault(number, set()).add(line)
+        if values - supported or roles - supported_roles or ids - matched:
+            return abstain, []
+    if _measurements(checked[offset:]) or any(_roles(checked[offset:])):
+        return abstain, []
+    for source in sources:
+        lines = quotes.get(source["n"], set())
+        if len(lines) == 1:
+            source["text"] = next(iter(lines))
+    return _complete_comparison(checked, cited, sources, question, documents)
 
 
 _LEADING_MARKERS = re.compile(r"(?m)^([ \t]*(?:[-*•]|\d{1,2}[.)])?[ \t]*)(?:\[\d{1,2}\][ \t]*)+")
@@ -544,6 +725,8 @@ class ChatService:
         with self._db.transaction() as conn:
             conn.execute("UPDATE messages SET status = 'stopped' WHERE status = 'streaming'")
         self._ollama = ollama
+        self.generation = Generation(db, getattr(ollama, "local_only", False))
+        self.vision = Generation(db, self.generation.local_only, "vision")
         self._retriever = retriever
         self._settings = settings
         self._slots = asyncio.Semaphore(max_concurrent)
@@ -570,6 +753,13 @@ class ChatService:
                 conn.executemany("UPDATE conversations SET title = ? WHERE id = ? AND title_source = 'auto'",
                                  [(title, conversation_id) for conversation_id, title in titles.items()])
 
+    def _stream(self, model, messages, **kwargs):
+        # Cloud references contain a separator outside the local model name grammar.
+        if model.startswith("Vision · "):
+            return self.vision.stream(model, messages, **kwargs)
+        stream = self.generation.stream if " · " in model else self._ollama.chat_stream
+        return stream(model, messages, **kwargs)
+
     async def complete_json(self, model: str, messages: list[dict[str, Any]], schema: dict[str, Any] | None, *,
                             settings: Settings, max_tokens: int, timeout: float = 240, temperature: float = 0.2,
                             think: bool = False) -> str:
@@ -594,7 +784,7 @@ class ChatService:
 
         async def run() -> str:
             parts: list[str] = []
-            async for item in self._ollama.chat_stream(model, messages, options=options, keep_alive=settings.keep_alive,
+            async for item in self._stream(model, messages, options=options, keep_alive=settings.keep_alive,
                                                        think=mode, format=schema):
                 if "content" in item:
                     parts.append(item["content"])
@@ -678,6 +868,8 @@ class ChatService:
     async def chat_model(self) -> tuple[str, list[Any]]:
         """The chat model to use now, or an OllamaError explaining why there is none."""
         settings = await run_in_threadpool(self._settings.get)
+        if self.generation.reference:
+            return self.generation.reference, []
         installed = await run_in_threadpool(self._ollama.list_models)
         model = pick_chat_model(installed, settings.chat_model)
         if model is None:
@@ -827,10 +1019,19 @@ class ChatService:
     def _history(self, conversation_id: str, before_seq: int) -> list[dict[str, str]]:
         with self._db.connect() as conn:
             rows = conn.execute(
-                "SELECT role, content FROM messages WHERE conversation_id = ? AND seq < ? AND status IN ('complete', 'stopped') "
+                "SELECT role, content, scope FROM messages WHERE conversation_id = ? AND seq < ? AND status IN ('complete', 'stopped') "
                 "AND content != '' ORDER BY seq DESC LIMIT ?", (conversation_id, before_seq, MAX_HISTORY_MESSAGES)
             ).fetchall()
-        history = [{"role": row["role"], "content": row["content"][:2000]} for row in reversed(rows)]
+        # Both sides of a previous exchange can quote a removed PDF. Stop at
+        # the boundary so earlier turns never get joined across a missing pair.
+        allowed = {doc["id"] for doc in self.documents(conversation_id)}
+        history = []
+        for row in rows:
+            scope = loads(row["scope"], None)
+            if not isinstance(scope, list) or not allowed.issuperset(scope):
+                break
+            history.append({"role": row["role"], "content": row["content"][:2000]})
+        history.reverse()
         while history and history[0]["role"] != "user":
             history.pop(0)
         return history
@@ -1109,6 +1310,8 @@ class ChatService:
     async def _title_after(self, conversation_id: str, model: str) -> AsyncIterator[dict[str, Any]]:
         """Titling runs after the answer (never delaying it), with the model that just answered,
         so no other model is loaded. It continues if the browser stops listening."""
+        if " · " in model:
+            return
         task = self.request_title(conversation_id, model)
         if task is None:
             return
@@ -1346,20 +1549,21 @@ class ChatService:
                 finished = True
                 yield {"type": "done", "message": message}
                 return
+            cloud = self.vision.reference if pictures else self.generation.reference
             try:
-                installed = await run_in_threadpool(self._ollama.list_models)
+                installed = [] if cloud else await run_in_threadpool(self._ollama.list_models)
             except OllamaError as exc:
                 yield self._failure(assistant_id, conversation_id, exc.code, exc.message, notices, sources)
                 finished = True
                 return
-            if pictures:
+            if pictures and not cloud:
                 async for found in self.vision_model(installed, settings):
                     if "checking" in found:
                         yield {"type": "status", "stage": "checking_vision", "model": found["checking"]}
                     else:
                         model = found["model"]
             else:
-                model = pick_chat_model(installed, settings.chat_model)
+                model = cloud or pick_chat_model(installed, settings.chat_model)
             if model is None:
                 code = "chat_model_missing" if settings.chat_model else "no_chat_model"
                 message = (f"The selected model {settings.chat_model} is not installed. Choose another in Settings."
@@ -1421,10 +1625,11 @@ class ChatService:
                             {"role": "user", "content": _visual_prompt(question, title, quote["page"], view, page_text),
                              "images": [view["image"]]}]
             elif mode == "documents":
-                searchers = await run_in_threadpool(self._retriever.models)
-                embedder = await run_in_threadpool(active_model, self._db, searchers, settings.embedding_model)
+                searchers = [] if settings.keyword_only else await run_in_threadpool(self._retriever.models)
+                embedder = "" if settings.keyword_only else await run_in_threadpool(active_model, self._db, searchers, settings.embedding_model)
                 searchable = [doc for doc in documents if doc["status"] == "ready" and doc["chunk_count"] > 0
-                              and embedder is not None and doc["embedding_model"] == embedder]
+                              and (settings.keyword_only or (settings.embedding_model or "").startswith(("cloud:", "onnx:"))
+                                   or (embedder is not None and doc["embedding_model"] == embedder))]
                 for doc in documents:
                     if doc in searchable:
                         continue
@@ -1466,7 +1671,7 @@ class ChatService:
                 chosen: list[dict[str, Any]] = []
                 observations: dict[int, str] = {}
                 asked_for_figures = quote is None and self._figures is not None and figures.wants_figures(question)
-                visual = await run_in_threadpool(self._pictures.usable) if self._pictures is not None else None
+                visual = await run_in_threadpool(self._pictures.usable) if self._pictures is not None and not settings.keyword_only else None
                 pending_figures = False
                 if asked_for_figures:
                     async for event in self._find_figures(question, searchable, embedder, hits, installed, searchers, settings,
@@ -1486,6 +1691,13 @@ class ChatService:
                     supporting = await run_in_threadpool(self._related_figures, question, searchable, embedder, hits, visual)
                 figure_chars = sum(len(_figure_entry(0, item, observations.get(index))) + 80 for index, item in enumerate(chosen))
                 hits = _fit_budget(hits, settings, history, figure_chars)
+                if settings.keyword_only and not hits and not chosen:
+                    message = await run_in_threadpool(lambda: self._finish(
+                        assistant_id, conversation_id, content="No matching passages. Try words from the document.",
+                        status="complete", mode=mode, model=None, sources=[], notices=notices))
+                    finished = True
+                    yield {"type": "done", "message": message}
+                    return
                 sources = [_source_payload(index + 1, hit) for index, hit in enumerate(hits)]
                 entries = []
                 for index, item in enumerate(chosen):
@@ -1507,7 +1719,7 @@ class ChatService:
                     finished = True
                     yield {"type": "done", "message": message}
                     return
-                if not recap and settings.memory_enabled and self._memory is not None:
+                if not cloud and not recap and settings.memory_enabled and self._memory is not None:
                     # Memory is only ever given to answers that are not grounded in documents.
                     remembered = await run_in_threadpool(self._memory.for_prompt)
                     if remembered:
@@ -1540,7 +1752,7 @@ class ChatService:
 
             async def produce() -> None:
                 try:
-                    async for item in self._ollama.chat_stream(model, messages, options=options,
+                    async for item in self._stream(model, messages, options=options,
                                                                keep_alive=settings.keep_alive, think=think):
                         queue.put_nowait(("event", item))
                     queue.put_nowait(("end", None))
@@ -1588,8 +1800,13 @@ class ChatService:
                             if mixed_ids is not None:
                                 delta = delta.replace("[", "［")
                             yield {"type": "delta", "text": delta}
-                        elif value.get("done") and value.get("done_reason") == "length":
-                            notices.append({"code": "answer_truncated"})
+                        elif value.get("done"):
+                            if value.get("done_reason") == "length":
+                                notices.append({"code": "answer_truncated"})
+                            tokens_in = value.get("input_tokens", value.get("prompt_eval_count"))
+                            tokens_out = value.get("output_tokens", value.get("eval_count"))
+                            if all(type(count) is int and count >= 0 for count in (tokens_in, tokens_out)):
+                                notices.append({"code": "token_usage", "message": f"{tokens_in} input, {tokens_out} output tokens"})
                     elif kind == "end":
                         break
                     elif kind == "error":
@@ -1616,6 +1833,8 @@ class ChatService:
 
             final, cited = (normalize_citations(content.strip(), len(sources)) if mixed_ids is None
                             else evidence.resolve_mixed_citations(content, mixed_ids, sources))
+            if mixed_ids is None and mode == "documents" and not pictures:
+                final, cited = verify_answer(final, sources, question, documents)
             for source in sources:
                 source["cited"] = source["n"] in cited
             for source in sources:
@@ -1745,7 +1964,7 @@ class ChatService:
             pending = self._pictures is not None and await run_in_threadpool(self._pictures.preparing, ids, visual, embedding_models)
             notices.append({"code": "figures_index_pending" if pending else "no_matching_figure" if ranked else "no_figures_found"})
             return
-        if figures.wants_subject_gallery(question):
+        if figures.wants_subject_gallery(question) or not installed:
             return
         vision: str | None = None
         try:

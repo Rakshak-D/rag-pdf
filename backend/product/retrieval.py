@@ -90,6 +90,11 @@ class Retriever:
             return np.zeros(0, dtype=np.int64), np.zeros((0, 0), dtype=np.float32)
         ids = np.fromiter((row["id"] for row in rows), dtype=np.int64, count=len(rows))
         matrix = np.vstack([np.frombuffer(row["embedding"], dtype=np.float32) for row in rows])
+        # A damaged row must not outrank valid citations. Leave it searchable via FTS.
+        valid = np.isfinite(matrix).all(axis=1) & np.isclose(
+            np.einsum("ij,ij->i", matrix, matrix, dtype=np.float64), 1, atol=0.002)
+        if not valid.all():
+            ids, matrix = ids[valid], matrix[valid]
         with self._lock:
             for stale in [k for k in self._cache if k[0] == document_id and k != key]:
                 old_ids, old_matrix = self._cache.pop(stale)
@@ -126,19 +131,21 @@ class Retriever:
         # promote passages from the other document that merely mention the subject.
         scoped = documents if subject_queries and balanced and len(documents) > 1 else []
         scoped_ranks: list[list[int]] = []
-        # Dense: one embedding call for all query variants.
-        _, query_prefix = embedding_prefixes(model)
-        inputs = [query_prefix + query for query in queries]
-        inputs.extend(f"{query_prefix}{doc['title']}: {queries[0]}" for doc in scoped)
+        query_vectors = []
         identity = ""
-        try:
-            digest = self._ollama.embedding_digest(model)
-            query_vectors = checked_vectors(self._ollama, model, digest, inputs, keep_alive="5m")
-            identity = f"{build_key(model, digest, 'passage-title-v1')}:{query_vectors.shape[1]}"
-        except OllamaError as exc:
-            if exc.code not in {"embedding_model_unavailable", "embedding_model_changed", "invalid_embeddings"}:
-                raise
-            query_vectors = []
+        if model:
+            # Dense: one embedding call for all query variants.
+            _, query_prefix = embedding_prefixes(model)
+            inputs = [query_prefix + query for query in queries]
+            inputs.extend(f"{query_prefix}{doc['title']}: {queries[0]}" for doc in scoped)
+            try:
+                digest = self._ollama.embedding_digest(model)
+                query_vectors = checked_vectors(self._ollama, model, digest, inputs, keep_alive="5m")
+                identity = f"{build_key(model, digest, 'passage-title-v1')}:{query_vectors.shape[1]}"
+            except OllamaError as exc:
+                if not model.startswith(("cloud:", "onnx:")) and exc.code not in {"embedding_model_unavailable", "embedding_model_changed", "invalid_embeddings"}:
+                    raise
+                query_vectors = []
         for weight, raw in zip([1.0] + [0.6] * (len(queries) - 1), query_vectors):
             vector = np.asarray(raw, dtype=np.float32)
             norm = float(np.linalg.norm(vector)) or 1.0

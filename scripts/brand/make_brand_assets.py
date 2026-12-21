@@ -101,6 +101,12 @@ def raster(size: int, *, tile: bool) -> Image.Image:
     return image.resize((size, size), Image.LANCZOS)
 
 
+def windows_icon() -> None:
+    sizes = (16, 20, 24, 32, 40, 48, 64, 80, 96, 128, 256)
+    icons = [raster(size, tile=False) for size in sizes]
+    icons[-1].save(PUBLIC / "favicon.ico", sizes=[icon.size for icon in icons], append_images=icons[:-1])
+
+
 def main() -> None:
     BRAND.mkdir(parents=True, exist_ok=True)
     (PUBLIC / "favicon.svg").write_text(mark_svg(INK, PAPER, adaptive=True), encoding="utf-8", newline="\n")
@@ -108,8 +114,7 @@ def main() -> None:
     (BRAND / "mark-on-dark.svg").write_text(mark_svg(NIGHT_INK, NIGHT_PAPER, size=128), encoding="utf-8", newline="\n")
     (BRAND / "lockup.svg").write_text(lockup_svg(INK, PAPER), encoding="utf-8", newline="\n")
     (BRAND / "lockup-on-dark.svg").write_text(lockup_svg(NIGHT_INK, NIGHT_PAPER), encoding="utf-8", newline="\n")
-    icons = [raster(size, tile=False) for size in (16, 32, 48)]
-    icons[2].save(PUBLIC / "favicon.ico", sizes=[(16, 16), (32, 32), (48, 48)], append_images=icons[:2])
+    windows_icon()
     raster(180, tile=True).save(PUBLIC / "apple-touch-icon.png")
     raster(512, tile=True).save(PUBLIC / "icon-512.png")
     raster(512, tile=True).save(BRAND / "app-icon-512.png")

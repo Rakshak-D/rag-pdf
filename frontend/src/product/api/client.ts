@@ -115,6 +115,12 @@ async function* ndjson<T>(path: string, body: unknown, signal: AbortSignal): Asy
 export const api = {
   status: () => request<AppStatus>("/api/status"),
   settings: () => request<Settings>("/api/settings"),
+  runtime: (action: "start" | "stop") => request<void>("/api/runtime", { method: "POST", body: JSON.stringify({ action }) }),
+  installEncoder: (model: string) => request<void>("/api/generation/compact", { method: "POST", body: JSON.stringify({ model }) }),
+  discover: (body: { provider: string; key: string; refresh: boolean; slot: string }) =>
+    request<Record<string, string>>("/api/generation/models", { method: "POST", body: JSON.stringify({ ...body, details: true }) }),
+  generation: (body: { provider: string; key: string; model: string; slot: string; remove_key?: boolean; authorize_indexing: boolean; authorize_regions: boolean }) =>
+    request("/api/generation", { method: "PUT", body: JSON.stringify(body) }),
   updateSettings: (changes: Partial<Settings>) => request<Settings>("/api/settings", { method: "PUT", body: JSON.stringify(changes) }),
   pullModel: (name: string, signal: AbortSignal) => ndjson<PullEvent>("/api/models/pull", { name }, signal),
 
@@ -184,8 +190,8 @@ export const api = {
   deleteNote: (id: string) => request<void>(`/api/notes/${id}`, { method: "DELETE" }),
   exportNotesUrl: (documentId?: string) => `/api/notes/export${documentId ? `?document_id=${documentId}` : ""}`,
 
-  search: (q: string, scope = "all", signal?: AbortSignal) =>
-    request<SearchResults>(`/api/search?q=${encodeURIComponent(q)}&scope=${scope}`, signal ? { signal } : {}),
+  search: (q: string, scope = "all", signal?: AbortSignal, preview = false) =>
+    request<SearchResults>(`/api/search?q=${encodeURIComponent(q)}&scope=${scope}${preview ? "&preview=1" : ""}`, signal ? { signal } : {}),
 
   overview: (id: string) => request<{ overview: Overview | null }>(`/api/documents/${id}/overview`).then((value) => value.overview),
   makeOverview: (id: string, signal: AbortSignal) => ndjson<ToolEvent<Overview>>(`/api/documents/${id}/overview`, {}, signal),

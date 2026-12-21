@@ -194,7 +194,8 @@ export function ConversationView(props: ConversationViewProps) {
 
   const answering = conversationId ? isAnswering(conversationId) && live !== undefined : false;
   const blockedReason = status === null ? null
-    : !status.ollama.reachable ? "Ollama is not running. Start Ollama to chat."
+    : status.generation?.model ? (status.generation.has_key ? null : "Enter your provider key in Settings.")
+    : !status.ollama.reachable ? "Ollama is not running. Choose an answer provider in Settings."
       : !status.chat_model.name ? "No chat model is available. Choose or install one in Settings." : null;
 
   const ensureConversation = useCallback(async (extra: string[] = []): Promise<string | null> => {
@@ -500,6 +501,7 @@ export function ConversationView(props: ConversationViewProps) {
           onFiles={(files) => void onFiles(files)}
           onPickFromLibrary={() => setPickerOpen(true)}
           blockedReason={blockedReason}
+          setupVisible={home}
           autoFocus={props.autoFocus ?? !conversationId}
           quote={quote}
           titleOf={titleOf}

@@ -13,8 +13,9 @@ describe("Markdown", () => {
     expect(screen.getByRole("heading", { name: "Summary" })).toBeInTheDocument();
     expect(screen.getAllByRole("listitem")).toHaveLength(2);
     expect(screen.getByRole("table")).toBeInTheDocument();
-    const buttons = screen.getAllByRole("button");
+    const buttons = screen.getAllByRole("button", { name: /^Source \d/ });
     expect(buttons.map((button) => button.textContent)).toEqual(["1", "2"]); // [7] points at no source and is dropped
+    expect(screen.getAllByRole("button").map((button) => button.textContent)).toEqual(["1", "2", "Copy", "Expand"]); // the table's own controls
     await userEvent.click(buttons[1]!);
     expect(onCitation).toHaveBeenCalledWith(2);
   });

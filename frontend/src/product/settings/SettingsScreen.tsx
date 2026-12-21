@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { BackupPanel } from "./BackupPanel";
+import { useCallback, useEffect, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { api } from "../api/client";
-import type { ModelInfo, Settings, ThinkingChoice, VisionStatus } from "../api/types";
+import type { Generation, ModelInfo, Settings, ThinkingChoice, VisionStatus } from "../api/types";
 import { MemorySection } from "./MemorySection";
 import { SearchSection } from "./SearchSection";
 import { useAppData } from "../AppData";
@@ -27,7 +28,7 @@ function modelOptions(models: ModelInfo[], configured: string | null, automatic:
   return options;
 }
 
-function Row({ label, help, htmlFor, children, id }: { label: string; help?: string; htmlFor?: string; children: ReactNode; id?: string }) {
+function Row({ label, help, htmlFor, children, id }: { label: string; help?: ReactNode; htmlFor?: string; children: ReactNode; id?: string }) {
   return (
     <div className="setting">
       <div className="setting__text">
@@ -51,33 +52,169 @@ function visionOptions(vision: VisionStatus | null, configured: string | null): 
   return options;
 }
 
+function GenerationForm({ current, slot = "generation", onSaved }: {
+  current: Generation; slot?: "generation" | "vision" | "embedding"; onSaved?: () => void;
+}) {
+  const search = slot === "embedding";
+  const vision = slot === "vision";
+  const label = search ? "Embedding provider" : vision ? "Figure provider" : "Answer provider";
+  const { refreshStatus, notify, status } = useAppData();
+  const [provider, setProvider] = useState(current.provider);
+  const [model, setModel] = useState(current.model);
+  const [secret, setSecret] = useState("");
+  const [metadata, setModels] = useState<Record<string, string>>({});
+  const models = Object.keys(metadata);
+  const [busy, setBusy] = useState(false);
+  const profile = current.profiles?.[provider];
+  const saved = profile?.has_key ?? (provider === current.provider && current.has_key);
+  const [confirmRemove, setConfirmRemove] = useState(false);
+  const [result, setResult] = useState("");
+  const local = provider === "Ollama";
+
+  async function submit(discover: boolean, remove = false) {
+    if (busy) return;
+    setConfirmRemove(false);
+    setResult("");
+    setBusy(true);
+    try {
+      const credentials = { provider, slot, key: remove ? "" : secret.trim(), refresh: true };
+      if (discover) {
+        const ids = await api.discover(credentials);
+        setModels(ids);
+        setResult(Object.keys(ids).length ? "Connected. Model access can vary." : "Connected. No models listed.");
+      } else {
+        await api.generation({ ...credentials, remove_key: remove, model: model.trim(), authorize_indexing: search, authorize_regions: vision });
+        onSaved?.();
+        setSecret("");
+        setModels({});
+        const updated = await refreshStatus(true);
+        if (!updated) notify("Saved. Reload to check the current selection.", "error");
+        else notify(remove ? "Key removed." : local ? "Local selection restored. Saved keys kept." :
+          search ? "Cloud indexing enabled." : "Saved. No test request sent.");
+      }
+    } catch (error) {
+      setResult(errorText(error));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <>
+    <Row label={label} id={slot + "-label"} help={provider !== current.provider ? `Currently using ${current.provider}.` : ""}>
+      <Select label={label} labelledBy={slot + "-label"} value={provider} disabled={busy}
+        options={["Ollama", ...current.providers].map(value => ({ value, label: search && value === "Ollama" ? "Off" : value }))}
+        onChange={value => {
+          setProvider(value);
+          setSecret("");
+          setModels({});
+          setResult("");
+          setConfirmRemove(false);
+          setModel(current.profiles?.[value]?.model ?? (value === current.provider ? current.model : ""));
+        }} />
+    </Row>
+    {!local && <>
+      <Row label="API key" htmlFor={slot + "-key"}
+        help={<span role="status">{result || (profile?.unavailable ? "Saved key unavailable. Replace it or check your Windows account." :
+          saved ? current.persistent ? "Saved for this provider under your Windows account." : "Saved until the engine stops." :
+          current.persistent ? "Not configured. Windows protects saved keys." : "Not configured. Keys last until the engine stops.")}</span>}>
+        <span className="inline-form">
+          <input id={slot + "-key"} type="password" autoComplete="off" disabled={busy} value={secret}
+            placeholder={saved ? "Replace saved key" : "Enter key"} onChange={event => { setSecret(event.target.value); setModels({}); setResult(""); setConfirmRemove(false); }} />
+          <button className="button" disabled={busy || (!saved && !secret.trim())} onClick={() => void submit(true)}>
+            {busy ? "Working…" : models.length ? "Refresh" : "List models"}
+          </button>
+        </span>
+      </Row>
+      {(saved || profile?.unavailable) && !secret && <Row label={confirmRemove ? "Remove this key?" : "Saved key"}
+        help={confirmRemove ? (provider === current.provider ? (search ? "Turn off cloud indexing and remove this key." : "Return to Ollama and remove this key.") :
+          "The active provider will stay selected.") : "Switching providers keeps this key."}>
+        <span className="inline-form">
+          {confirmRemove && <button className="button" disabled={busy} onClick={() => setConfirmRemove(false)}>Cancel</button>}
+          <button className="button" disabled={busy} onClick={() => confirmRemove ? void submit(false, true) : setConfirmRemove(true)}>
+            {confirmRemove ? "Confirm removal" : "Remove key"}
+          </button>
+        </span>
+      </Row>}
+      <Row label="Model ID" htmlFor={slot + "-model"} help={models.includes(model) && metadata[model] || (model && models.length && !models.includes(model) ? "ID not listed. Check access before use." : `Choose a model that supports ${search ? "embeddings" : vision ? "image input" : "chat"}. Listing models does not test access.`)}>
+        <span className="inline-form">
+          <input id={slot + "-model"} list={slot + "-models"} disabled={busy} value={model} spellCheck={false}
+            autoCapitalize="off" onChange={event => setModel(event.target.value)} />
+          <datalist id={slot + "-models"}>{models.map(id => <option key={id} value={id} label={metadata[id] || id} />)}</datalist>
+        </span>
+      </Row>
+      {!search && !vision && !status?.ollama.reachable && !status?.keyword_only && !status?.embedding_model.name &&
+        <p className="setting__note"><a href="#settings-search">Use keyword search</a> to index documents without Ollama.</p>}
+    </>}
+    {(!local || current.provider !== "Ollama") &&
+      <Row label={local ? "Local models" : "Cloud requests"}
+        help={local ? (search ? "Pause cloud indexing and use keyword search if active. Keep saved keys." : "Return to your local model selection.") :
+          search ? `${provider} receives all indexed text, including existing documents, captions and search queries. Indexing and queries can incur charges.` :
+          vision ? `${provider} receives selected image regions, nearby text, questions and history. Each image request may incur charges.` :
+          `${provider} receives questions, chat history and relevant text, including selected passages and notes. Study and Compare can make multiple paid requests. Images use the figure provider.`}>
+        <button className="button button--primary" disabled={busy || (!local && (!model.trim() || (!saved && !secret.trim())))}
+          onClick={() => void submit(false)}>{local ? (search ? "Turn off cloud indexing" : "Use Ollama") : search ? "Index with provider" : vision ? "Allow selected images" : "Save provider"}</button>
+      </Row>}
+  </>;
+}
+
+
 export function SettingsScreen() {
   const { status, refreshStatus, documents, notify } = useAppData();
   const [settings, setSettings] = useState<Settings | null>(null);
+  const [download, setDownload] = useState("");
+  const [changing, setChanging] = useState(false);
+  const changeRuntime = async (action: "start" | "stop") => {
+    setChanging(true);
+    try { await api.runtime(action); }
+    catch (error) { notify(errorText(error), "error"); }
+    finally { await refreshStatus(); setChanging(false); }
+  };
   const [modelName, setModelName] = useState("");
   const [showPaths, setShowPaths] = useState(false);
   const [theme, setTheme] = useTheme();
   const [vision, setVision] = useState<VisionStatus | null>(null);
-  const refreshVision = useCallback(() => { api.vision().then(setVision).catch(() => setVision(null)); }, []);
+  const visionRequest = useRef(0);
+  const refreshVision = useCallback(() => {
+    const ticket = ++visionRequest.current;
+    api.vision().then(value => { if (ticket === visionRequest.current) setVision(value); })
+      .catch(() => { if (ticket === visionRequest.current) setVision(null); });
+  }, []);
+  const settingsRequest = useRef(0);
+  const writes = useRef(Promise.resolve());
+  const reloadSettings = useCallback(() => {
+    const ticket = ++settingsRequest.current;
+    void writes.current.then(() => api.settings()).then(value => {
+      if (ticket === settingsRequest.current) setSettings(value);
+    }).catch((error: unknown) => notify(errorText(error), "error"));
+  }, [notify]);
   const { pull, start, cancel } = useModelPull(useCallback(() => { void refreshStatus(); }, [refreshStatus]));
 
   const refreshProgress = useCallback(() => { void refreshStatus(); }, [refreshStatus]);
 
   useEffect(() => {
-    api.settings().then(setSettings).catch((error: unknown) => notify(errorText(error), "error"));
+    reloadSettings();
     void refreshStatus();
     refreshVision();
-  }, [notify, refreshStatus, refreshVision]);
+  }, [reloadSettings, refreshStatus, refreshVision]);
 
   const save = async (changes: Partial<Settings>) => {
-    try {
-      setSettings(await api.updateSettings(changes));
-      void refreshStatus();
-      refreshVision();
-      notify("Saved.");
-    } catch (error) {
-      notify(errorText(error), "error");
+    if (changes.keyword_only !== undefined) {
+      setSettings(current => current ? { ...current, ...changes } : current);
     }
+    const ticket = ++settingsRequest.current;
+    writes.current = writes.current.then(async () => {
+      try {
+        const updated = await api.updateSettings(changes);
+        if (ticket === settingsRequest.current) setSettings(updated);
+        void refreshStatus(true);
+        refreshVision();
+        notify("Saved.");
+      } catch (error) {
+        if (ticket === settingsRequest.current) reloadSettings();
+        notify(errorText(error), "error");
+      }
+    });
+    await writes.current;
   };
   const copy = async (text: string) => {
     try { await navigator.clipboard.writeText(text); notify("Copied."); } catch { notify("Copying is blocked in this browser.", "error"); }
@@ -90,7 +227,7 @@ export function SettingsScreen() {
 
   return (
     <div className="screen settings">
-      <Header title="Settings" meta={status?.version ? `RAG-PDF ${status.version}` : null} />
+      <Header title="Settings" />
       <div className="screen__body">
         <div className="settings__layout" style={{ "--content": "1000px" } as CSSProperties}>
           <nav className="settings__index" aria-label="Settings sections">
@@ -99,24 +236,37 @@ export function SettingsScreen() {
           <div className="settings__sections">
             <section className="settings-section" id="settings-models" aria-labelledby="models-heading">
               <h2 id="models-heading">Models</h2>
-              <div className={`connection connection--${status === null ? "unknown" : status.ollama.reachable ? "ok" : "error"}`} role="status">
+              {status?.generation?.providers.length ? <GenerationForm current={status.generation}
+                key={JSON.stringify(status.generation)} /> : null}
+              <div className={`connection connection--${status === null ? "unknown" : status.ollama.reachable ? "ok" : status.generation?.model || status.runtime === "missing" ? "unknown" : "error"}`} role="status">
                 <span className="connection__dot" aria-hidden="true" />
                 <span className="connection__text">{status === null ? "Checking Ollama…"
+                  : status.runtime === "starting" ? "Starting Ollama…"
+                  : status.runtime === "unhealthy" ? "Ollama is not responding."
                   : status.ollama.reachable ? `Ollama ${status.ollama.version ?? ""} is running`
-                    : "Ollama isn’t running. Start it and this page updates."}</span>
-                <button type="button" className="link-button" onClick={() => void refreshStatus()}>Check again</button>
+                    : status.runtime === "missing" ? "Ollama is not installed." : "Ollama isn’t running."}</span>
+                {status?.runtime === "stopped" || status?.runtime === "managed" || status?.runtime === "unhealthy"
+                  ? <button type="button" disabled={changing} className="link-button"
+                      onClick={() => void changeRuntime(status.runtime === "stopped" ? "start" : "stop")}>
+                      {status.runtime === "stopped" ? "Start Ollama" : "Stop Ollama"}</button>
+                  : <button type="button" className="link-button" onClick={() => void refreshStatus()}>Check again</button>}
               </div>
-              <Row label="Chat model" help="Writes answers, titles, overviews, cards and table values." id="chat-model-label">
+              {!status?.generation?.model && <Row label="Chat model" help="Writes answers, titles, overviews, cards and table values." id="chat-model-label">
                 <Select label="Chat model" labelledBy="chat-model-label" value={settings?.chat_model ?? ""} disabled={offline}
                   options={modelOptions(chatModels, settings?.chat_model ?? null, settings?.chat_model ? null : status?.chat_model.name ?? null)}
                   onChange={(value) => void save({ chat_model: value || null })} />
-              </Row>
-              <Row label="Figure model" help="Looks at pictures you select in a PDF. Each model is first tested on a small image." id="vision-model-label">
+              </Row>}
+              {status?.vision_provider?.providers.length ? <details className="provider-options">
+                <summary>Cloud vision{status.vision_provider.model ? " · " + status.vision_provider.provider : ""}</summary>
+                <GenerationForm current={status.vision_provider} slot="vision" onSaved={refreshVision}
+                  key={JSON.stringify(status.vision_provider)} />
+              </details> : null}
+              {!status?.vision_provider?.model && <Row label="Figure model" help="Looks at pictures you select in a PDF. Each model is first tested on a small image." id="vision-model-label">
                 <Select label="Figure model" labelledBy="vision-model-label" value={settings?.vision_model ?? ""} disabled={offline}
                   options={visionOptions(vision, settings?.vision_model ?? null)}
                   onChange={(value) => void save({ vision_model: value || null })} />
-              </Row>
-              {vision && !vision.models.length ? (
+              </Row>}
+              {vision && !vision.cloud && !vision.models.length ? (
                 <p className="setting__note">No installed model can take images. Install a vision model, such as lfm3-vl, below.</p>
               ) : null}
               {vision?.models.some((model) => model.reads_images === false) ? (
@@ -138,8 +288,32 @@ export function SettingsScreen() {
               {pull ? <PullProgress pull={pull} onCancel={cancel} /> : null}
             </section>
 
-            <SearchSection status={status} settings={settings} indexed={indexed} disabled={offline}
-              onSave={(changes) => void save(changes)} onRefresh={refreshProgress} />
+            <SearchSection status={status} settings={settings} indexed={indexed} disabled={!settings || !status?.search_models?.length}
+              onSave={(changes) => void save(changes)} onRefresh={refreshProgress}>
+              {status?.compact_available && <details className="provider-options">
+                <summary>Local CPU models</summary>
+                {[["onnx:all-MiniLM-L6-v2", "MiniLM", "23 MB · Lower memory use"], ["onnx:bge-small-en-v1.5", "BGE Small", "34 MB · Longer passages"]].map(([id, title, help]) => {
+                  if (!id || !title || !help) return null;
+                  const installed = status.search_models?.some(item => item.name === id);
+                  return <Row key={id} label={title} help={help}>
+                    <button type="button" className="button" disabled={!!download || (settings?.embedding_model === id && !settings.keyword_only)}
+                      onClick={async () => {
+                        if (installed) return save({ embedding_model: id, keyword_only: false, retrieval_mode: "text" });
+                        setDownload(id);
+                        try { await api.installEncoder(id); await refreshStatus(); }
+                        catch (error) { notify(errorText(error), "error"); }
+                        finally { setDownload(""); }
+                      }}>{download === id ? "Downloading…" : installed ? settings?.embedding_model === id && !settings.keyword_only ? "In use" : "Use model" : "Download"}</button>
+                  </Row>;
+                })}
+              </details>}
+              {status?.cloud_search?.providers.length ? <details className="provider-options">
+                <summary>Cloud embeddings{status.cloud_search.model ? " · " + status.cloud_search.provider : ""}</summary>
+                <GenerationForm current={status.cloud_search} slot="embedding" key={JSON.stringify(status.cloud_search)}
+                  onSaved={reloadSettings} />
+              </details> : null}
+              {status?.search_failure && <p className="setting__note" role="alert">{status.search_failure}</p>}
+            </SearchSection>
 
             <section className="settings-section" id="settings-answers" aria-labelledby="answers-heading">
               <h2 id="answers-heading">Answers</h2>
@@ -202,7 +376,7 @@ export function SettingsScreen() {
 
             <section className="settings-section" id="settings-storage" aria-labelledby="storage-heading">
               <h2 id="storage-heading">Storage</h2>
-              <Row label="On this computer" help="Documents, conversations, notes and indexes never leave it.">
+              <Row label="On this computer" help="Stored locally. Cloud features send selected content to your provider.">
                 <span className="setting__value">{documents.length} {documents.length === 1 ? "document" : "documents"}</span>
               </Row>
               <div className="setting setting--disclosure">
@@ -220,6 +394,10 @@ export function SettingsScreen() {
                   </dl>
                 ) : null}
               </div>
+              <BackupPanel />
+              <Row label="License and source" help="GNU AGPL version 3 only. Provided without warranty.">
+                <a className="link-button" href={__SOURCE_URL__} target="_blank" rel="noreferrer">Get source and notices ↗</a>
+              </Row>
               {status?.research_enabled ? <p className="setting__note">Research APIs are on for this session (started with <code>--research</code>).</p> : null}
             </section>
           </div>

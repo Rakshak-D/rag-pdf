@@ -18,6 +18,7 @@ import re
 import socket
 import threading
 import time
+from pathlib import Path
 from typing import Any, Iterator
 
 from starlette.applications import Starlette
@@ -287,7 +288,13 @@ def _default_structured(body: dict[str, Any]) -> str:
     return "{}"
 
 
+_TECHNICAL = Path(__file__).with_name("technical_answer.md")
+
+
 def _default_answer(prompt: str) -> str:
+    # A question that asks for the "technical sample" gets a university-level answer with mathematics, code and a wide table.
+    if "technical sample" in prompt.lower():
+        return _TECHNICAL.read_text(encoding="utf-8")
     typed = re.search(r"^\[(T\d+)\] Passage[^\n]*\n([^\n]+)", prompt, re.MULTILINE)
     if typed:
         return f"According to the passage, {typed.group(2)} [{typed.group(1)}]"
@@ -330,9 +337,13 @@ if __name__ == "__main__":  # Run standalone for browser end-to-end tests.
     parser.add_argument("--vision", action="store_true", help="also offer a model that takes images")
     parser.add_argument("--thinking", action="store_true", help="also offer a model that can think")
     parser.add_argument("--multimodal", action="store_true", help="also offer a model that embeds text and pictures")
+    parser.add_argument("--answer-file", help="reply to every ordinary chat question with this UTF-8 text (visual review of long answers)")
     args = parser.parse_args()
     fake = FakeOllama()
     fake.token_delay = args.token_delay
+    if args.answer_file:
+        with open(args.answer_file, encoding="utf-8") as handle:
+            fake.answer = handle.read()
     if args.vision:
         # Larger than the text model, so it is not picked for ordinary chat.
         fake.add_vision_model(size=2_000_000_000)

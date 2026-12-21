@@ -1,0 +1,9 @@
+# Optional research APIs, pipeline and test suite (includes requirements/dev.txt).
+# The research pipeline needs PyTorch. For CPU-only synthetic tests install it from
+# the official CPU index first, for example:
+#   python -m pip install --index-url https://download.pytorch.org/whl/cpu torch==2.5.1+cpu torchvision==0.20.1+cpu
+# Those versions carry published advisories (torch.load); they are acceptable only
+# for the synthetic tests, which load no checkpoints. Model-enabled research runs
+# need a separately qualified environment; do not load untrusted weights.
+-r research-ci.txt
+pillow==12.3.0

@@ -1,6 +1,9 @@
 import { expect, test, type Page } from "@playwright/test";
 import { fileURLToPath } from "node:url";
 
+const record = process.env.RAG_PDF_RECORD === "1";
+// Keep the same worker configuration as the other suites so the fresh-library journey runs in order.
+
 const orbit = fileURLToPath(new URL("../../../examples/demo/Orbit_Field_Notes.pdf", import.meta.url));
 
 function trackApi(page: Page): string[] {
@@ -50,10 +53,34 @@ test("fresh library: upload, ask with citations, inspect the original page", asy
   await expect(citation).toBeVisible({ timeout: 30_000 });
   await citation.focus();
   await expect(citation).toBeFocused();
+  const preview = page.getByRole("tooltip").filter({ hasText: "Orbit Field Notes" });
+  await expect(preview).toBeVisible();
+  if (record) {
+    await preview.evaluate(el => Promise.all(el.getAnimations().map(a => a.finished.then(() => undefined))));
+    await page.screenshot({ path: test.info().outputPath("preview.png") });
+  }
+  await expect(page.getByRole("complementary")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(preview).toHaveCount(0);
+  await expect(citation).toBeFocused();
   await page.keyboard.press("Enter");
   const panel = page.getByRole("complementary");
   await expect(panel.locator(".pdf-page__highlight").first()).toBeVisible({ timeout: 20_000 });
   await expect(panel.locator(".textLayer span").first()).toBeAttached();
+
+  const splitter = panel.getByRole("separator", { name: "Resize the source panel" });
+  await splitter.focus();
+  await page.keyboard.press("Home");
+  await expect(splitter).toHaveAttribute("aria-valuenow", "360");
+  await page.keyboard.press("ArrowLeft");
+  await expect(splitter).toHaveAttribute("aria-valuenow", "400");
+  if (record) await page.screenshot({ path: test.info().outputPath("source.png") });
+  await page.context().grantPermissions(["clipboard-read", "clipboard-write"]);
+  await panel.getByRole("button", { name: "Copy with reference" }).click();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toContain((await panel.locator("blockquote").innerText()).trim());
+  expect(copied).toMatch(/Orbit Field Notes, p\. \d+$/);
+  await page.context().clearPermissions();
 
   // The conversation is named by the model after its first answer, in the sidebar and the header.
   await expect(page.locator(".conversation-row--active")).toContainText("Much Power Measured", { timeout: 15_000 });

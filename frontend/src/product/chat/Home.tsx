@@ -8,6 +8,7 @@ import { SetupChecklist } from "../settings/SetupChecklist";
 import { Cover } from "../ui/Cover";
 import { Icon } from "../ui/Icon";
 import { Mark } from "../ui/Logo";
+import { lastReading } from "../reading";
 import type { EmptyTools } from "./ConversationView";
 
 const SHELF = 7;
@@ -41,7 +42,9 @@ function ScopeShelf({ attached, tools }: { attached: LibraryDocument[]; tools: E
   const chosen = new Set(attached.map((doc) => doc.id));
   const recent = [...documents].sort((a, b) => b.updated_at - a.updated_at);
   // Chosen documents stay on the shelf even when they are not among the most recent.
-  const shown = [...attached.filter((doc) => !recent.slice(0, SHELF).some((item) => item.id === doc.id)), ...recent].slice(0, SHELF);
+  const extra = recent.filter((doc) => !chosen.has(doc.id)).slice(0, Math.max(0, SHELF - chosen.size));
+  const visible = new Set([...chosen, ...extra.map((doc) => doc.id)]);
+  const shown = recent.filter((doc) => visible.has(doc.id));
   const hidden = documents.length - shown.length;
   return (
     <section className="scope" aria-labelledby="scope-label">
@@ -103,7 +106,7 @@ function Suggestions({ documents, onAsk }: { documents: LibraryDocument[]; onAsk
   const missing = ready.filter((doc) => overviews[doc.id] === null);
   const questions = ready.filter((doc) => overviews[doc.id]).flatMap((doc) => (overviews[doc.id]?.questions ?? [])
     .slice(0, ready.length > 1 ? 2 : 4).map((question) => ({ question, title: doc.title })));
-  const canWrite = Boolean(status?.ollama.reachable && status.chat_model.name);
+  const canWrite = Boolean(status?.chat_model.name);
 
   const suggest = async () => {
     const target = missing[0];
@@ -149,18 +152,31 @@ function Suggestions({ documents, onAsk }: { documents: LibraryDocument[]; onAsk
   );
 }
 
-/** Where you left off: cards due and your latest notes. Only what exists. */
+/** Where you left off: the page you were reading, cards due, your latest notes and, where the sidebar is hidden, recent chats. Only what exists. */
 function Resume() {
-  const { studyDue } = useAppData();
+  const { studyDue, documents, conversations } = useAppData();
   const [notes, setNotes] = useState<Note[] | null>(null);
   useEffect(() => {
     let active = true;
     api.notes().then((value) => { if (active) setNotes(value.slice(0, 2)); }).catch(() => { if (active) setNotes([]); });
     return () => { active = false; };
   }, []);
-  if (!studyDue && !notes?.length) return null;
+  const place = lastReading();
+  const reading = place ? documents.find((doc) => doc.id === place.id && documentState(doc).tone === "ready") : undefined;
+  // Page 1 is where a document starts, not somewhere left off.
+  const unfinished = reading && place && place.page > 1 && (!reading.page_count || place.page < reading.page_count) ? { doc: reading, page: place.page } : null;
+  const recent = conversations.filter((item) => item.message_count > 0).slice(0, 3);
+  if (!unfinished && !studyDue && !notes?.length && !recent.length) return null;
   return (
     <section className="resume" aria-label="Pick up where you left off">
+      {unfinished ? (
+        <Link to={`/documents/${unfinished.doc.id}?page=${unfinished.page}`} className="resume__item resume__item--reading">
+          <span className="resume__cover"><Cover document={unfinished.doc} size="tiny" /></span>
+          <span className="resume__text"><strong>{unfinished.doc.title}</strong>
+            <span>Continue on page {unfinished.page}{unfinished.doc.page_count ? ` of ${unfinished.doc.page_count}` : ""}</span></span>
+          <Icon name="right" size={15} />
+        </Link>
+      ) : null}
       {studyDue ? (
         <Link to="/study" className="resume__item resume__item--due">
           <span className="resume__count">{studyDue}</span>
@@ -175,6 +191,13 @@ function Resume() {
             <span>{note.document_title ?? "Note"}{note.page ? ` · p. ${note.page}` : ""}</span></span>
         </Link>
       ))}
+      {recent.length ? (
+        <ul className="resume__chats" aria-label="Recent chats">
+          {recent.map((item) => (
+            <li key={item.id}><Link to={`/c/${item.id}`} className="resume__chat"><Icon name="chat" size={14} /><span>{item.title}</span></Link></li>
+          ))}
+        </ul>
+      ) : null}
     </section>
   );
 }

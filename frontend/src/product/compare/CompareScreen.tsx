@@ -139,7 +139,7 @@ export function TableDraft() {
   const ready = documents.filter((doc) => documentState(doc).tone === "ready");
   const byId = new Map(documents.map((doc) => [doc.id, doc]));
   const columns = chosen.map((id) => byId.get(id)).filter((doc): doc is LibraryDocument => doc !== undefined);
-  const canRun = Boolean(status?.ollama.reachable && status.chat_model.name);
+  const canRun = Boolean(status?.chat_model.name);
   const toggle = (id: string) => setChosen((current) => current.includes(id) ? current.filter((value) => value !== id)
     : current.length >= MAX_DOCUMENTS ? current : [...current, id]);
 
@@ -157,7 +157,7 @@ export function TableDraft() {
         onChange={(event) => setTitle(event.target.value)} />}
         back={location.pathname === "/compare/new" ? <button type="button" className="icon-button" aria-label="Back to Compare" onClick={() => navigate("/compare")}><Icon name="left" /></button> : undefined}
         meta={fields.length && chosen.length ? `${fields.length} × ${chosen.length}` : null}
-        actions={<button type="button" className="button button--primary" disabled={!chosen.length || !fields.length || busy || !canRun}
+        actions={<button type="button" className="button button--primary" disabled={!chosen.length || columns.length !== chosen.length || !fields.length || busy || !canRun}
           data-tip={!canRun ? "Needs a chat model in Ollama" : undefined} onClick={() => void create()}>
           <Icon name="play" size={14} />{fields.length && chosen.length ? `Fill ${fields.length * chosen.length} ${fields.length * chosen.length === 1 ? "cell" : "cells"}` : "Fill table"}
         </button>} />
@@ -167,14 +167,14 @@ export function TableDraft() {
             <p className="draft__empty">Comparing needs documents. <Link to="/library">Add PDFs to the library</Link>.</p>
           ) : (
             <section className="draft__docs" aria-labelledby="draft-docs">
-              <h2 id="draft-docs" className="section-label">Documents <span>{chosen.length ? `${chosen.length} of up to ${MAX_DOCUMENTS}` : "choose two or more"}</span></h2>
+              <h2 id="draft-docs" className="section-label">Documents <span>{chosen.length === 1 ? "Select another to compare" : chosen.length ? `${chosen.length} of up to ${MAX_DOCUMENTS}` : "choose two or more"}</span></h2>
               <ul className="draft__shelf">
                 {documents.map((doc) => {
                   const on = chosen.includes(doc.id);
                   const usable = ready.includes(doc);
                   return (
                     <li key={doc.id}>
-                      <button type="button" className={on ? "scope-doc scope-doc--on" : "scope-doc"} aria-pressed={on} disabled={!usable}
+                      <button type="button" className={on ? "scope-doc scope-doc--on" : "scope-doc"} aria-pressed={on} disabled={!on && (!usable || chosen.length >= MAX_DOCUMENTS)}
                         onClick={() => toggle(doc.id)} data-tip={usable ? undefined : documentState(doc).label}>
                         <span className="scope-doc__cover"><Cover document={doc} size="small" />{on ? <span className="scope-doc__tick"><Icon name="check" size={12} /></span> : null}</span>
                         <span className="scope-doc__title">{doc.title}</span>
@@ -318,7 +318,7 @@ export function ComparisonScreen() {
   const cells = useMemo(() => new Map((table?.cells ?? []).map((cell) => [`${cell.document_id}|${cell.field}`, cell])), [table]);
   const total = table ? table.fields.length * table.documents.length : 0;
   const missing = table ? total - table.cells.filter((cell) => cell.status !== "failed").length : 0;
-  const canRun = Boolean(status?.ollama.reachable && status.chat_model.name);
+  const canRun = Boolean(status?.chat_model.name);
 
   const run = useCallback(async (options: { refresh?: boolean; cell?: { document_id: string; field: string }; thorough?: boolean;
     replace_edited?: boolean } = {}) => {

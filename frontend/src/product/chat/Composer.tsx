@@ -21,6 +21,7 @@ interface ComposerProps {
   onFiles: (files: File[]) => void;
   onPickFromLibrary: () => void;
   blockedReason: string | null;
+  setupVisible?: boolean;
   autoFocus?: boolean | undefined;
   quote?: Asked | null | undefined;
   titleOf: (documentId: string) => string;
@@ -41,6 +42,7 @@ const MAX_HEIGHT = 260;
 function FigureReader() {
   const vision = useVision(true);
   if (!vision) return null;
+  if (vision.cloud) return <> · sends this selection to {vision.model}</>;
   if (!vision.model) return <> · no installed model can see pictures</>;
   // A model is only named once it has passed the reading test; before that nobody knows which will answer.
   const proven = vision.models.some((item) => item.name === vision.model && item.reads_images === true);
@@ -51,6 +53,7 @@ function FigureReader() {
 function ModelPicker() {
   const { status, refreshStatus, notify } = useAppData();
   const [busy, setBusy] = useState(false);
+  if (status?.generation?.model) return <span className="composer__model-name">{status.generation.provider} · {status.generation.model}</span>;
   if (!status?.ollama.reachable) return null;
   const chat = status.models.filter((model) => model.capabilities.includes("completion") && !model.capabilities.includes("embedding"));
   const current = status.chat_model.name;
@@ -169,7 +172,7 @@ export function Composer(props: ComposerProps) {
   const placeholder = props.placeholder ?? (quote ? quote.kind === "figure" ? "Ask about this figure"
     : quote.kind === "set" ? "Ask about these selections" : "Ask about the selected passage"
     : documents.length
-      ? documents.length === 1 ? `Ask about “${documents[0]?.title ?? "this document"}”` : `Ask about these ${documents.length} documents`
+      ? documents.length === 1 ? (documents[0]?.title.length ?? 0) > 25 ? "Ask about this PDF" : `Ask about “${documents[0]?.title ?? "this document"}”` : `Ask about these ${documents.length} documents`
       : "Ask anything");
   const hintId = `composer-hint-${props.focusKey ?? "main"}`;
 
@@ -269,7 +272,7 @@ export function Composer(props: ComposerProps) {
           }}
         />
       </div>
-      {blockedReason ? <p id={hintId} className="composer__hint composer__hint--blocked"><Icon name="alert" size={13} />{blockedReason}</p> : null}
+      {blockedReason ? <p id={hintId} className={props.setupVisible ? "visually-hidden" : "composer__hint composer__hint--blocked"}><Icon name="alert" size={13} />{blockedReason}</p> : null}
     </form>
   );
 }

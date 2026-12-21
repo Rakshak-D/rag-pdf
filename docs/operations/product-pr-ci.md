@@ -1,147 +1,43 @@
-# Product pull request CI
+# Development and research
 
-Product pytest includes pairing boundary tests. Browser CI exercises same-origin mode with a deterministic model. [Hosted acceptance](hosted.md) requires a separate production browser run.
+## Test the checkout
 
-`.github/workflows/product-pr-ci.yml` runs on every pull request targeting
-`main` and on pushes to `main`. It has no path filters, uses read-only repository permissions, and does
-not require Ollama, models, a GPU, credentials, or deployment services.
+Install `requirements/dev.txt` in the environment used for product tests. Run `python -m pytest tests/product` with that interpreter. In `frontend/`, run `npm ci`, `npm test`, `npm run typecheck`, and `npm run build`. Run `npm run test:e2e` with Chrome or Edge installed, or set `E2E_BROWSER=chromium` after `npx playwright install chromium`. For browser tests, set `PYTHON` to a different interpreter if your environment is elsewhere.
 
-The Ubuntu jobs use Python 3.10.22 and Node.js 22.23.4. Frontend dependencies
-are installed from the committed lockfile with `npm ci`. The backend installs
-the pinned lightweight set in `scripts/requirements-browser-ci.txt` and the
-exact Ruff pin in `scripts/requirements-product-ci.txt`.
+The [research benchmark](../../notebooks/research-benchmark-v3.json) and [evaluation runner](../architecture/evaluation-runner.md) document the test cases and scoring workflow. Compare runs using the same corpus, model versions and retrieval configuration. Historical scores do not measure the current SQLite application.
 
-The backend contract job runs these modules:
+The original research pipeline uses BGE, OpenCLIP and ChromaDB, with hybrid retrieval and reranking. Its dependencies and historical locks are separate from the product install. Research commands and notebooks belong in a qualified research environment. The product can optionally expose locally cached BGE and OpenCLIP encoders through an isolated worker. Set `RAG_PDF_RESEARCH_PYTHON=off` to disable that worker. See the [environment guide](../operations/local-storage.md#python-environments) and [historical research architecture](../architecture/local-runtime.md).
 
-- `tests/unit/test_api_schemas.py`
-- `tests/unit/test_bm25.py`
-- `tests/unit/test_context_contracts.py`
-- `tests/unit/test_fusion_engine.py`
-- `tests/unit/test_index_inventory.py`
-- `tests/unit/test_index_writer_lease.py`
-- `tests/unit/test_ingestion_chunking.py`
-- `tests/unit/test_manifest.py`
-- `tests/unit/test_model_lifecycle.py`
-- `tests/unit/test_paths_and_fingerprint.py`
-- `tests/unit/test_retrieval_contracts.py`
-- `tests/unit/test_run_plans.py`
-- `tests/unit/test_general_chat.py`
-- `tests/unit/test_generation_contracts.py`
-- `tests/unit/test_mode_aware_retrieval.py`
-- `tests/unit/test_remediation_phase2.py`
-- `tests/integration/test_chroma_store.py`
-- `tests/integration/test_ask_api.py`
-- `tests/integration/test_general_chat_api.py`
+<details>
+<summary>Qualification limits and repeatable checks</summary>
 
-This deterministic baseline covers API contracts, lexical
-retrieval, fusion, ingestion/chunking, source and index contracts, manifests,
-fingerprints, leases, run plans, resource/model lifecycle decisions, and
-authenticated General Chat request/failure contracts. Its fixtures use
-synthetic inputs, temporary directories, or fakes. The added
-General Chat service and authenticated API tests use fake Ollama clients; the
-generation-contract tests use deterministic generation failures. They verify
-request and failure contracts. They do not verify genuine Ollama inference or
-real Document Chat generation. The selection does not load models or call
-Ollama.
+The real-model acceptance script is `scripts/product_acceptance.py`. It uses disposable storage and installed Ollama models. Its comparison checks require the answer to attribute Curiosity's operating location and Hubble's Earth orbit to the correct missions and cite the corresponding documents. Review the recorded answers for additional factual claims. Stable grounding has not qualified, and the optional research stack has unresolved Chroma cold-read failures and dependency advisories.
 
-Research suite coverage outside this selection includes broader pipeline integration,
-research and evaluation scenarios, model/embedding/reranking implementations,
-image and database workflows, process and platform-specific behavior, and
-other specialized contracts. This exclusion is a scope statement, not a claim
-that those tests fail or are unnecessary. They remain available for their
-appropriate dedicated environments and workflows.
+The demonstration checks passed with the installed models and rehearsed questions. Compare can leave a supported power-source cell blank when the relation cannot be confirmed. Automatic picture search can miss a relevant figure below its relevance threshold, and a model can omit an inline citation even when the app returns the correct figure. Cold model loads also add latency to the first answer.
 
-The **Frontend tests, typecheck and production build** job runs the complete
-deterministic Vitest suite, `npm run typecheck`, and `npm run build` using the
-committed lockfile. Together with the application job (which runs the browser
-journeys) and the backend job, this is the three-job product PR gate:
+The deterministic browser suite uses a local Ollama stand-in. It verifies the interface and the evidence lifecycle independently of model quality.
 
-- **RAG-PDF application** runs the application backend tests, the dependency
-  audit, the production build and the Playwright browser journeys
-  (`playwright.product.config.ts`) against the real server and a deterministic
-  model stand-in: upload, cited answers and the original page with its
-  highlight, reading and highlighting, the notebook, search, flashcards, a
-  comparison table, automatic conversation titles, phone layout and idle
-  behaviour.
-- **Backend tests and Python static analysis** runs the selected pytest
-  modules, Ruff comparator tests, and the pinned Ruff baseline check described
-  above.
-- **Frontend tests, typecheck and production build** runs the frontend checks
-  described above.
+</details>
 
-The current browser suite covers local PDF upload and rendering, keyboard
-citation navigation and dismissal, zoom and rotated pages, and persisted chat
-and PDF access while model status is pending. It checks that the local
-Library API serves the app and rejects a foreign origin. The former hosted
-launcher, authentication UI and workbench routes were retired. The research
-API remains covered by `tests/product/test_research_mode.py` and the research
-test suites. The application CI job obtains any missing NASA test fixtures
-from their publishers and checks the pinned hashes before running tests.
+### PDF test fixtures
 
-Before backend pytest, CI sets `TIKTOKEN_CACHE_DIR` to a temporary job-local
-cache and prepares the `cl100k_base` tokenizer data using pinned
-`tiktoken==0.12.0`. The package validates the downloaded asset against its
-embedded checksum. Dependency installation and tokenizer setup may require
-network access. The M9-C1 qualification demonstrated that pytest can run
-offline after the cache is prepared. GitHub Actions does not enforce network
-isolation for the backend pytest step, so this is qualification evidence rather
-than a CI network-sandbox guarantee. M9-C0's dated audit describes the coverage
-that existed at that audit commit; this current operations guide describes the
-expanded post-M9-C1 selection.
+Some backend and browser regressions and the real-model acceptance suite use the original NASA PDFs to preserve their page geometry and image content. For source distributions that supply these fixtures separately, obtain them from the original publisher and place them under `data/pdf/` with the filenames below. Verify the files with PowerShell's `Get-FileHash`. NASA's terms and any credits in the documents apply. CI reads the identical three documents from project commit 91afda267acc5a75c513d23590ec7462df108edd and verifies all three publisher hashes before running the suites.
 
-Ruff checks `backend/` and `scripts/` with the Python 3.10 target and the
-`E4`, `E7`, `E9`, and `F` rule families for import, syntax, statement, and
-common name/undefined-name errors. Frontend TypeScript checking is the frontend
-static-analysis gate; this milestone does not add a separate lint framework.
+| Local filename | Publisher source | SHA-256 |
+| --- | --- | --- |
+| `mars-science-laboratory.pdf` | [NASA Mars fact sheet](https://mars.nasa.gov/internal_resources/824/) | `2baee40744fc1c35b3ad015f8672a45710ac6bd9124a4041cfc0d7bfba4e10f6` |
+| `highlights_of_hubbles_exploration_of_the_universe.pdf` | [NASA Hubble highlights](https://www.nasa.gov/wp-content/uploads/2017/01/highlights_of_hubbles_exploration_of_the_universe_0.pdf?emrc=712e38) | `48c868ae611dd61a998f78b7b6da3762ccd74d490487a2538458ff176e3fa47b` |
+| `Voyager Grand Tour PDF.pdf` | [NASA Technical Reports Server record](https://ntrs.nasa.gov/citations/20170009181) | `b620fa483aafbf01104aaf0e433f1dd67d6de65fd881897cee9079e73de69c91` |
+
+
+## Continuous integration
+
+[Product checks](../../.github/workflows/product-pr-ci.yml) run on pull requests and pushes to main with read-only permissions. No production secrets, model downloads or paid APIs are required. The application job verifies local links, pinned Python dependencies, the NASA checksums above, product tests, and Chromium journeys with a local model stand-in. The frontend job checks the npm dependency graph, tests, types and production build. The research job uses synthetic cases for retrieval, ingestion, manifests, API contracts and model lifecycle.
+
+To reproduce the research job, install `requirements/research-ci.txt` in an isolated Python 3.10 environment. Set `TIKTOKEN_CACHE_DIR` to a writable cache directory, then run `python -c "import tiktoken; tiktoken.get_encoding('cl100k_base')"` while online. Install the Pillow and CPU Torch pins from the backend job, then run all of tests/unit and the three integration modules in the workflow. This includes bootstrap tests. The independent application job runs all of tests/product, including consent, backup and evidence checks. The larger `requirements/research.txt` extends this environment for optional experiments. The dated research lock preserves historical results and contains old dependencies. Keep it out of production.
+
+[Native checks](../../.github/workflows/native.yml) build Windows x64 and two debug APKs on pull requests. Manual dispatch adds Android 14 and 15 emulator checks. Windows uses the hash-checked Tools.InnoSetup 6.4.3 NuGet archive. See the native workflow for the verified download and compiler command. Dispatch with prepare disabled to qualify without credentials. Only the [protected release procedure](v1-final.md#preparing-a-stable-release) uses signing secrets and write access.
 
 ## Ruff baseline debt
 
-The unchanged product base `c1cba315e8df4130f281fd95ba5794663eb30c9f`, scanned
-with Ruff 0.17.5, is the provenance for the reviewed baseline.
-
-The auditable per-finding inventory is [`scripts/ruff-baseline.json`](../../scripts/ruff-baseline.json).
-It records each repository-relative path, rule, diagnostic message, source
-context fingerprint, occurrence count, and original location, along with the
-source commit and exact Ruff configuration. The baseline was generated from an
-archive of that unchanged commit, not from the CI branch.
-
-The CI lint step runs focused comparator tests and
-[`scripts/check_ruff_baseline.py`](../../scripts/check_ruff_baseline.py). The
-comparator executes the pinned Ruff version over all of `backend/` and
-`scripts/`, then compares a multiset keyed by path, rule, message, and a SHA-256
-fingerprint of normalized source context. Line numbers are retained for review
-but are not used as identity. A new finding or an increased occurrence count
-fails CI. A removed or changed finding is reported and also requires a reviewed
-baseline reconciliation; it cannot silently replace another old finding.
-
-A future lint cleanup should fix source findings in its separately authorized
-code change, regenerate the baseline from the reviewed parent commit with the
-pinned Ruff version, inspect the exact reduction, and update the provenance and
-inventory in the same review. Do not manually edit diagnostic records or
-weaken the configured scope/rules.
-
-A green lint check means the reviewed baseline still accounts for the Ruff
-findings. The recorded findings remain visible debt until fixed and reconciled.
-The current browser job runs the local product interface. The hosted workbench
-workflow is retired. Live Ollama qualification is separate from the CI gate.
-
-To reproduce the backend checks from the repository root in an isolated Python
-environment, install both requirement files, prepare `cl100k_base` in a
-temporary `TIKTOKEN_CACHE_DIR`, and run the pytest modules above followed by
-the comparator tests and baseline check. Setup may access the network; after the
-tokenizer cache is prepared, the original qualification ran pytest with networking
-disabled. The GitHub Actions backend pytest step itself is not network-isolated.
-
-```sh
-python -m unittest discover -s scripts/tests -p test_ruff_baseline.py -v
-python scripts/check_ruff_baseline.py
-```
-
-From `frontend/`, reproduce the frontend checks with:
-
-```sh
-npm ci --ignore-scripts --no-audit --no-fund
-npm test -- --reporter=dot
-npm run typecheck
-npm run build
-```
+The [reviewed inventory](../../scripts/ruff-baseline.json) comes from commit c1cba315e8df4130f281fd95ba5794663eb30c9f with Ruff 0.17.5. Run `python scripts/check_ruff_baseline.py`. The comparator uses file, rule, message, normalized source context and count across backend and scripts. Review changes to the inventory alongside fixes. Passing this check means the project has no new findings. It still carries 164 recorded findings.

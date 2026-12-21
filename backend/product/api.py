@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import base64
 from dataclasses import asdict, dataclass
+import importlib.util
 import json
+import subprocess
 from typing import Any
 
 from starlette.concurrency import run_in_threadpool
@@ -13,6 +15,7 @@ from starlette.responses import FileResponse, JSONResponse, Response, StreamingR
 from starlette.routing import Route
 
 from . import __version__
+from .compact import MODELS
 from .chat import ChatError, ChatService
 from .config import AppConfig
 from .db import Database
@@ -22,6 +25,7 @@ from .notes import NotesStore
 from .ollama import OllamaClient, OllamaError, valid_model_name
 from .picture_search import PictureSearch
 from .providers import EmbeddingBackend, embeds_images, embeds_text, is_multimodal, is_research
+from .runtime import RuntimeErrorState
 from .retrieval import Retriever
 from .search import Search
 from .studio import Studio
@@ -138,8 +142,10 @@ def build_routes(services: Services) -> list[Route]:
         except OllamaError as exc:
             ollama["error"] = exc.code
         research = s.embeddings.research.list_models() if s.embeddings and s.embeddings.research else []
+        semantic = s.embeddings.semantic
+        research += semantic.models()
         retrieval = None
-        if ollama["reachable"] and s.pictures is not None:
+        if not settings.keyword_only and (ollama["reachable"] or research) and s.pictures is not None:
             try:
                 retrieval = s.pictures.status(models + research)
             except OllamaError:
@@ -148,8 +154,11 @@ def build_routes(services: Services) -> list[Route]:
                       "text": embeds_text(model), "pictures": embeds_images(model), "multimodal": is_multimodal(model),
                       "experimental": is_research(model.name)}
                      for model in models + research if embeds_text(model) or embeds_images(model)]
+        generation = s.chat.generation
         chat_model = pick_chat_model(models, settings.chat_model) if ollama["reachable"] else None
-        embedding_model = pick_embedding_model(models + research, settings.embedding_model) if ollama["reachable"] else None
+        if generation.reference:
+            chat_model = generation.reference if generation.public()["has_key"] else None
+        embedding_model = pick_embedding_model(models + research, settings.embedding_model)
         with s.db.connect() as conn:
             counts = conn.execute(
                 "SELECT COUNT(*) AS total, SUM(status IN ('queued','processing')) AS active FROM documents").fetchone()
@@ -159,6 +168,13 @@ def build_routes(services: Services) -> list[Route]:
                 thinking_options[model.name] = thinking.options(s.ollama.thinking_values(model))
         return {
             "version": __version__,
+            "runtime": s.ollama.runtime.status(ollama["reachable"]),
+            "generation": generation.public(),
+            "vision_provider": s.chat.vision.public(),
+            "cloud_search": semantic.cloud.public(),
+            "search_failure": semantic.failure,
+            "compact_available": bool(importlib.util.find_spec("onnxruntime")) and not generation.local_only,
+            "keyword_only": settings.keyword_only,
             "thinking": settings.thinking,
             "memory_enabled": settings.memory_enabled,
             "ollama": ollama,
@@ -197,18 +213,94 @@ def build_routes(services: Services) -> list[Route]:
 
         return ndjson(events())
 
+    async def runtime_change(request: Request) -> Response:
+        action = (await read_json(request)).get("action")
+        if action not in ("start", "stop"):
+            return error("invalid_action", 400)
+        runtime = s.ollama.runtime
+        if action == "stop" and (s.chat.answering or s.indexer.busy or await run_in_threadpool(s.studio.jobs.active)):
+            return error("runtime_busy", 409, "Wait for active jobs to finish.")
+        try:
+            await run_in_threadpool(runtime.start if action == "start" else runtime.stop)
+        except RuntimeErrorState as exc:
+            return error("runtime_unavailable", 409, str(exc))
+        except (OSError, subprocess.TimeoutExpired):
+            return error("runtime_failed", 503, "Could not change the Ollama process.")
+        await run_in_threadpool(s.ollama.invalidate_metadata)
+        s.indexer.invalidate_models()
+        return Response(status_code=204)
+
+    async def compact_install(request: Request) -> Response:
+        name = (await read_json(request)).get("model")
+        if s.chat.generation.local_only or name not in tuple(MODELS) or not importlib.util.find_spec("onnxruntime"):
+            return error("model_unavailable", 400)
+        await run_in_threadpool(s.embeddings.semantic.local[name].install)
+        return Response(status_code=204)
+
+    async def generation_put(request: Request) -> Response:
+        body = await read_json(request)
+        slot = body.get("slot", "generation")
+        if slot not in ("generation", "vision", "embedding"):
+            return error("provider_invalid", 400, "Unknown provider capability.")
+        enabling = body.get("provider") != "Ollama" and body.get("remove_key") is not True
+        if slot == "embedding":
+            semantic = s.embeddings.semantic
+            if enabling and body.get("authorize_indexing") is not True:
+                return error("consent_required", 400, "Confirm cloud indexing first.")
+            if not semantic.lock.acquire(blocking=False):
+                return error("busy", 409, "Wait for the current embedding request to finish.")
+            try:
+                def select(conn, provider, model):
+                    name = None if provider == "Ollama" else f"cloud:{provider}:{model}"
+                    conn.execute("DELETE FROM settings WHERE key='cloud.paused'")
+                    if name or (s.settings.get_in(conn).embedding_model or "").startswith("cloud:"):
+                        s.settings.update_in(conn, {"embedding_model": name, "keyword_only": not name,
+                                                    "retrieval_mode": "text"})
+
+                if await run_in_threadpool(semantic.cloud.configure, body, on_selection=select):
+                    semantic.failure = None
+                    s.embeddings.forget_digests()
+                    s.indexer.invalidate_models()
+            finally:
+                semantic.lock.release()
+            return JSONResponse(semantic.cloud.public())
+        selected = s.chat.vision if slot == "vision" else s.chat.generation
+        if slot == "vision" and enabling and body.get("authorize_regions") is not True:
+            return error("consent_required", 400, "Confirm sending selected regions.")
+        await run_in_threadpool(selected.configure, body)
+        return JSONResponse(selected.public())
+
+    async def generation_models(request: Request) -> Response:
+        body = await read_json(request)
+        slot = body.get("slot", "generation")
+        if slot not in ("generation", "vision", "embedding"):
+            return error("provider_invalid", 400, "Unknown provider capability.")
+        selected = s.chat.vision if slot == "vision" else s.embeddings.semantic.cloud if slot == "embedding" else s.chat.generation
+        return JSONResponse(await selected.discover(body))
+
     async def settings_get(_request: Request) -> Response:
         return JSONResponse(asdict(await run_in_threadpool(s.settings.get)))
 
     async def settings_put(request: Request) -> Response:
         body = await read_json(request)
-        before = await run_in_threadpool(s.settings.get)
-        updated = await run_in_threadpool(s.settings.update, body)
+
+        def commit():
+            with s.db.transaction() as conn:
+                before = s.settings.get_in(conn)
+                if (str(body.get("embedding_model", "")).startswith("cloud:") or
+                        (before.keyword_only and body.get("keyword_only") is False
+                         and (before.embedding_model or "").startswith("cloud:") and "embedding_model" not in body)):
+                    return before, None
+                return before, s.settings.update_in(conn, body)
+
+        before, updated = await run_in_threadpool(commit)
+        if updated is None:
+            return error("consent_required", 400, "Select the embedding provider and confirm cloud indexing.")
         if (updated.chat_model, updated.vision_model, updated.embedding_model) != (
                 before.chat_model, before.vision_model, before.embedding_model):
             await run_in_threadpool(s.ollama.invalidate_metadata)
-        if (updated.embedding_model, updated.retrieval_mode, updated.visual_model) != (
-                before.embedding_model, before.retrieval_mode, before.visual_model):
+        if (updated.keyword_only, updated.embedding_model, updated.retrieval_mode, updated.visual_model) != (
+                before.keyword_only, before.embedding_model, before.retrieval_mode, before.visual_model):
             s.indexer.invalidate_models()
         return JSONResponse(asdict(updated))
 
@@ -322,6 +414,8 @@ def build_routes(services: Services) -> list[Route]:
         return Response(data, media_type="image/jpeg", headers={"Cache-Control": "private, max-age=600"})
 
     async def vision_status(_request: Request) -> Response:
+        if s.chat.vision.reference:
+            return JSONResponse({"models": [], "model": s.chat.vision.reference, "cloud": True, "chosen": None})
         # What is already known; nothing is loaded or tested by asking.
         settings = await run_in_threadpool(s.settings.get)
         installed = await run_in_threadpool(s.ollama.list_models)
@@ -397,7 +491,8 @@ def build_routes(services: Services) -> list[Route]:
         scope = request.query_params.get("scope", "all")
         if scope not in {"all", "passages", "documents", "conversations", "notes"}:
             return error("scope_invalid", 400)
-        return JSONResponse(await run_in_threadpool(s.search.run, query, scope))
+        allow = request.headers.get("x-rag-pdf") == "1" and request.query_params.get("preview") != "1"
+        return JSONResponse(await run_in_threadpool(s.search.run, query, scope, allow_cloud=allow))
 
     # -- document tools -------------------------------------------------
     async def overview_get(request: Request) -> Response:
@@ -595,6 +690,10 @@ def build_routes(services: Services) -> list[Route]:
         ("/api/health", health, ["GET"]),
         ("/api/status", status, ["GET"]),
         ("/api/models/pull", pull_model, ["POST"]),
+        ("/api/runtime", runtime_change, ["POST"]),
+        ("/api/generation/compact", compact_install, ["POST"]),
+        ("/api/generation", generation_put, ["PUT"]),
+        ("/api/generation/models", generation_models, ["POST"]),
         ("/api/settings", settings_get, ["GET"]),
         ("/api/settings", settings_put, ["PUT"]),
         ("/api/documents", documents_list, ["GET"]),

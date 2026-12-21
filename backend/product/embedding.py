@@ -31,6 +31,8 @@ def active_model(db: Database, models: list[ModelInfo], desired: str | None) -> 
     with db.connect() as conn:
         row = conn.execute("SELECT value FROM settings WHERE key = ?", (ACTIVE_MODEL,)).fetchone()
     active = loads(row["value"], None) if row else None
+    if active and active.startswith("cloud:") and desired != active:
+        return pick_embedding_model(models, desired)
     return (pick_embedding_model(models, active) if active else None) or pick_embedding_model(models, desired)
 
 

@@ -6,6 +6,7 @@ import argparse
 from contextlib import asynccontextmanager
 import logging
 import mimetypes
+import os
 from pathlib import Path
 import socket
 import sys
@@ -33,6 +34,7 @@ from .ollama import OllamaClient
 from .retrieval import Retriever
 from .search import Search
 from .security import CSP, BoundaryMiddleware
+from .semantic import Semantic
 from .settings import SettingsStore
 from .studio import Studio
 from .visuals import Visuals
@@ -61,6 +63,7 @@ def build_services(config: AppConfig, *, ollama: OllamaClient | None = None) -> 
     research = (ResearchEmbeddings(config.research_python, config.model_cache_dir, config.temp_dir)
                 if config.research_python and config.model_cache_dir else None)
     embeddings = EmbeddingBackend(client, research)
+    embeddings.semantic = Semantic(db, settings, getattr(client, "local_only", False))
     retriever = Retriever(db, embeddings)
     library = Library(db, config)
     visuals = Visuals(library, config)
@@ -100,7 +103,7 @@ def _static_handler(dist: Path) -> Any:
     return serve
 
 
-def create_app(config: AppConfig, *, services: Services | None = None, start_indexer: bool = True) -> Starlette:
+def create_app(config: AppConfig, *, services: Services | None = None, start_indexer: bool = True, desktop_root=None) -> Starlette:
     services = services or build_services(config)
 
     @asynccontextmanager
@@ -117,6 +120,13 @@ def create_app(config: AppConfig, *, services: Services | None = None, start_ind
             services.ollama.close()
 
     routes: list[Any] = build_routes(services)
+    if not services.chat.generation.local_only:
+        from .transfer import transfer_routes
+        routes.extend(transfer_routes(config, desktop_root))
+    if (os.environ.get("RAG_PDF_DEVELOPER_API") == "1" and not config.research_enabled
+            and not services.chat.generation.local_only):
+        from .developer import developer_routes
+        routes.extend(developer_routes(config, services.db, services, routes))
     routes.append(Route("/{path:path}", _static_handler(config.frontend_dist), methods=["GET", "HEAD"]))
     app = Starlette(routes=routes, lifespan=lifespan)
     app.state.services = services

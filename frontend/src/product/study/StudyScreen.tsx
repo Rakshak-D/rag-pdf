@@ -228,7 +228,7 @@ function DeckBuilder({ initial, onMade, inDialog = false }: { initial: MakeState
   const controller = useRef<AbortController | null>(null);
   const notes = initial.fromNotes ?? [];
   useEffect(() => () => controller.current?.abort(), []);
-  const canWrite = Boolean(status?.ollama.reachable && status.chat_model.name);
+  const canWrite = Boolean(status?.chat_model.name);
 
   const make = async () => {
     controller.current = new AbortController();

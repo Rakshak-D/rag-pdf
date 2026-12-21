@@ -35,7 +35,23 @@ export interface ModelInfo {
 
 export type ThinkingChoice = "off" | "on" | "low" | "medium" | "high" | "max";
 
+export interface Generation {
+  profiles?: Record<string, { model: string; has_key: boolean; unavailable: boolean }>;
+  provider: string;
+  model: string;
+  has_key: boolean;
+  persistent: boolean;
+  providers: string[];
+}
+
 export interface AppStatus {
+  runtime?: "managed" | "external" | "starting" | "unhealthy" | "missing" | "stopped" | null;
+  generation?: Generation;
+  vision_provider?: Generation;
+  cloud_search?: Generation;
+  search_failure?: string | null;
+  compact_available?: boolean;
+  keyword_only?: boolean;
   version: string;
   ollama: { reachable: boolean; version: string | null; url: string; error: string | null };
   models: ModelInfo[];
@@ -88,6 +104,7 @@ export interface Retrieval {
 }
 
 export interface Settings {
+  keyword_only?: boolean;
   chat_model: string | null;
   embedding_model: string | null;
   temperature: number;
@@ -239,6 +256,7 @@ export interface RegionView {
 }
 
 export interface VisionStatus {
+  cloud?: boolean;
   /** Installed models that list image input, with the result of the reading test (null: not tested yet). */
   models: Array<{ name: string; reads_images: boolean | null }>;
   /** The model a figure question would go to, as far as is known; null if none can. */

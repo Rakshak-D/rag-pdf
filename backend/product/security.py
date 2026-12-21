@@ -73,6 +73,7 @@ class BoundaryMiddleware:
         raw_path = scope.get("raw_path") or scope.get("path", "").encode("latin-1")
         path = raw_path.split(b"?", 1)[0]
         if method not in _SAFE_METHODS and headers.get("x-rag-pdf") != "1" and (
+                scope.get("path", "").startswith(("/api/", "/bootstrap-api/")) or
                 path.startswith(b"/api/") or path.startswith(b"/bootstrap-api/")):
             # The research workbench UI predates the client header; it is accepted
             # only from this application's own verified origin.

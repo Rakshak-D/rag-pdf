@@ -18,6 +18,16 @@ from backend.model_lifecycle import ModelLifecycleError
 from tests.integration.test_index_builder import StubTextAdapter, _plan_with_text_and_optional_image
 
 
+def test_decoder_does_not_initialize_retrieval():
+    import subprocess
+    import sys
+
+    subprocess.run([sys.executable, "-c",
+                    "import sys, backend.engine.pdf_decode_worker; "
+                    "assert not {'nltk', 'backend.engine.retrieval', 'backend.experiments.tracing'} & sys.modules.keys()"],
+                   check=True)
+
+
 def _owner_process(database, source, storage, ready, release):
     manager = BootstrapJobManager(database, source, storage)
     manager.start()

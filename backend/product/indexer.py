@@ -103,6 +103,11 @@ class Indexer:
         if self._thread is not None:
             self._thread.join(max(0.0, deadline - time.monotonic()))
 
+    @property
+    def busy(self):
+        with self._lock:
+            return self._current is not None
+
     def wake(self) -> None:
         self._wake.set()
 
@@ -136,6 +141,11 @@ class Indexer:
         if time.monotonic() - stamp < 5.0:
             return cached
         settings = self._settings.get()
+        if settings.keyword_only:
+            self._build = None
+            self._models = []
+            self._embedder_cache = (time.monotonic(), None)
+            return None
         try:
             self._models = self._ollama.list_models()
             chosen = pick_embedding_model(self._models, settings.embedding_model)
@@ -389,7 +399,15 @@ class Indexer:
             if rebuild:
                 model = self._embedder()
             else:
-                desired = self._settings.get().embedding_model
+                settings = self._settings.get()
+                if settings.keyword_only:
+                    with self._db.transaction() as conn:
+                        conn.execute("UPDATE documents SET status='ready', stage=NULL, progress=1, indexed_at=?, "
+                                     "updated_at=?, embedding_key=NULL WHERE id=? AND status='processing'",
+                                     (now(), now(), document_id))
+                    self._on_change()
+                    return
+                desired = settings.embedding_model
                 model = active_model(self._db, self._ollama.list_models(), desired) or self._embedder()
         except OllamaError:
             model = None
@@ -438,7 +456,8 @@ class Indexer:
                 return
             if rebuild:
                 LOGGER.warning("Keeping the previous passage index after rebuild failure: %s", exc.code)
-                self._rebuild_after = time.monotonic() + _RETRY_WAIT_SECONDS
+                self._rebuild_after = (float("inf") if model.startswith("cloud:")
+                                       else time.monotonic() + _RETRY_WAIT_SECONDS)
             else:
                 code = "embedding_model_unavailable" if exc.code == "model_not_installed" else exc.code
                 self._set(document_id, status="queued" if code in _WAITING_CODES else "failed", stage=None, error_code=code)
@@ -471,8 +490,8 @@ class Indexer:
                                  "SELECT 1 FROM documents WHERE status='ready' AND chunk_count>0 "
                                  "AND COALESCE(embedding_key,'') != ?)", (dumps(model), ACTIVE_MODEL, key))
                 return
-            desired = self._settings.get().embedding_model
-            if desired != model or current["status"] != "ready":
+            selected = self._settings.get()
+            if selected.keyword_only or selected.embedding_model != model or current["status"] != "ready":
                 return
             prefix = key.rsplit(":", 1)[0] + ":%"
             if conn.execute("SELECT 1 FROM staged_embeddings WHERE build_key LIKE ? AND build_key != ? LIMIT 1",

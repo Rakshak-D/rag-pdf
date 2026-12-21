@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Iterable, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 import json
 import re
@@ -19,6 +20,8 @@ import time
 from typing import Any
 
 import httpx
+
+from .runtime import Runtime
 
 
 _MODEL_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:/@-]{0,159}$")
@@ -138,11 +141,14 @@ _EMBED_PROMPTS: tuple[tuple[str, str, str], ...] = (
     ("embeddinggemma", "title: none | text: ", "task: search result | query: "),
     ("mxbai-embed", "", "Represent this sentence for searching relevant passages: "),
     ("snowflake-arctic-embed", "", "Represent this sentence for searching relevant passages: "),
+    ("onnx:bge-small", "", "Represent this sentence for searching relevant passages: "),
     ("bge-large", "", "Represent this sentence for searching relevant passages: "),
 )
 
 
 def embedding_prefixes(model: str) -> tuple[str, str]:
+    if model.startswith("cloud:"):
+        return "", ""
     lowered = model.lower()
     for marker, document_prefix, query_prefix in _EMBED_PROMPTS:
         if marker in lowered:
@@ -165,6 +171,7 @@ class OllamaClient:
                  async_transport: httpx.AsyncBaseTransport | None = None, local_only: bool = False) -> None:
         self.local_only = local_only
         self.base_url = base_url.rstrip("/")
+        self.runtime = Runtime(self.base_url, local_only)
         self._async_transport = async_transport
         self._sync = httpx.Client(base_url=self.base_url, transport=transport, trust_env=False)
         self._metadata = threading.Lock()
@@ -174,6 +181,7 @@ class OllamaClient:
         self._details: dict[tuple[str, str], tuple[float, tuple[str, ...], list]] = {}
 
     def close(self) -> None:
+        self.runtime.close()
         self._sync.close()
 
     def _forget_metadata(self) -> None:
@@ -191,13 +199,20 @@ class OllamaClient:
     def _timeout(read: float) -> httpx.Timeout:
         return httpx.Timeout(connect=4.0, read=read, write=30.0, pool=10.0)
 
+    @asynccontextmanager
+    async def _managed_client(self, read: float):
+        with self.runtime.using():
+            async with self._async_client(read=read) as client:
+                yield client
+
     def _async_client(self, read: float) -> httpx.AsyncClient:
         return httpx.AsyncClient(base_url=self.base_url, transport=self._async_transport, trust_env=False,
                                  timeout=httpx.Timeout(connect=4.0, read=read, write=30.0, pool=10.0))
 
     def _get(self, path: str, read: float = 10.0) -> Any:
         try:
-            response = self._sync.get(path, timeout=self._timeout(read))
+            with self.runtime.using():
+                response = self._sync.get(path, timeout=self._timeout(read))
         except httpx.TimeoutException as exc:
             raise OllamaError("ollama_timeout", "Ollama did not respond in time.") from exc
         except httpx.HTTPError as exc:
@@ -208,7 +223,8 @@ class OllamaClient:
 
     def _post(self, path: str, body: dict[str, Any], read: float) -> Any:
         try:
-            response = self._sync.post(path, json=body, timeout=self._timeout(read))
+            with self.runtime.using():
+                response = self._sync.post(path, json=body, timeout=self._timeout(read))
         except httpx.TimeoutException as exc:
             raise OllamaError("ollama_timeout", "Ollama did not respond in time.") from exc
         except httpx.HTTPError as exc:
@@ -347,7 +363,7 @@ class OllamaClient:
         if think is not None:
             body["think"] = think
         try:
-            async with self._async_client(read=300.0) as client:
+            async with self._managed_client(300.0) as client:
                 async with client.stream("POST", "/api/chat", json=body) as response:
                     if response.status_code >= 400:
                         raise _error_from_response(response, await response.aread())
@@ -379,7 +395,7 @@ class OllamaClient:
 
     async def pull_stream(self, model: str) -> AsyncIterator[dict[str, Any]]:
         try:
-            async with self._async_client(read=600.0) as client:
+            async with self._managed_client(600.0) as client:
                 async with client.stream("POST", "/api/pull", json={"model": model, "stream": True}) as response:
                     if response.status_code >= 400:
                         raise _error_from_response(response, await response.aread())

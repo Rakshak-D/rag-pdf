@@ -1,3 +1,4 @@
+import { rememberReading } from "../reading";
 import { hosted } from "../engine";
 import { CardMaker } from "../study/CardMaker";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -14,7 +15,7 @@ import { PdfView } from "./LazyPdfView";
 import { DrawModeBar, RegionDialog, RegionToolbar, useRegionView } from "./RegionTools";
 import { sameRegion, type PageRegion, type RegionSelection } from "./regions";
 import type { DrawMode } from "./RegionLayer";
-import type { CollectedMark, Highlight, Mark, PdfSelection, PdfViewHandle } from "./PdfView";
+import type { CollectedMark, Highlight, Mark, PdfSelection, PdfViewHandle, ReadingSpot } from "./PdfView";
 import { CollectionTray } from "../collect/Evidence";
 import { asAsked, collect, describeCollected, findCollected, uncollect, useCollection } from "../collect/store";
 
@@ -60,7 +61,13 @@ export function ReaderScreen() {
     const state = location.state as { highlight?: Highlight } | null;
     if (state?.highlight && Array.isArray(state.highlight.rects)) setEvidence(state.highlight);
   }, [location.state]);
-  const [zoom, setZoom] = useState(1);
+  const [returnSpot, setReturnSpot] = useState<ReadingSpot | null>(null);
+  const [filter, setFilter] = useState("");
+  const [zoom, setZoom] = useState(() => {
+    const value = Number(stored("rag-pdf.reader.zoom", "1"));
+    return ZOOMS.includes(value) ? value : 1;
+  });
+  useEffect(() => remember("rag-pdf.reader.zoom", String(zoom)), [zoom]);
   const [pageCount, setPageCount] = useState(0);
   const [page, setPage] = useState(requestedPage);
   const [pageInput, setPageInput] = useState(String(requestedPage));
@@ -109,6 +116,8 @@ export function ReaderScreen() {
     if (typeof window.matchMedia !== "function" || !window.matchMedia("(max-width: 980px)").matches) remember(PANEL_KEY, value ?? "closed");
   };
   useEffect(() => { setPageInput(String(page)); }, [page]);
+  // Home offers to continue from here; only once the document has loaded, so a bad link is never remembered.
+  useEffect(() => { if (pageCount && documentId) rememberReading(documentId, Math.min(page, pageCount)); }, [documentId, page, pageCount]);
   const onPageChange = useCallback((value: number) => setPage(value), []);
   const onLoaded = useCallback((count: number) => setPageCount(count), []);
 
@@ -181,6 +190,7 @@ export function ReaderScreen() {
   const cited = Boolean((location.state as { highlight?: Highlight } | null)?.highlight);
   const dismissCitation = useCallback(() => {
     setEvidence(null);
+    setReturnSpot(null);
     setActiveSource(null);
     // Also out of the history entry, so a reload or Back does not bring it back.
     if (cited) navigate({ search: location.search }, { replace: true, state: null });
@@ -312,13 +322,14 @@ export function ReaderScreen() {
   const focusSource = useCallback((source: Source) => {
     if (source.document_id !== documentId) {
       navigate(`/documents/${source.document_id}?page=${source.page}`,
-        { state: { highlight: { page: source.page, rects: source.rects, figure: source.kind === "figure", shape: source.shape } } });
+        { state: { highlight: { page: source.page, rects: source.rects, quote: source.text, figure: source.kind === "figure", shape: source.shape } } });
       return;
     }
-    const highlight = { page: source.page, rects: source.rects, figure: source.kind === "figure", shape: source.shape };
+    const highlight = { page: source.page, rects: source.rects, quote: source.text, figure: source.kind === "figure", shape: source.shape };
+    const spot = view.current?.spot();
+    if (spot) setReturnSpot(previous => previous ?? spot);
     setEvidence(highlight);
     setTextMode(false);
-    window.setTimeout(() => view.current?.scrollToRect(source.page, source.rects[0]), 30);
   }, [documentId, navigate]);
 
   const isFocused = (source: Source) => evidence !== null && source.document_id === documentId && evidence.page === source.page
@@ -416,6 +427,12 @@ export function ReaderScreen() {
           {state && state.tone !== "ready" ? <span className={`status-text status-text--${state.tone}`}>{state.label}</span>
             : section ? <span className="document__section">{section.title}</span> : null}
         </div>
+          {focused && returnSpot && !textMode && (
+            <button type="button" className="button reader-return" onClick={() => {
+              view.current?.restore(returnSpot);
+              dismissCitation();
+            }}><Icon name="left" size={15} />Return to page {returnSpot.page}</button>
+          )}
         <div className="document__tools">
           <form className="page-jump" onSubmit={(event) => { event.preventDefault(); goTo(Number(pageInput)); }}>
             <label className="visually-hidden" htmlFor="page-input">Page number</label>
@@ -454,8 +471,11 @@ export function ReaderScreen() {
           <nav className={docked ? "reader__outline" : "reader__outline reader__outline--overlay"} aria-label="Outline"
             onKeyDown={(event) => { if (event.key === "Escape") setOutlineOverlay(false); }}>
             <h2 className="panel-heading">Contents</h2>
+            {outline.length >= 10 && <input type="search" className="outline-filter" placeholder="Find a heading"
+              aria-label="Find a heading" value={filter} onChange={event => setFilter(event.target.value)}
+              onKeyDown={event => { if (event.key === "Escape" && filter) { event.stopPropagation(); setFilter(""); } }} />}
             <ol>
-              {outline.map((entry, index) => (
+              {outline.map((entry, index) => !entry.title.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()) ? null : (
                 <li key={`${entry.page}-${index}`}>
                   <button type="button" className={`outline-item outline-item--${entry.level}${section === entry ? " outline-item--current" : ""}`}
                     aria-current={section === entry ? "location" : undefined} onClick={() => { if (focused) dismissCitation(); goTo(entry.page, entry.rect, String(index)); if (!docked) setOutlineOverlay(false); }}>
