@@ -77,17 +77,32 @@ test("a picture can be selected, asked about, cited, saved and found again", asy
   // Explain it in the document's conversation; the crop is shown and cited.
   // The panel can show a previous, already-idle turn while the crop is being
   // prepared. Synchronize with this submission before checking the final UI.
-  const submitted = page.waitForResponse((response) =>
-    response.request().method() === "POST" &&
-    /\/api\/conversations\/[^/]+\/messages$/.test(new URL(response.url()).pathname) &&
-    response.request().postData()?.includes("Explain this figure.") === true);
+  // Chromium can discard the streaming response from its DevTools cache.
+  // Observe a clone in the page, without resending or buffering the app's stream.
+  const capture = await page.evaluateHandle(() => {
+    const original = window.fetch;
+    const body = new Promise<{ ok: boolean; text: string }>((resolve, reject) => {
+      window.fetch = async (input, init) => {
+        if (init?.method !== "POST" || !/\/api\/conversations\/[^/]+\/messages$/.test(String(input))
+          || !String(init.body).includes("Explain this figure.")) return original(input, init);
+        window.fetch = original;
+        try {
+          const response = await original(input, init);
+          resolve(response.clone().text().then((text) => ({ ok: response.ok, text })));
+          return response;
+        } catch (error) {
+          reject(error);
+          throw error;
+        }
+      };
+    });
+    return { body };
+  });
   await bar.getByRole("button", { name: "Explain", exact: true }).click();
-  const stream = await submitted;
-  expect(stream.ok()).toBe(true);
-  // Read through EOF. Playwright's finished() waits for requestfinished
-  // and can stay pending on a failed request. Also reject a valid HTTP 200
-  // that ended with an interrupted or failed application-level stream.
-  const events = (await stream.text()).trim().split("\n").map((line) => JSON.parse(line));
+  const body = await capture.evaluate((stream) => stream.body);
+  await capture.dispose();
+  expect(body.ok).toBe(true);
+  const events = body.text.trim().split("\n").map((line) => JSON.parse(line));
   const accepted = events.find((event) => event.type === "accepted");
   expect(accepted?.message_id).toBeTruthy();
   expect(events.filter((event) => event.type === "error")).toEqual([]);
