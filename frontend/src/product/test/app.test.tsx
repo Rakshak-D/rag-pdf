@@ -54,7 +54,7 @@ describe("first run", () => {
     renderApp();
     expect(await screen.findByText("Start Ollama")).toBeInTheDocument();
     expect(screen.getByText(/Ollama is not running\. Choose an answer provider in Settings\./)).toBeInTheDocument();
-    // The home already says it twice; the global banner would be a third repetition.
+    expect(screen.getByText(/Ollama is not running\. Choose/)).toHaveClass("visually-hidden");
     expect(screen.queryByText(/Answers and indexing resume when it starts/)).not.toBeInTheDocument();
   });
 

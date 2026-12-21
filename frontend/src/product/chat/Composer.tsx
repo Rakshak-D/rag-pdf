@@ -21,6 +21,7 @@ interface ComposerProps {
   onFiles: (files: File[]) => void;
   onPickFromLibrary: () => void;
   blockedReason: string | null;
+  setupVisible?: boolean;
   autoFocus?: boolean | undefined;
   quote?: Asked | null | undefined;
   titleOf: (documentId: string) => string;
@@ -271,7 +272,7 @@ export function Composer(props: ComposerProps) {
           }}
         />
       </div>
-      {blockedReason ? <p id={hintId} className="composer__hint composer__hint--blocked"><Icon name="alert" size={13} />{blockedReason}</p> : null}
+      {blockedReason ? <p id={hintId} className={props.setupVisible ? "visually-hidden" : "composer__hint composer__hint--blocked"}><Icon name="alert" size={13} />{blockedReason}</p> : null}
     </form>
   );
 }

@@ -501,6 +501,7 @@ export function ConversationView(props: ConversationViewProps) {
           onFiles={(files) => void onFiles(files)}
           onPickFromLibrary={() => setPickerOpen(true)}
           blockedReason={blockedReason}
+          setupVisible={home}
           autoFocus={props.autoFocus ?? !conversationId}
           quote={quote}
           titleOf={titleOf}

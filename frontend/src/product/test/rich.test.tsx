@@ -15,6 +15,18 @@ describe("technical answers", () => {
     expect(container.querySelector(".prose__math")).not.toBeNull();
   });
 
+  it("replaces incomplete streamed math with one accessible equation on completion", () => {
+    const { container, rerender } = render(<Markdown {...plain} text="$$" />);
+    for (const partial of ["\\frac", "\\frac{a}", "\\frac{a}{b}"]) {
+      rerender(<Markdown {...plain} text={"$$" + partial} />);
+      expect(container.querySelector(".prose__math--pending")).toHaveTextContent(partial);
+      expect(screen.queryByRole("math")).toBeNull();
+    }
+    rerender(<Markdown {...plain} text="$$\frac{a}{b}$$" />);
+    expect(screen.getByRole("math")).toHaveAttribute("aria-label", "a/b");
+    expect(container.querySelector(".prose__math--pending")).toBeNull();
+  });
+
   it("reads multi-line display mathematics and environments", () => {
     const blocks = parseBlocks("$$\n\\sum_i x_i\n$$\n\n\\begin{bmatrix} 1 & 2 \\\\ 3 & 4 \\end{bmatrix}\n\n\\[ a = b \\]");
     expect(blocks.map((block) => block.kind)).toEqual(["math", "math", "math"]);
