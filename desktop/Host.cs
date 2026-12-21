@@ -42,6 +42,23 @@ class Host : Form {
                 return;
             }
             Application.EnableVisualStyles();
+            foreach (string dll in new[] { "vcruntime140.dll", "vcruntime140_1.dll", "msvcp140.dll" }) {
+                string path = Path.Combine(Environment.SystemDirectory, dll);
+                if (File.Exists(path)) {
+                    var file = FileVersionInfo.GetVersionInfo(path);
+                    var installed = new Version(file.FileMajorPart, file.FileMinorPart, file.FileBuildPart);
+                    if (installed >= new Version(14, 51, 36247)) continue;
+                }
+#if SMOKE
+                Console.Error.WriteLine("Missing current x64 VC++ Redistributable");
+                Environment.ExitCode = 1;
+#else
+                MessageBox.Show("Install or update the Microsoft Visual C++ v14 x64 Redistributable " +
+                    "from https://aka.ms/vc14/vc_redist.x64.exe and reopen RAG-PDF.", "RAG-PDF",
+                    MessageBoxButtons.OK, MessageBoxIcon.Information);
+#endif
+                return;
+            }
             Application.Run(new Host());
         }
     }

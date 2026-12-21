@@ -14,14 +14,23 @@ WEBVIEW = {
     "Microsoft.Web.WebView2.WinForms.dll": "8427511721a4cb7ada8d0e4466a46ef34106a20f9dfdf51f3ff0b12d969ec494",
     "WebView2Loader.dll": "aab9cedc175f7c4173a864e4d8b5708ccde7a2bd5fd07ea7365e85944e6aaff3",
 }
-PDFIUM = {
-    "arm64-v8a": "ebbc6aaa2c37c3d54041bf2e14c2bb21946d212ed38bf2c860bb09fcf79d91b9",
-    "x86_64": "5f98a1b298d0c1d6558aa656cf92ee11f4f0f8df0371f871948af1c003ce1784",
-}
 
 
 def check_windows(archive):
     prefix = "runtime/Lib/site-packages/"
+    for name in archive.namelist():
+        if re.fullmatch(r"(?:vcruntime|msvcp|concrt|vcomp|vccorlib)14[^/]*\.dll",
+                        PurePosixPath(name).name, re.I):
+            raise ValueError("Windows requires the system-installed VC++ runtime")
+    extensions = {
+        "numpy/fft/_pocketfft_umath.cp313-win_amd64.pyd":
+            "8f8f250e87ac3cc59e337c14c5e8f14cdaa6c8778bb1ea1bc2f732208b1467bd",
+        "numpy/_core/_multiarray_umath.cp313-win_amd64.pyd":
+            "15651c174a3b24aab5b7793aafd53cee8f5a5c3a7fb4b925c68f251519e9605b",
+    }
+    for name, expected in extensions.items():
+        if sha256(archive.read(prefix + name)).hexdigest() != expected:
+            raise ValueError("Unexpected NumPy system runtime linkage")
     info = "pymupdf-1.28.2.dist-info/"
     generated = {info + n for n in ("INSTALLER", "REQUESTED", "RECORD")}
     members = {}

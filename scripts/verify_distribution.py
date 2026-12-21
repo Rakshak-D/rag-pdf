@@ -7,9 +7,11 @@ import zipfile
 from pathlib import Path, PurePosixPath
 
 if __package__:
-    from .native_provenance import PDFIUM, check_windows
+    from .android_pdfium import verify_pdfium
+    from .native_provenance import check_windows
 else:
-    from native_provenance import PDFIUM, check_windows
+    from android_pdfium import verify_pdfium
+    from native_provenance import check_windows
 
 
 # Three sub-kilobyte example graphs are part of the pinned ONNX Runtime wheel.
@@ -73,11 +75,7 @@ def verify(file, name_hint=None):
             libs = [x for x in names if x.endswith(".so")]
             expected = ("onnxruntime", "onnxruntime4j_jni", "pdfium", "pdfiumandroid")
             require(set(libs) == {f"lib/{abi}/lib{name}.so" for name in expected}, "Unexpected native set")
-            require(hashlib.sha256(archive.read(f"lib/{abi}/libpdfium.so")).hexdigest() == PDFIUM[abi],
-                    "PDFium differs from chromium/6322")
-            require(hashlib.sha256(archive.read("assets/notices/PDFium-6322.txt")).hexdigest()
-                    == "1ff8076a5b947df188e82cc1a05761622bee30b62c8f646c312e7dbd428eefa1",
-                    "PDFium combined upstream license mismatch")
+            verify_pdfium(archive, [abi])
             for lib in libs:
                 verify_elf(archive.read(lib))
             for notice in ("RAG-PDF", "ONNX-Runtime", "ThirdPartyNotices", "PdfiumAndroid", "PDFium", "Apache-2.0"):

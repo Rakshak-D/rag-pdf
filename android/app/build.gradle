@@ -125,7 +125,31 @@ def legal = tasks.register('legalAssets', Copy) {
     into(legalAssets.map { it.dir('notices') })
 }
 android.sourceSets.main.assets.srcDir(legalAssets.get().asFile)
-tasks.named("preBuild").configure { dependsOn(folio, technical, legal) }
+// Keep the published Java/JNI binding. Prefer our pinned, current native parser
+// over the older copy carried in the AAR and reject any unexpected merge result.
+def parserScript = rootProject.file('../scripts/android_pdfium.py')
+def parserDir = layout.buildDirectory.dir('generated/pdfium').get().asFile
+def parserPython = System.getenv('PYTHON') ?: 'python'
+def parserInputs = tasks.register('preparePdfium', Exec) {
+    inputs.file(parserScript)
+    outputs.dir(parserDir)
+    commandLine parserPython, '-B', parserScript, parserDir
+    if (gradle.startParameter.offline) args '--offline'
+}
+android.sourceSets.main.jniLibs.srcDir(new File(parserDir, 'jni'))
+android.sourceSets.main.assets.srcDir(new File(parserDir, 'assets'))
+android.packaging.jniLibs.pickFirsts += '**/libpdfium.so'
+tasks.named("preBuild").configure { dependsOn(folio, technical, legal, parserInputs) }
+tasks.matching { it.name in ['assembleDebug', 'assembleRelease'] }.configureEach {
+    def variant = name == 'assembleDebug' ? 'debug' : 'release'
+    def filename = variant == 'debug' ? 'app-debug.apk' : 'app-release-unsigned.apk'
+    def output = layout.buildDirectory.file("outputs/apk/$variant/$filename")
+    doLast {
+        if (new ProcessBuilder(parserPython, '-B', parserScript.absolutePath,
+                output.get().asFile.absolutePath, '--verify').inheritIO().start().waitFor() != 0)
+            throw new GradleException('PDFium binary or notice mismatch')
+    }
+}
 
 // Split evaluation builds share the same verified download shelf as the desktop.
 def splitAbi = project.findProperty('targetAbi')

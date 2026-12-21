@@ -10,7 +10,7 @@ Read, search and compare PDFs on your own machine. Open an answer’s citations 
 
 ## Downloads
 
-- **Windows x64** — run `RAG-PDF-Windows-x64-Setup.exe` or extract the entire `RAG-PDF-Windows-x64.zip`. WebView2 is required. The Windows packages are unsigned.
+- **Windows x64** — run `RAG-PDF-Windows-x64-Setup.exe` or extract the entire `RAG-PDF-Windows-x64.zip`. Requires WebView2, .NET Framework 4.8 and [Microsoft VC++ x64](https://aka.ms/vc14/vc_redist.x64.exe) 14.51.36247 or later. Extract portable builds into a fresh folder. The Windows packages are unsigned.
 - **Android** — use `RAG-PDF-arm64.apk` for ARM64 phones or `RAG-PDF-x86_64.apk` for compatible emulators. The evaluation app has a separate application ID. Keep it installed if it holds documents or notes.
 - Compare each download with `SHA256SUMS.txt`. Back up your library and state before upgrading.
 

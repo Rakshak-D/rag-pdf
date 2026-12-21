@@ -12,7 +12,7 @@ Reading, keyword search and study work locally. Ask general questions without im
 
 | Platform | Choose | Getting started |
 |---|---|---|
-| Windows x64 | `RAG-PDF-Windows-x64-Setup.exe` or `RAG-PDF-Windows-x64.zip` | Install for your account or extract the whole ZIP and open RAG-PDF. Requires WebView2. Requires .NET Framework 4.8 and Windows 10 build 19041 or later. |
+| Windows x64 | `RAG-PDF-Windows-x64-Setup.exe` or `RAG-PDF-Windows-x64.zip` | Install for your account or extract the whole ZIP and open RAG-PDF. Requires Windows 10 build 19041 or later, .NET Framework 4.8, WebView2 and the [Microsoft VC++ x64 runtime](https://aka.ms/vc14/vc_redist.x64.exe) (14.51.36247 or newer). |
 | Android 14+ | **`RAG-PDF-arm64.apk`** for ARM64 phones | Open the APK with the system installer. Physical ARM64 qualification is pending. |
 | Browser | [Local setup](#run-from-source) or [hosted interface](https://rag-pdf-rakshak.vercel.app/) | Both need a local engine. [Pairing](docs/operations/hosted.md) is limited to local models. |
 
@@ -81,7 +81,7 @@ The debug and production Android apps install side by side. Keep the debug insta
 - **No answers** — check the selected provider, model access and connection. A model listing alone cannot verify generation.
 - **Missing results** — check whether the PDF has selectable text. Use keyword search while rebuilding embeddings.
 - **Pairing expired** — request a new code in the local terminal. Never share it.
-- **Windows launch failed** — check WebView2, the .NET prerequisite and whether another instance is running. Leave system security checks enabled.
+- **Windows launch failed** — check WebView2, the Microsoft VC++ x64 runtime, the .NET prerequisite and whether another instance is running. Leave system security checks enabled.
 
 ## Development and architecture
 

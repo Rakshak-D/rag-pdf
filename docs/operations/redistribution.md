@@ -2,11 +2,15 @@
 
 ## Candidate provenance on 21 December 2026
 
-- The resolved Android debug and release runtime graphs matched apart from configuration labels. The wrapper, core and API resolve to 2.0.3. The PDFium binaries match the [wrapper tag tree](https://github.com/johngray1965/PdfiumAndroidKt/tree/92e6e42e2b886eb238a03b3574507b3d926e5cb5/pdfiumandroid/core/src/main/jniLibs) and trace to [the binary restoration commit](https://github.com/johngray1965/PdfiumAndroidKt/commit/96ffa0433a16eb7b3fa8727d41114d7c6f7ee2e0). ARM64 SHA-256 is `ebbc6aaa2c37c3d54041bf2e14c2bb21946d212ed38bf2c860bb09fcf79d91b9`. x86-64 SHA-256 is `5f98a1b298d0c1d6558aa656cf92ee11f4f0f8df0371f871948af1c003ce1784`. Both match lib/libpdfium.so from the [upstream chromium/6322 release](https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F6322) byte for byte. Its change log and branch head identify [PDFium 530f34f](https://pdfium.googlesource.com/pdfium/+/530f34f1304709e9d8d69d6afbf5d4bda7656039), version 124.0.6322.0. The Android archives pdfium-android-arm64.tgz and pdfium-android-x64.tgz hash to `9f1c5b0765d135050b6bd683de9f99577d5bb8864bcea8b1117ce792295066c2` and `b14b3c434b95a89dc061033456b2642d99a556ff50c921ea2e5347ee7d6ea266` respectively. Both contain the same [combined license](../../android/app/src/main/assets/notices/PDFium-6322.txt), now shipped in the APK. This includes libpng, TIFF, AGG, FreeType, lcms, OpenJPEG, zlib, libjpeg-turbo, IJG and ICU. Provenance does not establish security currency. This is a 2024 parser, isolated from the app process.
+- Debug and release resolve PdfiumAndroid, API and core 2.0.3. The [wrapper](https://github.com/johngray1965/PdfiumAndroidKt/tree/92e6e42e2b886eb238a03b3574507b3d926e5cb5) carried Chromium 6322 from 2024. Its upstream binaries predate subsequent [PDFium security fixes](https://chromereleases.googleblog.com/2026/06/stable-channel-update-for-desktop.html). That does not establish applicability of any specific Chrome advisory to an Android build without V8 or XFA.
+- The Android 14 isolated reader now uses the [Chromium 8218 Android binaries](https://github.com/bblanchon/pdfium-binaries/releases/tag/chromium%2F8218), version 161.0.8218.0 built on 20 December 2026. See the [upstream revision](https://pdfium.googlesource.com/pdfium/+/5eeb6e4bd09f3bc1823edf9e27b3ef61bfb31025). The platform PDF implementation on newer Android remains unchanged. Both Android packages retain the same JNI interface.
+- [android_pdfium.py](../../scripts/android_pdfium.py) verifies the release archive and shared object for each CPU, plus the upstream packager license and 23 license files. All 24 files ship unchanged under assets/notices/pdfium-8218 in both APKs and in the release notices. The archive SHA-256 values are `a6c7d074a41e049d61b6ca748fa87baed9da92db2e70f66e84cfd371db425aa3` for android-arm64 and `938d8a941e280c494900a64c81e9b3bb184a71774c02db9973d0040ac38c03b2` for android-x64. Gradle checks the actual packaged bytes after merging. Recheck notices, compatibility, isolation and device tests on every parser update.
 - Both archives specify these args.gn values. Set target_cpu to x64 for the emulator.
 
 ```gn
 clang_use_chrome_plugins = false
+default_min_sdk_version = 23
+enable_rust = true
 is_component_build = false
 is_debug = false
 pdf_enable_v8 = false
@@ -16,6 +20,7 @@ pdf_use_partition_alloc = false
 target_cpu = "arm64"
 target_os = "android"
 treat_warnings_as_errors = false
+use_mold = false
 ```
 
 - The [WebView2 SDK package](https://www.nuget.org/packages/Microsoft.Web.WebView2/1.0.4402.50) specifies LICENSE.txt in its NuGet manifest. Its three-clause terms permit binary redistribution with notice, conditions, disclaimer and no implied endorsement. The build copies Microsoft.Web.WebView2.Core.dll, Microsoft.Web.WebView2.WinForms.dll and the x64 WebView2Loader.dll and includes LICENSE.txt and NOTICE.txt. Evergreen remains a separate system prerequisite. All three payload hashes are checked against the SDK. The permissive SDK terms do not grant rights to redistribute a separate browser runtime. See [Evergreen distribution](https://learn.microsoft.com/en-us/microsoft-edge/webview2/concepts/distribution).
@@ -31,7 +36,7 @@ The owner elected [GNU AGPL version 3 only](../../LICENSE) for the combined proj
 |---|---|
 | Private development | Local evaluation can continue. No paid license selected. |
 | Public repository | Combined application under AGPL-3.0-only. Preserve MIT, OFL and upstream notices. Review historical materials before pushing. |
-| Windows | Qualify the installer and resolve VC runtime redistribution rights for this channel. Keep the exact matching source and notices accessible. Treat the PDF engine as covered despite isolation. |
+| Windows | Qualify the installer with the current system VC++ prerequisite. Keep the exact matching source and notices accessible. Treat the PDF engine as covered despite isolation. |
 | Android | Independent native build. No PyMuPDF wheel. PDFium and wrapper notices included. Sign and test production bytes separately. |
 | Hosted web | Do not deploy until the exact reviewed source is accessible for that deployment. Preserve legal notices in distributed JavaScript. Pairing authorizes a local engine. |
 
@@ -50,9 +55,9 @@ The Windows build verifies the embedded Python and WebView2 archives against pin
 | Shipped component | License evidence and required follow-up |
 |---|---|
 | RAG-PDF | Root AGPL and historical MIT notices accompany the binaries. |
-| CPython 3.13.17 embedded x64 | runtime/LICENSE.txt and [Python notices](https://docs.python.org/3/license.html). Preserve bundled third-party licenses. Supplemental [build dependency notices](../../desktop/notices/CPython-dependencies.txt) cover OpenSSL, SQLite, Expat, libffi and compression. vcruntime140.dll and vcruntime140_1.dll arrive in the official embed ZIP. The [Microsoft redistribution list](https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution) is conditional on the applicable license. Confirm the distributor's grant for app-local redistribution or use the installed system prerequisite after requalification. |
+| CPython 3.13.17 embedded x64 | runtime/LICENSE.txt and [Python notices](https://docs.python.org/3/license.html). Preserve bundled third-party licenses. Supplemental [build dependency notices](../../desktop/notices/CPython-dependencies.txt) cover OpenSSL, SQLite, Expat, libffi and compression. vcruntime140.dll and vcruntime140_1.dll arrive in the official embed ZIP. The [Microsoft redistribution list](https://learn.microsoft.com/en-us/visualstudio/releases/2022/redistribution) is conditional on the applicable license. The embedded archive is a build input. Both files are excluded from the Windows packages. See the system dependency below. |
 | PyMuPDF 1.28.2 | Dual license as above. Wheel COPYING retained. The portable build excludes the CLI affected by [CVE-2026-82035](https://github.com/advisories/GHSA-434w-92hw-f2m3). Keep a dated packaging statement and include the source and build recipe when satisfying applicable source obligations. Full dependency text from [SPDX](https://github.com/spdx/license-list-data/blob/main/text/AGPL-3.0-only.txt) added to notices. See the source comparison above. |
-| NumPy 2.2.6 | BSD-3-Clause. Keep the entire wheel license including LAPACK, OpenBLAS, Zlib, MIT and GCC runtime exception material. Confirm the exception for the delivered binaries. |
+| NumPy 2.2.6 | BSD-3-Clause. Keep the entire wheel license including LAPACK, OpenBLAS, Zlib, MIT and GCC runtime exception material. The [staging script](../../desktop/system_runtime.py) removes the renamed Microsoft DLL and restores the MSVCP140.dll system dependency of two hash-pinned unsigned extensions. It updates their PE checksums and wheel RECORD. NumPy source and license terms are unchanged. |
 | onnxruntime and onnxruntime-android 1.23.2 | MIT and ThirdPartyNotices.txt in the Python package and Android assets. Preserve all included notices. Check the [runtime project](https://github.com/microsoft/onnxruntime/tree/v1.23.2) and exact native libraries when upgrading. Windows only installs the inference subset of dependencies. Training and conversion tools are outside the qualified path. |
 | starlette 1.7.0, uvicorn 0.54.0, httpx 0.28.1, httpcore 1.0.9, idna 3.20, click 8.5.1, colorama 0.4.6 | BSD family. Keep each distribution's notice, conditions and disclaimer. |
 | anyio 4.16.0, h11 0.16.0, exceptiongroup 1.3.2, sniffio 1.3.1, typing_extensions 4.16.0 | MIT for the first three, MIT or Apache-2.0 for sniffio, PSF-2.0 for typing_extensions. Wheel notices retained. |
@@ -63,6 +68,12 @@ The Windows build verifies the embedded Python and WebView2 archives against pin
 | IBM Plex Mono, Instrument Sans, Newsreader | OFL texts alongside fonts in frontend/dist/fonts. Keep authorship and reserved-name conditions on modification. |
 
 The static build now emits THIRD-PARTY.txt from the modules Vite includes. Verify its delivery and all font notices on the selected host before deploying. Build tooling, tests, development SDKs, historical research dependencies, the evaluation paper and NASA fixtures are outside the distributed app. Keep these separate. A full legal clearance for historical assets, marks, all transitive native code and fonts is outstanding.
+
+### Microsoft runtime on Windows
+
+[Microsoft's VC++ terms](https://learn.microsoft.com/en-us/cpp/windows/redistributing-visual-cpp-files?view=msvc-170) limit binary redistribution to licensed Visual Studio users under the relevant agreement. The [CPython embedded ZIP](https://docs.python.org/3.13/using/windows.html#the-embeddable-package) includes Microsoft DLLs. We found no separate downstream grant that we can rely on for bundling them here. The Windows packages now rely on Microsoft's [system-installed x64 v14 runtime](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist?view=msvc-170) at least 14.51.36247, the version observed in the pinned CPython archive. Users obtain it directly from Microsoft if absent. No Microsoft runtime installer is bundled or invoked.
+
+The pefile 2024.8.26 wheel is a hash-verified build tool only. The packaging step checks the embedded Python, ONNX Runtime, PyMuPDF and NumPy including FFT, and verifies all three loaded runtime paths point to System32. The archive checker rejects local VC runtime DLLs and checks both updated NumPy extension hashes. For an upgrade from an evaluation build containing older private runtime DLLs, extract to a new directory or uninstall the old program first after backing up the user profile. Do not combine old and new application files.
 
 ### Android runtime graph
 

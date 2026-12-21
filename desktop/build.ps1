@@ -15,6 +15,8 @@ function Get-VerifiedArchive($name, $url, $hash) {
 Get-VerifiedArchive py https://www.python.org/ftp/python/3.13.17/python-3.13.17-embed-amd64.zip 9E35319BFFEDAB8B36AD44D8F377CB4F1733BCEC257A0B6D04D94F01486DDB38
 Get-VerifiedArchive wv https://api.nuget.org/v3-flatcontainer/microsoft.web.webview2/1.0.4402.50/microsoft.web.webview2.1.0.4402.50.nupkg CE932A5FC2E49A050839434EEC3D31F8FF0B7CB8E2FFCC79CB541B256F4B1F2B
 Expand-Archive "$cache/py.zip" "$out/runtime"
+# Microsoft VC++ is an installed prerequisite, never part of this payload.
+Remove-Item -LiteralPath "$out/runtime/vcruntime140.dll","$out/runtime/vcruntime140_1.dll"
 Expand-Archive "$cache/wv.zip" "$out-wv"
 Set-Content "$out/runtime/python313._pth" -Encoding ascii -Value @('python313.zip','.','Lib/site-packages','..')
 if ($RuntimeArchive) {
@@ -27,6 +29,9 @@ if ($RuntimeArchive) {
 } else {
     python -m pip install -r requirements.txt -r requirements/compact.txt --only-binary=:all: --no-deps --python-version 3.13 --no-compile --target "$out/runtime/Lib/site-packages"
     if ($LASTEXITCODE) { throw 'Runtime install failed' }
+    Get-VerifiedArchive pefile https://files.pythonhosted.org/packages/54/16/12b82f791c7f50ddec566873d5bdd245baa1491bac11d15ffb98aecc8f8b/pefile-2024.8.26-py3-none-any.whl 76f8b485dcd3b1bb8166f1128d395fa3d87af26360c2358fb75b80019b957c6f
+    python -B desktop/system_runtime.py "$out/runtime" "$cache/pefile.zip"
+    if ($LASTEXITCODE) { throw 'NumPy system runtime preparation failed' }
     # Only the library is used. Exclude the CLI affected by CVE-2026-82035 and
     # generated console shims which refer to the build machine's interpreter.
     $site = Join-Path $out 'runtime/Lib/site-packages'
@@ -36,6 +41,8 @@ if ($RuntimeArchive) {
         if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
     }
 }
+python -B desktop/check_runtime.py "$out/runtime"
+if ($LASTEXITCODE) { throw 'Install or update the Microsoft Visual C++ v14 x64 Redistributable' }
 Copy-Item "$out-wv/lib/net462/*.Core.dll","$out-wv/lib/net462/*.WinForms.dll","$out-wv/runtimes/win-x64/native/WebView2Loader.dll" $out
 Copy-Item "$out-wv/LICENSE.txt" "$out/WebView2-LICENSE.txt"
 Copy-Item LICENSE,LICENSE-MIT.txt,desktop/engine.py $out

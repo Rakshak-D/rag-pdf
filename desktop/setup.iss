@@ -42,6 +42,15 @@ begin
     and (Version <> '') and (Version <> '0.0.0.0');
 end;
 
+function RuntimeReady(Name: String): Boolean;
+var
+  MS, LS: Cardinal;
+begin
+  { File version high word pair 14.51, low word pair 36247.0 }
+  Result := GetVersionNumbers(ExpandConstant('{sys}\') + Name, MS, LS)
+    and ((MS > 917555) or ((MS = 917555) and ((LS shr 16) >= 36247)));
+end;
+
 function InitializeSetup(): Boolean;
 var
   Release: Cardinal;
@@ -50,6 +59,11 @@ begin
   if not RegQueryDWordValue(HKLM32, 'SOFTWARE\Microsoft\NET Framework Setup\NDP\v4\Full', 'Release', Release)
      or (Release < 528040) then begin
     MsgBox('Install Microsoft .NET Framework 4.8 or later and run setup again.', mbError, MB_OK);
+    Exit;
+  end;
+  if not RuntimeReady('vcruntime140.dll') or not RuntimeReady('vcruntime140_1.dll')
+     or not RuntimeReady('msvcp140.dll') then begin
+    MsgBox('Install or update the Microsoft Visual C++ v14 x64 Redistributable from https://aka.ms/vc14/vc_redist.x64.exe and run setup again.', mbError, MB_OK);
     Exit;
   end;
   if not HasWebView(HKLM32) and (IsAdminInstallMode or not HasWebView(HKCU)) then begin
