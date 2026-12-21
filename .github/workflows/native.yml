@@ -91,7 +91,6 @@ jobs:
           retention-days: 7
           if-no-files-found: error
   instrumentation:
-    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     strategy:
@@ -107,16 +106,26 @@ jobs:
           set -euo pipefail
           export JAVA_HOME="$JAVA_HOME_21_X64"
           image="system-images;android-${{ matrix.api }};google_apis;x86_64"
-          sdkmanager "platforms;android-37.2" "build-tools;37.0.0" "emulator" "$image"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;android-37.2" "build-tools;37.0.0" "emulator" "$image"
           url=https://services.gradle.org/distributions/gradle-9.9.4-bin.zip
           curl -fsSL "$url" -o gradle.zip
           echo "b2e9488498a2495d12f499d55c9a16fc48b1961ef051d384e13276e333de9f9b  gradle.zip" | sha256sum -c -
           unzip -q gradle.zip
           gradle-9.9.4/bin/gradle --no-daemon -p android -PtargetAbi=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest
-          echo no | avdmanager create avd -n test -k "$image" -d pixel_6
+          # Don't rely on the Java tools and the emulator agreeing on HOME.
+          export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
+          export ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          mkdir -p "$ANDROID_AVD_HOME"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/avdmanager" create avd -n test -k "$image" -d pixel_6 <<< no
+          test -s "$ANDROID_AVD_HOME/test.ini"
+          "$ANDROID_HOME/emulator/emulator" -list-avds | grep -Fx test
           sudo setfacl -m "u:$USER:rw" /dev/kvm
           "$ANDROID_HOME/emulator/emulator" -avd test -no-window -no-audio -no-snapshot -no-boot-anim -gpu swiftshader &
-          timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do sleep 3; done'
+          emulator_pid=$!
+          trap 'adb emu kill >/dev/null 2>&1 || true' EXIT
+          timeout 300 bash -c 'until adb shell getprop sys.boot_completed 2>/dev/null | grep -q 1; do kill -0 "$1" || exit 1; sleep 3; done' boot "$emulator_pid"
           adb shell input keyevent 82
           adb install downloads/Android/RAG-PDF-x86_64-debug.apk
           adb install android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
@@ -163,7 +172,7 @@ jobs:
           set -euo pipefail
           [[ "$GITHUB_REF_NAME" == v1.1.0 && "$APPROVED" == "$GITHUB_SHA" ]]
           test -s docs/operations/release-notes.md
-          sdkmanager "build-tools;37.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0"
           echo "Reviewed unsigned artifact $DIGEST for $GITHUB_SHA"
           echo "$MANIFEST  assets/SHA256SUMS.txt" | sha256sum -c -
           python scripts/check_release.py assets --tools "$ANDROID_HOME/build-tools/37.0.0" --variant unsigned
@@ -236,7 +245,7 @@ jobs:
           [[ "$APPROVED" == "$GITHUB_SHA" && "$MANIFEST" =~ ^[a-f0-9]{64}$ && "$QUALIFIED" == "$MANIFEST" ]]
           echo "Qualified artifact $DIGEST at $GITHUB_SHA"
           test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
-          sdkmanager "build-tools;37.0.0"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "build-tools;37.0.0"
           python scripts/check_release.py signed --tools "$ANDROID_HOME/build-tools/37.0.0" --variant release --fingerprint "$FINGERPRINT"
           cd signed
           echo "$MANIFEST  SHA256SUMS.txt" | sha256sum -c -
