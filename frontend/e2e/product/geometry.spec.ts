@@ -28,10 +28,14 @@ test("cover bounds, keyboard selection, upload proportions and fractional PDF ra
       for (const width of [360, 1280]) {
         await page.setViewportSize({ width, height: 760 });
         if (route === "/") {
-          const more = await page.locator(".scope-doc__cover--more").boundingBox();
-          const cover = await card.locator(".cover").boundingBox();
-          expect(more?.width).toBe(cover?.width);
-          expect(more?.height).toBe(cover?.height);
+          // Edge can present the old media query for the first frame of a resize.
+          // Measure both faces in the same layout, at the requested viewport.
+          await expect.poll(() => card.evaluate((el, target) => {
+            const more = document.querySelector(".scope-doc__cover--more")?.getBoundingClientRect();
+            const cover = el.querySelector(".cover")?.getBoundingClientRect();
+            return window.innerWidth === target && !!cover && !!more && cover.width > 0 &&
+              more.width === cover.width && more.height === cover.height;
+          }, width)).toBe(true);
         }
         await expect(card.locator('[class$="__tick"]')).toBeVisible();
         expect(await card.evaluate(el => {

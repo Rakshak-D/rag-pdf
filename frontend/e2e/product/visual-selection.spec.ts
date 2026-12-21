@@ -58,7 +58,15 @@ test("a picture can be selected, asked about, cited, saved and found again", asy
 
   await bar.getByRole("button", { name: "More actions" }).click();
   await page.getByRole("menu").getByText("Enlarge").click();
-  await expect.poll(() => page.getByRole("dialog").locator("img").evaluate((image: HTMLImageElement) => image.naturalWidth)).toBeGreaterThan(800);
+  // A fresh high-resolution crop runs in the isolated PDF worker. Wait for
+  // this specific response and decode, so a broken image fails immediately.
+  const enlarged = page.getByRole("dialog").locator("img");
+  await expect(enlarged).toBeAttached();
+  const width = await enlarged.evaluate(async (image: HTMLImageElement) => {
+    await image.decode();
+    return image.naturalWidth;
+  });
+  expect(width).toBeGreaterThan(800);
   await page.getByRole("button", { name: "Done" }).click();
 
   // Save it: the outline stays on the page.
