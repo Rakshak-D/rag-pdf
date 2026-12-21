@@ -65,9 +65,10 @@ final class LegacyText {
                 if (pattern.length()>0) pattern.append("\\s+");
                 pattern.append(Pattern.quote(word));
             }
-            Matcher hits=Pattern.compile(pattern.toString(),Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE).matcher(raw);
+            Matcher hits=Pattern.compile("(?<![\\p{L}\\p{N}])"+pattern+"(?![\\p{L}\\p{N}])",Pattern.CASE_INSENSITIVE|Pattern.UNICODE_CASE).matcher(raw);
             StringBuilder result=new StringBuilder();
             while (hits.find()) {
+                if (result.length()>0) return "";
                 String rects=boxes(target,page,text,hits.start(),hits.end());
                 if (result.length()+rects.length()>12000) break;
                 result.append(rects);

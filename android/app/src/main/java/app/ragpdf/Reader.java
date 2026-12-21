@@ -265,7 +265,7 @@ public final class Reader extends ChatDesk {
         b.setCompoundDrawablePadding(dp(8));
         surface(b,sub,radius,line);
         pad(b,14,0);
-        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(WRAP,dp(44));
+        LinearLayout.LayoutParams lp=new LinearLayout.LayoutParams(WRAP,dp(48));
         lp.setMarginEnd(dp(8));
         b.setLayoutParams(lp);
     }
@@ -437,7 +437,8 @@ public final class Reader extends ChatDesk {
         if (!focus) {
             // Everything the notebook can turn its passages into, each named, in one row that scrolls rather than squeezes.
             HorizontalScrollView strip=new HorizontalScrollView(this);
-            strip.setHorizontalScrollBarEnabled(false);
+            strip.setHorizontalScrollBarEnabled(true);
+            strip.setScrollbarFadingEnabled(false);
             strip.setOverScrollMode(View.OVER_SCROLL_NEVER);
             strip.setHorizontalFadingEdgeEnabled(true);
             strip.setFadingEdgeLength(dp(24));
@@ -493,7 +494,8 @@ public final class Reader extends ChatDesk {
         }
         int limit=study?1:12;
         String select="SELECT s.rowid,s.book,s.page,s.body,s.boxes,s.question,coalesce(b.title,'Removed PDF'),b.id FROM saved s LEFT JOIN books b ON s.book=b.id ";
-        String sql=select+(study?"WHERE s.question<>'' ":"")+"ORDER BY s.rowid DESC LIMIT ? OFFSET ?";
+        String sql=select+(study?"LEFT JOIN schedule t ON t.entry=s.rowid WHERE s.question<>'' ORDER BY coalesce(t.due,0),":"ORDER BY ")+
+            "s.rowid DESC LIMIT ? OFFSET ?";
         String[] args={""+(limit+1),""+offset};
         if (paired) {
             sql=select+"WHERE s.rowid IN (?,?) ORDER BY s.rowid=? DESC";
@@ -582,10 +584,23 @@ public final class Reader extends ChatDesk {
                 if (study) {
                     String progress=chats.value("SELECT known FROM review WHERE entry=?",""+entry);
                     if (progress!=null) label(item,progress.equals("1")?"Known":"Review again",14);
+                    String due=chats.value("SELECT due FROM schedule WHERE entry=?",""+entry);
+                    if (due!=null) label(item,Long.parseLong(due)<=System.currentTimeMillis()?"Due now":
+                        "Due "+java.text.DateFormat.getDateTimeInstance(java.text.DateFormat.SHORT,java.text.DateFormat.SHORT)
+                        .format(new Date(Long.parseLong(due))),14);
                     LinearLayout rate=actions(item);
                     for (int score:new int[]{0,1}) action(rate,score==1?"Known":"Again",()->{
-                        db.execSQL("INSERT OR REPLACE INTO review VALUES(?,?)",new Object[]{entry,score});
-                        notebook(more?offset+1:offset,true);
+                        db.beginTransaction();
+                        try {
+                            db.execSQL("INSERT OR REPLACE INTO review VALUES(?,?)",new Object[]{entry,score});
+                            String previous=chats.value("SELECT days FROM schedule WHERE entry=?",""+entry);
+                            int days=score==0?0:previous==null?1:Math.min(90,Math.max(1,Integer.parseInt(previous)*2));
+                            long nextReview=System.currentTimeMillis()+(days==0?600000L:days*86400000L);
+                            db.execSQL("INSERT OR REPLACE INTO schedule VALUES(?,?,?)",new Object[]{entry,days,nextReview});
+                            db.setTransactionSuccessful();
+                        } finally { db.endTransaction(); }
+                        revealed=false;
+                        notebook(0,true);
                     });
                     if (!revealed) {
                         rate.setVisibility(View.GONE);
@@ -719,6 +734,7 @@ public final class Reader extends ChatDesk {
             options.dismiss();
             confirm("Remove passage?","The study question will also be removed.","Remove",()->{
                 try {
+                    db.delete("schedule","entry=?",new String[]{""+entry});
                     db.delete("review","entry=?",new String[]{""+entry});
                     db.delete("saved","rowid=?",new String[]{""+entry});
                     notebook(offset,false);
@@ -763,6 +779,20 @@ public final class Reader extends ChatDesk {
             recreate();
         });
         section(items,"Storage");
+        tool(items,"Back up library","Unencrypted file",0,()->{
+            LinearLayout body=form();
+            Dialog d=panel("Back up library",body,false);
+            label(body,"Includes chats, drafts, saved passages, study progress and searchable text. Keep this file private. Provider keys and settings stay on this device.",15);
+            for (boolean originals:new boolean[]{true,false}) action(body,originals?"Include PDFs":"Without PDFs",()->{
+                d.dismiss();
+                startActivityForResult(new Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE)
+                    .setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE,"RAG-PDF.backup"),originals?3:4);
+            });
+        });
+        tool(items,"Restore library","Preview a backup",0,()->startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"),5));
+        tool(items,"License and source","AGPL-3.0-only",0,()->startActivity(new Intent(Intent.ACTION_VIEW,
+            Uri.parse("https://github.com/Rakshak-D/rag-pdf#license"))));
         File mini=new File(getFilesDir(),"mini.onnx");
         TextView size=label(items,"Measuring storage…",15);
         worker.execute(()->{
@@ -1116,8 +1146,43 @@ public final class Reader extends ChatDesk {
         });
     }
 
+    private void backup(int code,Uri uri,LibraryBackup.Preview approved) {
+        if (chats.busy()) { notice("Stop the active answer first."); return; }
+        busy(code==5?"Checking backup…":"Writing backup…");
+        worker.execute(()->{
+            try {
+                if (code==5) {
+                    LibraryBackup.Preview preview=LibraryBackup.read(getContentResolver().openInputStream(uri),
+                        db,prefs,getFilesDir(),approved);
+                    if (approved==null) {
+                        runOnUiThread(()->{
+                            if (isDestroyed()) return;
+                            settings();
+                            confirm("Restore library?",preview.summary(),"Restore",()->backup(5,uri,preview));
+                        });
+                        return;
+                    }
+                } else LibraryBackup.write(db,prefs,getFilesDir(),getContentResolver().openOutputStream(uri,"wt"),code==3);
+                runOnUiThread(()->{
+                    if (isDestroyed()) return;
+                    if (code==5) { chat=0; choose(0); } else settings();
+                    notice(code==5?"Library restored. Configure providers separately.":"Backup saved. Keep the file private.");
+                });
+            } catch (Exception error) {
+                runOnUiThread(()->{
+                    if (!isDestroyed()) { settings(); notice("Check the file, available space and backup size. Restore needs an empty library."); }
+                });
+            }
+        });
+    }
+
     @Override protected void onActivityResult(int code,int result,Intent data) {
         super.onActivityResult(code,result,data);
+        if (code>=3 && code<=5 && result==RESULT_OK && data!=null && data.getData()!=null &&
+                "content".equals(data.getData().getScheme())) {
+            backup(code,data.getData(),null);
+            return;
+        }
         if ((code != 1 && code != 2) || result != RESULT_OK || data == null || data.getData() == null) return;
         Uri uri = data.getData();
         if ("content".equals(uri.getScheme())) {

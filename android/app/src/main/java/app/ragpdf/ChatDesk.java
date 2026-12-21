@@ -248,10 +248,10 @@ abstract class ChatDesk extends Folio {
         String provider=Answers.provider(prefs);
         // Consent covers one transmission context: this chat, this provider and these exact documents.
         // Changing either one is a new context and asks again.
-        String context=provider+"|"+String.join(",",ids);
+        String context=chats.contextKey(chat,ids,provider);
         String key="consent."+provider;
         String slot="sent."+chat;
-        boolean confirmed=ids.isEmpty()?prefs.getBoolean(key,false):context.equals(prefs.getString(slot,""));
+        boolean confirmed=chats.authorized(prefs,chat,ids,provider);
         Runnable send=()->sendTurn(q,prefs,null,null);
         if (!confirmed) {
             StringBuilder names=new StringBuilder();
@@ -408,6 +408,14 @@ abstract class ChatDesk extends Folio {
                     }
                     boolean same=c.getString(6).matches("General|PDF") && (""+c.getLong(7)).equals(
                         chats.value("SELECT epoch FROM chats WHERE id=?",""+chat));
+                    if (same && !chats.busy()) {
+                        icon(actions,R.drawable.folio_pencil,"Edit in a new chat",()->{
+                            long branch=chats.create("");
+                            chats.attach(branch,books);
+                            db.execSQL("UPDATE chats SET draft=? WHERE id=?",new Object[]{question,branch});
+                            choose(branch);
+                        });
+                    }
                     if (same && c.isLast() && !chats.busy()) {
                         String label=status.equals("Complete")?"Regenerate":"Retry";
                         icon(actions,R.drawable.folio_refresh,label,
@@ -482,6 +490,8 @@ abstract class ChatDesk extends Folio {
         // No document yet: one way to bring a PDF in, and the composer below works as a general chat.
         try (Cursor c=db.rawQuery("SELECT COUNT(*) FROM books",null)) {
             if (c.moveToFirst() && c.getInt(0)==0) {
+                text(items,"Ask a question with or without a PDF.",regular,16,secondary);
+                gap(items,12);
                 LinearLayout row=row(items);
                 row.setMinimumHeight(dp(56));
                 pad(row,14,8);
@@ -612,17 +622,17 @@ abstract class ChatDesk extends Folio {
                 String last=null;
                 int rows=0;
                 try (Cursor c=db.rawQuery("SELECT id,title,draft,updated,(SELECT question FROM turns WHERE chat=chats.id ORDER BY id DESC LIMIT 1),"+
-                        "(SELECT COUNT(*) FROM attached WHERE chat=chats.id) FROM chats WHERE (title<>'' OR draft<>'' OR EXISTS "+
+                        "(SELECT COUNT(*) FROM attached WHERE chat=chats.id),EXISTS(SELECT 1 FROM pins WHERE chat=chats.id) AS pinned FROM chats WHERE (title<>'' OR draft<>'' OR EXISTS "+
                         "(SELECT 1 FROM attached WHERE chat=chats.id)) AND (instr(lower(title),lower(?)) OR instr(lower(draft),lower(?)) "+
                         "OR EXISTS(SELECT 1 FROM turns WHERE chat=chats.id AND (instr(lower(question),lower(?)) OR instr(lower(answer),lower(?))))) "+
-                        "ORDER BY updated DESC LIMIT ?",new String[]{word,word,word,word,""+(limit[0]+1)})) {
+                        "ORDER BY pinned DESC,updated DESC LIMIT ?",new String[]{word,word,word,word,""+(limit[0]+1)})) {
                     if (c.getCount()==0) { TextView none=label(results,word.isEmpty()?"No conversations yet.":"No conversations found.",16); none.setPadding(dp(6),dp(10),0,0); }
                     while (c.moveToNext() && rows<limit[0]) {
                         rows++;
                         long id=c.getLong(0);
                         String title=c.getString(1),draft=c.getString(2),preview=c.getString(4);
                         int docs=c.getInt(5);
-                        String group=bucket(c.getLong(3));
+                        String group=c.getInt(6)==1?"Pinned":bucket(c.getLong(3));
                         if (!group.equals(last)) {
                             TextView h=text(results,group,medium,13,muted);
                             h.setPadding(dp(6),dp(last==null?8:18),0,dp(4));
@@ -667,6 +677,37 @@ abstract class ChatDesk extends Folio {
             if (title.isEmpty() || title.length()>120) { name.setError("Enter 1 to 120 characters."); return; }
             db.execSQL("UPDATE chats SET title=? WHERE id=?",new Object[]{title,target});
             d.dismiss(); conversation();
+        });
+        boolean pinned=chats.value("SELECT chat FROM pins WHERE chat=?",""+target)!=null;
+        action(body,pinned?"Unpin":"Pin",()->{
+            db.execSQL(pinned?"DELETE FROM pins WHERE chat=?":"INSERT OR IGNORE INTO pins VALUES(?)",new Object[]{target});
+            d.dismiss(); conversation();
+        });
+        action(body,"Share conversation",()->{
+            StringBuilder out=new StringBuilder();
+            try (Cursor c=db.rawQuery("SELECT question,answer FROM turns WHERE chat=? ORDER BY id",new String[]{""+target})) {
+                while (c.moveToNext()) {
+                    out.append("You\n").append(c.getString(0)).append("\n\nRAG-PDF\n").append(c.getString(1)).append("\n\n");
+                    if (out.length()>100000) { notice("Use a library backup for long conversations."); return; }
+                }
+            }
+            if (out.length()==0) { notice("There are no messages yet."); return; }
+            startActivity(Intent.createChooser(new Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT,out.toString()),"Share conversation"));
+        });
+        action(body,"Clear messages",()->{
+            if (chats.active(target)) { notice("Stop the current answer first."); return; }
+            d.dismiss();
+            confirm("Clear messages?","Saved notes, your draft and attached PDFs will stay.","Clear",()->{
+                db.beginTransaction();
+                try {
+                    db.execSQL("DELETE FROM sources WHERE turn IN (SELECT id FROM turns WHERE chat=?)",new Object[]{target});
+                    db.delete("turns","chat=?",new String[]{""+target});
+                    db.execSQL("UPDATE chats SET epoch=epoch+1 WHERE id=?",new Object[]{target});
+                    db.setTransactionSuccessful();
+                } finally { db.endTransaction(); }
+                conversation();
+            });
         });
         action(body,"Delete conversation",()->{
             if (chats.active(target)) { notice("Stop the current answer first."); return; }
@@ -793,6 +834,10 @@ abstract class ChatDesk extends Folio {
             enabled.setMinHeight(dp(48));
             enabled.setChecked(prefs.getBoolean("useMemory",false));
             form.addView(enabled,FILL,WRAP);
+            action(form,"Clear memory",()->{
+                prefs.edit().remove("memory").putBoolean("useMemory",false).apply();
+                d.dismiss(); settings();
+            });
             primary(form,"Save",()->{
                 prefs.edit().putString("memory",instructions.getText().toString()).putBoolean("useMemory",enabled.isChecked()).apply();
                 d.dismiss(); settings();

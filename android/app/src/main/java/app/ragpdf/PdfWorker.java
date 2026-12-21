@@ -24,7 +24,7 @@ public final class PdfWorker extends Service {
                 ParcelFileDescriptor pdf = data.readFileDescriptor();
                 ParcelFileDescriptor pipe = data.readFileDescriptor();
                 int index = data.readInt();
-                String boxes = data.readString();
+                String requested = data.readString();
                 boolean cover = data.readInt()!=0;
                 new Thread(() -> {
                     Handler handler = new Handler(Looper.getMainLooper());
@@ -38,6 +38,7 @@ public final class PdfWorker extends Service {
                         if (count < 1 || count > 500) throw new IOException();
                         out.writeInt(count);
                         boolean legacy=Build.VERSION.SDK_INT<35;
+                        String boxes=requested==null || (requested.startsWith("match:") && !Evidence.precise(requested.substring(6)))?"":requested;
                         if (index<0) {
                             if (legacy) LegacyText.extract(input,reader,out);
                             else extract(reader,out);
@@ -113,7 +114,8 @@ public final class PdfWorker extends Service {
             canvas.drawRect(Float.parseFloat(parts[0])*width/scale,Float.parseFloat(parts[1])*height/scale,
                 Float.parseFloat(parts[2])*width/scale,Float.parseFloat(parts[3])*height/scale,paint);
         } else if (Build.VERSION.SDK_INT>=35 && boxes.startsWith("match:")) {
-            for (android.graphics.pdf.models.PageMatchBounds match : p.searchText(boxes.substring(6)))
+            var hits=p.searchText(boxes.substring(6));
+            if (hits.size()==1) for (android.graphics.pdf.models.PageMatchBounds match : hits)
                 for (RectF r : match.getBounds()) {
                     if (focus<0) focus=r.centerY()/p.getHeight();
                     canvas.drawRect(r,paint);

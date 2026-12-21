@@ -72,7 +72,8 @@ final class Answers {
 
     static synchronized void save(SharedPreferences prefs,String provider,String model,String secret) throws Exception {
         base(provider);
-        if (secret.isEmpty()) secret=stored(prefs,provider);
+        boolean replacing=!secret.isEmpty();
+        if (!replacing) secret=stored(prefs,provider);
         if (!model.matches("[A-Za-z0-9._:/-]{1,120}") || !secret.matches("[!-~]{1,4096}") ||
                 model.contains(secret)) throw new IOException();
         Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
@@ -82,10 +83,17 @@ final class Answers {
         SharedPreferences.Editor edit=prefs.edit();
         if (!provider.equals(provider(prefs))) archive(prefs,edit);
         String id=prefix(provider);
+        if (replacing) revoke(prefs,edit,provider);
         if (!edit.remove(id+"key").remove(id+"iv").remove(id+"legacy").remove(id+"model")
             .putString("key", Base64.encodeToString(ciphertext, Base64.NO_WRAP))
             .putString("iv", Base64.encodeToString(cipher.getIV(), Base64.NO_WRAP))
             .putString("provider",provider).putString("model",model).commit()) throw new IOException();
+    }
+
+    private static void revoke(SharedPreferences prefs,SharedPreferences.Editor edit,String provider) {
+        edit.remove("consent."+provider);
+        for (String k:prefs.getAll().keySet())
+            if (k.startsWith("sent.") && prefs.getString(k,"").startsWith(provider+"|")) edit.remove(k);
     }
 
     static synchronized void remove(SharedPreferences prefs,String name) throws IOException {
@@ -93,6 +101,7 @@ final class Answers {
         String id=prefix(name);
         SharedPreferences.Editor edit=prefs.edit().putString(id+"model",model(prefs,name))
             .remove(id+"key").remove(id+"iv").remove(id+"legacy");
+        revoke(prefs,edit,name);
         if (name.equals(provider(prefs))) edit.remove("key").remove("iv").remove("model").remove("provider");
         if (!edit.commit()) throw new IOException();
     }

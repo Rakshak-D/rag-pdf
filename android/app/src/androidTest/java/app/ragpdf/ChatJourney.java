@@ -24,6 +24,38 @@ final class ChatJourney {
     private volatile String sent;
     ChatJourney(Instrumentation t,Reader reader) { test=t; a=reader; store=a.chats; }
 
+    private void backupRoundTrip(String secret) throws Exception {
+        ByteArrayOutputStream out=new ByteArrayOutputStream();
+        LibraryBackup.write(store.db,a.prefs,a.getFilesDir(),out,true);
+        byte[] data=out.toByteArray();
+        check(!new String(data,StandardCharsets.ISO_8859_1).contains(secret),"keys excluded");
+        LibraryBackup.Preview preview=LibraryBackup.read(new ByteArrayInputStream(data),null,null,null,null);
+        check(preview.books>=2 && preview.chats>=2 && preview.notes>0,"backup preview");
+        try (android.database.sqlite.SQLiteDatabase copy=android.database.sqlite.SQLiteDatabase.create(null);
+             android.database.Cursor schema=store.db.rawQuery("SELECT sql FROM sqlite_master WHERE type='table' AND name IN "+
+             "('books','passages','chats','attached','turns','sources','memos','review','facts','saved','pins','schedule')",null)) {
+            while (schema.moveToNext()) copy.execSQL(schema.getString(0));
+            SharedPreferences empty=a.getSharedPreferences("restore_test",0);
+            data[data.length-1]^=1;
+            try {
+                LibraryBackup.read(new ByteArrayInputStream(data),copy,empty,a.getCacheDir(),preview);
+                throw new AssertionError("corruption accepted");
+            } catch (IOException expected) {
+                check(android.database.DatabaseUtils.queryNumEntries(copy,"chats")==0,"atomic rollback");
+            }
+            data[data.length-1]^=1;
+            LibraryBackup.read(new ByteArrayInputStream(data),copy,empty,a.getCacheDir(),preview);
+            check(android.database.DatabaseUtils.queryNumEntries(copy,"chats","draft='Remember my draft'")==1,"restored draft");
+            check(android.database.DatabaseUtils.queryNumEntries(copy,"sources")>0,"restored evidence");
+            try {
+                LibraryBackup.read(new ByteArrayInputStream(data),copy,empty,a.getCacheDir(),preview);
+                throw new AssertionError("duplicate accepted");
+            } catch (IOException expected) {
+                check(android.database.DatabaseUtils.queryNumEntries(copy,"chats")==preview.chats,"preserved on conflict");
+            }
+        }
+    }
+
     static String contract(SharedPreferences prefs,String name,String question,String passage,byte[] image,
                            Answers.Transport mock) throws Exception {
         JSONObject body=Cloud.payload(name,Answers.model(prefs,name),512,"Only evidence",new JSONArray(),
@@ -142,7 +174,8 @@ final class ChatJourney {
             return "Cancelled";
         }
         if (q.equals("Disconnect")) { text.accept("Saved fragment"); throw new EOFException(); }
-        String reply=q.contains("technical sample")?technicalSample():q.contains("softmax")?TECHNICAL:q.contains("evidence")?"The survey recorded 184 watts at noon.":
+        String reply=q.contains("technical sample")?technicalSample():q.contains("softmax")?TECHNICAL:q.contains("Separate the measurements")?
+            "Ridge produced 184 watts at noon. Valley reached 162 watts at noon.":q.contains("evidence")?"The survey recorded 184 watts at noon.":
             q.contains("second")?"Another thread.":q.contains("unit")?"Energy is measured in joules.":"Power is energy transferred per second.";
         text.accept(reply.substring(0,8));
         Thread.sleep(demo?550:90);
@@ -348,7 +381,8 @@ final class ChatJourney {
         ask("What was produced at noon?",true,"Complete");
         Thread.sleep(900);
         String label=sql("SELECT title||' · p. '||(page+1) FROM sources ORDER BY rowid DESC LIMIT 1");
-        tap(label); waitFor("@page"); Thread.sleep(2200); tap("Open in reader"); waitFor("@page"); Thread.sleep(2200);
+        tap(label); waitFor("@page"); Thread.sleep(2200); capture("ridge-preview");
+        tap("Open in reader"); waitFor("@page"); Thread.sleep(2200); capture("ridge-reader");
         test.runOnMainSync(a::back);
         Thread.sleep(900);
         tap("Library"); Thread.sleep(1800);
@@ -583,7 +617,14 @@ final class ChatJourney {
         } else { tap("Attach documents"); tap("Valley solar survey.pdf"); tap("Apply"); }
         ask("Compare noon watts",true,"Complete");
         check(sent.contains("162") && sent.contains("184"),"multiple sources");
+        check("1".equals(sql("SELECT count(*) FROM sources WHERE turn=(SELECT max(id) FROM turns)")),"only supported sources");
+        check(sql("SELECT body FROM sources ORDER BY rowid DESC LIMIT 1").contains("184"),"Ridge supports 184");
+        check(!"match:at".equals(sql("SELECT boxes FROM sources ORDER BY rowid DESC LIMIT 1")),"no stopword highlight");
         capture("multiple");
+        ask("Separate the measurements at noon",false,"Complete");
+        check("2".equals(sql("SELECT count(DISTINCT book) FROM sources WHERE turn=(SELECT max(id) FROM turns)")),"separate claims");
+        check("0".equals(sql("SELECT count(*) FROM sources WHERE title LIKE 'Valley%' AND body LIKE '%184%'")),"no cross attribution");
+        capture("comparison-answer");
         if (!demo) {
             tap("Attach documents"); tap("Compare documents");
             EditText fact=(EditText)waitFor("Fact or phrase");
@@ -618,6 +659,14 @@ final class ChatJourney {
         ask("Disconnect",false,"Interrupted");
         check("Saved fragment".equals(latest("answer")),"partial recovery");
         type("Remember my draft");
+        backupRoundTrip(seed);
+        a.forgetConsent("Gemini");
+        int sentBefore=calls.get();
+        long revoked=store.create("Revocation test");
+        check(store.send(revoked,"Revoked request",a.prefs,null,null,512,""),"queued");
+        until(()->!store.busy(),"revocation check");
+        check(sentBefore==calls.get(),"revocation enforced at transport");
+        store.delete(revoked);
         store.db.execSQL("UPDATE turns SET state='Sending' WHERE id=(SELECT max(id) FROM turns)");
     }
 }
