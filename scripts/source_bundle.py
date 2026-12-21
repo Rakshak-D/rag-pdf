@@ -8,6 +8,11 @@ from pathlib import Path
 from urllib.request import urlopen
 from zipfile import ZIP_DEFLATED, ZipFile
 
+if __package__:
+    from .native_provenance import mupdf_notices, native_inventory
+else:
+    from native_provenance import mupdf_notices, native_inventory
+
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = {
     "pymupdf-1.28.2.tar.gz": (
@@ -23,7 +28,7 @@ SOURCES = {
 
 
 def git(*args):
-    return subprocess.check_output(["git", *args], cwd=ROOT)
+    return subprocess.check_output(["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf", *args], cwd=ROOT)
 
 
 def main():
@@ -72,8 +77,12 @@ def main():
                 z.writestr("upstream/" + name, data)
         with ZipFile(notes, "w", compression=ZIP_DEFLATED) as z:
             for name in ("LICENSE", "LICENSE-MIT.txt", "docs/operations/redistribution.md"):
-                z.write(ROOT / name, Path(name).name)
+                z.writestr(Path(name).name, git("show", revision + ":" + name))
+            with ZipFile(source) as src:
+                for name, data in sorted(mupdf_notices(src).items()):
+                    z.writestr(name, data)
             with ZipFile(portable) as windows, ZipFile(apk) as android, ZipFile(emulator) as other:
+                z.writestr("native-inventory.json", native_inventory(windows, android, other))
                 inventory = json.loads(windows.read("notices/inventory.json"))
                 files = {name for item in inventory.values() for name in item["notices_sha256"]}
                 for name in sorted(files | {"notices/inventory.json", "frontend/dist/THIRD-PARTY.txt"}):
@@ -83,7 +92,7 @@ def main():
                         if expected and sha256(data).hexdigest() != expected:
                             raise ValueError("Windows notice hash mismatch")
                     z.writestr("windows/" + name, data)
-                for name in android.namelist():
+                for name in sorted(android.namelist()):
                     if name.startswith(("assets/notices/", "assets/OFL-")):
                         data = android.read(name)
                         if other.read(name) != data:

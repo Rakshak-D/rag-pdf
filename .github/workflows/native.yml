@@ -38,6 +38,8 @@ jobs:
       - name: Compile portable host and installer
         shell: pwsh
         run: |
+          python -m unittest scripts.tests.test_release_manifest
+          if ($LASTEXITCODE) { throw 'Manifest portability' }
           ./scripts/tests/cleanup.ps1
           npm.cmd --prefix frontend ci --ignore-scripts --no-audit --no-fund
           if ($LASTEXITCODE) { throw 'npm ci' }
@@ -141,6 +143,7 @@ jobs:
       id: ${{ steps.upload.outputs.artifact-id }}
       digest: ${{ steps.upload.outputs.artifact-digest }}
       manifest: ${{ steps.verify.outputs.manifest }}
+      certificate: ${{ steps.verify.outputs.certificate }}
     if: github.event_name == 'workflow_dispatch' && inputs.prepare && startsWith(github.ref, 'refs/tags/v1.')
     runs-on: ubuntu-24.04
     environment: signing
@@ -160,7 +163,7 @@ jobs:
           DIGEST: ${{ needs.packages.outputs.digest }}
         run: |
           set -euo pipefail
-          [[ "$GITHUB_REF_NAME" =~ ^v1\.[0-9]+\.[0-9]+$ && "$APPROVED" == "$GITHUB_SHA" ]]
+          [[ "$GITHUB_REF_NAME" == v1.1.0 && "$APPROVED" == "$GITHUB_SHA" ]]
           test -s docs/operations/release-notes.md
           sdkmanager "build-tools;37.0.0"
           echo "Reviewed unsigned artifact $DIGEST for $GITHUB_SHA"
@@ -197,6 +200,7 @@ jobs:
           python scripts/source_bundle.py signed
           python scripts/check_release.py signed --tools "$ANDROID_HOME/build-tools/37.0.0" --variant release --fingerprint "$FINGERPRINT" --write
           echo "manifest=$(sha256sum signed/SHA256SUMS.txt | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+          echo "certificate=$FINGERPRINT" >> "$GITHUB_OUTPUT"
           sha256sum signed/SHA256SUMS.txt >> "$GITHUB_STEP_SUMMARY"
       - id: upload
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -228,10 +232,14 @@ jobs:
           QUALIFIED: ${{ vars.QUALIFIED_MANIFEST_SHA256 }}
           MANIFEST: ${{ needs.sign.outputs.manifest }}
           DIGEST: ${{ needs.sign.outputs.digest }}
+          FINGERPRINT: ${{ needs.sign.outputs.certificate }}
         run: |
           set -euo pipefail
           [[ "$APPROVED" == "$GITHUB_SHA" && "$MANIFEST" =~ ^[a-f0-9]{64}$ && "$QUALIFIED" == "$MANIFEST" ]]
           echo "Qualified artifact $DIGEST at $GITHUB_SHA"
+          test "$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)" = "$GITHUB_SHA"
+          sdkmanager "build-tools;37.0.0"
+          python scripts/check_release.py signed --tools "$ANDROID_HOME/build-tools/37.0.0" --variant release --fingerprint "$FINGERPRINT"
           cd signed
           echo "$MANIFEST  SHA256SUMS.txt" | sha256sum -c -
           files=(RAG-PDF-{arm64,x86_64}.apk RAG-PDF-Windows-x64{.zip,-Setup.exe} RAG-PDF-Source.zip RAG-PDF-Notices.zip)

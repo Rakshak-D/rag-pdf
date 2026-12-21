@@ -8,6 +8,12 @@ from hashlib import sha256
 from pathlib import Path
 from zipfile import ZipFile
 
+if __package__:
+    from .native_provenance import mupdf_notices, native_inventory
+else:
+    from native_provenance import mupdf_notices, native_inventory
+
+from release_manifest import manifest_bytes
 from source_bundle import ROOT, SOURCES, git
 from verify_distribution import require, verify
 
@@ -69,9 +75,9 @@ def documents(source, notices, binaries):
                     require(src.read(name) == tree.read(name), "Source mismatch " + name)
         for name, (_, expected) in SOURCES.items():
             require(sha256(src.read("upstream/" + name)).hexdigest() == expected, "Wrong upstream source")
-        legal_files = {}
+        legal_files = mupdf_notices(src)
         for file in ("LICENSE", "LICENSE-MIT.txt", "docs/operations/redistribution.md"):
-            legal_files[Path(file).name] = (ROOT / file).read_bytes()
+            legal_files[Path(file).name] = git("show", revision + ":" + file)
         with ZipFile(binaries[2]) as portable:
             inventory = json.loads(portable.read("notices/inventory.json"))
             require(len(inventory) >= 30 and all(item["notices_sha256"] for item in inventory.values()),
@@ -80,6 +86,8 @@ def documents(source, notices, binaries):
             for name in paths | {"frontend/dist/THIRD-PARTY.txt", "notices/inventory.json"}:
                 legal_files["windows/" + name] = portable.read(name)
         with ZipFile(binaries[0]) as arm, ZipFile(binaries[1]) as emulator:
+            with ZipFile(binaries[2]) as windows:
+                legal_files["native-inventory.json"] = native_inventory(windows, arm, emulator)
             for name in set(arm.namelist()) | set(emulator.namelist()):
                 if name.startswith(("assets/notices/", "assets/OFL-")):
                     require(arm.read(name) == emulator.read(name), "ABI notice discrepancy")
@@ -91,10 +99,10 @@ def documents(source, notices, binaries):
 
 def check_manifest(root, files, write=False):
     path = root / "SHA256SUMS.txt"
-    expected = "".join(digest(p) + "  " + p.relative_to(root).as_posix() + "\n" for p in sorted(files))
+    expected = manifest_bytes(root, files, digest)
     if write:
-        path.write_bytes(expected.encode())
-    require(path.read_bytes() == expected.encode(), "Incomplete, malformed or stale SHA256SUMS.txt")
+        path.write_bytes(expected)
+    require(path.read_bytes() == expected, "Incomplete, malformed or stale SHA256SUMS.txt")
     print("Manifest SHA-256", digest(path))
 
 

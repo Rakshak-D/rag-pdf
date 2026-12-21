@@ -37,6 +37,9 @@ jobs:
         with:
           python-version: "3.10.22"
 
+      - name: Verify release manifest portability
+        run: python -m unittest scripts.tests.test_release_manifest
+
       - name: Validate repository links
         run: python scripts/check_docs.py
 

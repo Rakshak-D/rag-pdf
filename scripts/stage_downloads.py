@@ -5,6 +5,7 @@ from pathlib import Path
 import stat
 import tempfile
 
+from release_manifest import manifest_bytes
 from verify_distribution import verify
 
 
@@ -75,7 +76,7 @@ def stage(sources):
         write_file(path, src.read_bytes())
         if digest(path) != expected[name]:
             raise ValueError(f"Copy verification failed: {name}")
-    write_file(MANIFEST, "".join(f"{value}  {name}\n" for name, value in expected.items()).encode())
+    write_file(MANIFEST, manifest_bytes(OUTPUT, [OUTPUT / name for name in expected], digest))
 
 
 def main():

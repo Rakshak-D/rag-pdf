@@ -72,7 +72,7 @@ Install Ollama separately for local answers. Start the service and choose an ins
 
 ## Backup and recovery
 
-Choose **Settings → Backup and restore** on the local desktop or **Settings → Back up library** on Android. Include PDFs if you want to reopen pages. Set a password for encryption. Without one the archive exposes text even when originals are omitted. Keys stay on the device. Preview the backup before restoring to a new Windows profile or empty Android library. See [limits and recovery](docs/operations/local-storage.md).
+Choose **Settings → Backup and restore** on the local desktop or **Settings → Back up library** on Android. Include PDFs if you want to reopen pages. Set a password for encryption. Encrypted backups support up to 16 MiB on Android and 128 MiB on desktop. Save to a new file and verify it before replacing an older backup. Without one the archive exposes text even when originals are omitted. Keys stay on the device. Preview the backup before restoring to a new Windows profile or empty Android library. See [limits and recovery](docs/operations/local-storage.md).
 
 The debug and production Android apps install side by side. Keep the debug installation until you have verified the restored library, conversations and notes on your device.
 
@@ -114,4 +114,4 @@ Install test dependencies with `python -m pip install -r requirements/dev.txt`. 
 
 RAG-PDF as a combined application is licensed under [GNU AGPL version 3 only](LICENSE) (SPDX `AGPL-3.0-only`), without warranty. The [existing MIT notice](LICENSE-MIT.txt) continues to apply to earlier MIT material. Dependencies, models and sample documents retain their own terms.
 
-For a released build, open its matching tag on [GitHub Releases](https://github.com/Rakshak-D/rag-pdf/releases) and download **RAG-PDF-Source.zip** and **RAG-PDF-Notices.zip** beside the binaries. Check the revision in BUILD.json and the published SHA256SUMS.txt. These assets are planned for the stable release. For this evaluation the matching archives are in the local downloads/Compliance folder. [Redistribution status and build inputs](docs/operations/redistribution.md) explain outstanding checks.
+For a released build, open its matching tag on [GitHub Releases](https://github.com/Rakshak-D/rag-pdf/releases) and download **RAG-PDF-Source.zip** and **RAG-PDF-Notices.zip** beside the binaries. Check the revision in BUILD.json and the published SHA256SUMS.txt. These assets are planned for the stable release. [Redistribution status and build inputs](docs/operations/redistribution.md) explain outstanding checks.
