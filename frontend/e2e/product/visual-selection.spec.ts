@@ -75,7 +75,16 @@ test("a picture can be selected, asked about, cited, saved and found again", asy
   await expect(page.locator(".pdf-mark--figure.pdf-mark--blue")).toHaveCount(1);
 
   // Explain it in the document's conversation; the crop is shown and cited.
+  // The panel can show a previous, already-idle turn while the crop is being
+  // prepared. Synchronize with this submission before checking the final UI.
+  const submitted = page.waitForResponse((response) =>
+    response.request().method() === "POST" &&
+    /\/api\/conversations\/[^/]+\/messages$/.test(new URL(response.url()).pathname) &&
+    response.request().postData()?.includes("Explain this figure.") === true);
   await bar.getByRole("button", { name: "Explain", exact: true }).click();
+  const stream = await submitted;
+  expect(stream.ok()).toBe(true);
+  expect(await stream.finished()).toBeNull();
   const answer = page.locator(".reader__panel .message--assistant").last();
   await expect(answer).toHaveAttribute("aria-busy", "false", { timeout: 30_000 });
   await expect(answer).toContainText("Looked at a figure");
